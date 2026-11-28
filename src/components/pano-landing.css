@@ -370,6 +370,117 @@ body:has(.pano:not([data-inside])) :is(.hdr, .lb) {
 .pano-front[data-walking] {
   transition: opacity 0.2s ease;
 }
+/* the walk in ends in golden smoke (one film for day and night): the shop,
+   whichever look, dissolves in out of it, and back into it on the way out */
+.pano .pano-front[data-walking] {
+  transition: opacity 0.7s ease;
+}
+
+/* the smoke the walk in ends in, held over the shop and cleared away
+   (smoke-clear.ts); over the shelf labels too, so they come through with it */
+.pano-clear {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  display: none;
+}
+.pano-clear[data-on] {
+  display: block;
+}
+/* with the smoke clearing over it, the shopfront just goes (no fade under it) */
+.pano[data-inside] .pano-front:not([data-walking]) {
+  transition: none;
+}
+
+/* the smoke on the street wall: a box the size and place of the shopfront
+   picture as object-fit: cover crops it (wide: 2720×1536 at 30% 70%; tall:
+   1536×2720 at 50% 0), so the clips sit where the painted swirls were. The
+   clips are yellow on black, screened onto the wall, so the black drops out. */
+.pano-front {
+  container-type: size;
+}
+.pano-smoke {
+  --ar: 1.7708;
+  --px: 0.3;
+  --py: 0.7;
+  --sw: max(100cqw, 100cqh * var(--ar));
+  --sh: max(100cqh, 100cqw / var(--ar));
+  position: absolute;
+  width: var(--sw);
+  height: var(--sh);
+  left: calc((100cqw - var(--sw)) * var(--px));
+  top: calc((100cqh - var(--sh)) * var(--py));
+  pointer-events: none;
+  mix-blend-mode: screen;
+  opacity: 0.28;
+  transition: opacity 0.45s ease;
+}
+.pano-smoke-v {
+  position: absolute;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 0.8s ease;
+}
+.pano-smoke-v[data-on] {
+  opacity: 1;
+}
+/* never Safari's own play button over the smoke */
+.pano-smoke-v::-webkit-media-controls,
+.pano-smoke-v::-webkit-media-controls-start-playback-button,
+.pano-smoke-v::-webkit-media-controls-overlay-play-button {
+  display: none !important;
+  -webkit-appearance: none;
+}
+/* wide picture: left/top/width/height as fractions of it, each box square
+   in pixels (height = width × 1.7708) so the clips keep their drawing, then
+   turned so every plume rises: up or on a slant, never lying flat. None over
+   the shop or the words */
+.pano-smoke-a { left: 30%; top: 4%; width: 15%; height: 26.6%; rotate: -62deg; }
+/* the curl above the logo hangs off the screen's left edge, not the picture's:
+   on squarer screens the picture's left is cropped away and would take it along */
+.pano-smoke-b { left: calc(-4cqw - (100cqw - var(--sw)) * var(--px)); top: 2%; width: 18%; height: 31.9%; rotate: -8deg; }
+@media (max-aspect-ratio: 4/5) {
+  .pano-smoke {
+    --ar: 0.5647;
+    --px: 0.5;
+    --py: 0;
+    /* a frame has to hold its own at the edges of a small screen */
+    opacity: 0.17;
+  }
+  /* phones: the smoke frames the screen, climbing both edges with a curl in
+     the top corner, half off the sides so only the curls show; the logo, the
+     shop and the buttons stay clear (square boxes: height = width × 0.5647) */
+  .pano-smoke-a { left: 61.5%; top: 4%; width: 54.6%; height: 30.8%; rotate: -45deg; }
+  .pano-smoke-b { left: -18.9%; top: 8%; width: 54.6%; height: 30.8%; rotate: -6deg; }
+}
+/* the mouse's smoke trail (SmokeTrail.tsx), screened onto the wall like the clips */
+.pano-smoke-trail {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  mix-blend-mode: screen;
+}
+/* the mouse smoke is a desktop thing: none on the phone layout */
+@media (max-aspect-ratio: 4/5), (hover: none), (pointer: coarse) {
+  .pano-smoke-trail {
+    display: none;
+  }
+}
+/* stepping in (or out): the smoke clears first */
+.pano-front[data-walking] .pano-smoke,
+.pano[data-inside] .pano-smoke {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pano-smoke {
+    display: none;
+  }
+}
 
 /* dark mode: the shopfront's backing (seen for a moment before its picture) is night, not paper */
 html[data-mode="dark"] .pano-front {
@@ -386,6 +497,8 @@ html[data-mode="dark"] .pano-front {
   inset: 0;
   z-index: 1;
   background: linear-gradient(90deg, rgb(14 12 18 / 0.78) 0%, rgb(14 12 18 / 0.45) 30%, transparent 52%);
+  /* only behind the words: it lets go below the buttons, so the footpath and the corner plant read */
+  mask-image: linear-gradient(180deg, #000 58%, transparent 84%);
   pointer-events: none;
   transition: opacity 0.3s ease;
 }
@@ -400,13 +513,6 @@ html[data-mode="dark"] .pano-front {
   gap: 22px;
   text-align: left;
 }
-.pano-front-kick {
-  color: #b9c9b2;
-  font-family: var(--font-mono-face), ui-monospace, monospace;
-  font-size: 0.75rem;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-}
 .pano-front-logo {
   width: 100%;
   filter: none;
@@ -418,7 +524,7 @@ html[data-mode="dark"] .pano-front {
   background: none;
   color: #efe9dc;
   font-size: clamp(1.5rem, 2.4vw, 2.25rem);
-  font-weight: 800;
+  font-weight: 600;
   line-height: 1.12;
   letter-spacing: -0.02em;
   text-wrap: balance;
@@ -457,6 +563,7 @@ html[data-mode="dark"] .pano-front {
 @media (max-aspect-ratio: 4/5) {
   .pano-front-shade {
     background: linear-gradient(180deg, rgb(14 12 18 / 0.7) 0%, transparent 30%, transparent 62%, rgb(14 12 18 / 0.85) 100%);
+    mask-image: none;
   }
   .pano-front-copy {
     align-items: center;
@@ -482,11 +589,8 @@ html[data-mode="dark"] .pano-front {
     width: 100%;
     padding: 14px 10px;
   }
-  .pano-front[data-walking] .pano-front-kick {
-    opacity: 0;
-  }
 }
-/* phones: the place and logo stay up top; the line drops to the street,
+/* phones: the logo stays up top; the line drops to the street,
    just above the two buttons */
 @media (max-aspect-ratio: 4/5) {
   .pano-front-copy {
@@ -504,9 +608,9 @@ html[data-mode="dark"] .pano-front {
 /* phones: the logo big, centred in the open wall above the shop */
 @media (max-aspect-ratio: 4/5) {
   .pano-front-copy {
-    padding-top: calc(7svh + env(safe-area-inset-top));
+    padding-top: calc(12.5svh + env(safe-area-inset-top));
   }
   .pano-front-logo {
-    width: min(21rem, 82vw, 37svh);
+    width: min(17rem, 66vw, 29svh);
   }
 }

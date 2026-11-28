@@ -6,6 +6,8 @@ import type React from "react";
 import pano from "@/assets/shop/pano-day.webp";
 import panoDusk from "@/assets/shop/pano-night.webp";
 import Logo from "./Logo";
+import SmokeTrail from "./SmokeTrail";
+import { clearSmoke } from "./smoke-clear";
 import { clearShopNote, peekShopNote, SHOP_NOTE_EVENT, TO_STREET } from "./scene-note";
 // one shopfront for both looks (the pitch film's, restyled): the shop on the
 // right, the wall on the left clear for the logo and buttons
@@ -35,21 +37,24 @@ const BASE = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 // night (midnight sky, lit windows, in dark mode). Each has its shopfront (wide and
 // tall), its walk-ins and its panorama; the shelves sit in the same places.
 type Look = "day" | "dusk";
+// the ambient smoke clips on the street wall (public/walkin/smoke-*.mp4)
+const SMOKE = ["a", "b"] as const;
+// the smoke drifts slower than it was drawn (the clips and the mouse trail)
+const SMOKE_RATE = 0.75;
 const ART = {
-  day: { pano: pano.src, front: front.src, frontTall: frontTall.src, walk: `${BASE}/walkin/walkin.mp4`, walkTall: `${BASE}/walkin/walkin-tall.mp4`, back: `${BASE}/walkin/walkin-rev.mp4`, backTall: `${BASE}/walkin/walkin-tall-rev.mp4` },
-  dusk: { pano: panoDusk.src, front: front.src, frontTall: frontTall.src, walk: `${BASE}/walkin/walkin-dusk.mp4`, walkTall: `${BASE}/walkin/walkin-dusk-tall.mp4`, back: `${BASE}/walkin/walkin-dusk-rev.mp4`, backTall: `${BASE}/walkin/walkin-dusk-tall-rev.mp4` },
+  day: { pano: pano.src, front: front.src, frontTall: frontTall.src, walk: `${BASE}/walkin/walkin-smoke.mp4`, walkTall: `${BASE}/walkin/walkin-smoke-tall.mp4`, back: `${BASE}/walkin/walkin-smoke-rev.mp4`, backTall: `${BASE}/walkin/walkin-smoke-tall-rev.mp4` },
+  dusk: { pano: panoDusk.src, front: front.src, frontTall: frontTall.src, walk: `${BASE}/walkin/walkin-smoke.mp4`, walkTall: `${BASE}/walkin/walkin-smoke-tall.mp4`, back: `${BASE}/walkin/walkin-smoke-rev.mp4`, backTall: `${BASE}/walkin/walkin-smoke-tall-rev.mp4` },
 } as const;
 const lookNow = (): Look => {
   const h = document.documentElement;
   return h.dataset.mode === "dark" ? "dusk" : "day";
 };
 const TALL = "(max-aspect-ratio: 4/5)";
-// the films are 3.5s; played a little faster, the walk takes 2.5s
-const WALK_RATE = 3.5 / 2.5;
-// the view on stepping in, across the screen's short side: the walk-in's last
-// frame (wide screens 1.75, tall ones 1.4), and it stays so once inside
-const fovFor = (tall: boolean) => (tall ? 1.4 : 1.75);
-// and once settled inside: a touch closer than the film's last frame
+// how long the walk takes on screen, whatever the film's own length (both
+// are 5s as drawn: to the door, and through it into golden smoke)
+const walkSecs = (tall: boolean) => (tall ? 3 : 3.2);
+// the view inside, across the screen's short side; it's there from the first
+// moment (the walk in ends in smoke, cleared over it, so no zoom to match)
 const fovInside = (tall: boolean) => (tall ? 1.18 : 1.34);
 // and where it settles looking: phones a touch down (more floor and counter, less ceiling)
 const pitchInside = (tall: boolean) => (tall ? -0.08 : 0);
@@ -133,6 +138,7 @@ export default function PanoLanding({ categories, shelves = {} }: { categories: 
   const enteredRef = useRef(false);
   const landing = useRef<HTMLDivElement>(null);
   const film = useRef<HTMLVideoElement>(null);
+  const clearCv = useRef<HTMLCanvasElement>(null);
   // the walk in playing: the words go, the film runs, then the shop
   const [walking, setWalking] = useState(false);
   const spotEls = useRef<Record<string, HTMLAnchorElement | null>>({});
@@ -170,14 +176,19 @@ export default function PanoLanding({ categories, shelves = {} }: { categories: 
   // last frame (the panorama's first view). No film (reduced motion, or it
   // won't play): straight in.
   // play one of the films over the shopfront, then call done (once)
-  function playFilm(src: string, started: () => void, done: () => void) {
+  function playFilm(src: string, secs: number, started: () => void, done: () => void) {
     const v = film.current;
     if (!v || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       started();
       return done();
     }
     if (!v.src.endsWith(src)) v.src = src;
-    v.defaultPlaybackRate = v.playbackRate = WALK_RATE;
+    // sped to last secs, once its length is known (a new source resets the rate)
+    const pace = () => {
+      if (v.duration) v.defaultPlaybackRate = v.playbackRate = v.duration / secs;
+    };
+    pace();
+    v.onloadedmetadata = pace;
     v.currentTime = 0;
     let begun = false;
     let over = false;
@@ -205,10 +216,21 @@ export default function PanoLanding({ categories, shelves = {} }: { categories: 
     const tall = window.matchMedia(TALL).matches;
     playFilm(
       tall ? ART[look].walkTall : ART[look].walk,
+      walkSecs(tall),
       () => setWalking(true),
       () => {
+        // the film ends in smoke: hold that frame over the shop and clear it
+        // away (smoke-clear.ts), the shop coming through as it thins
+        const v = film.current;
+        const cv = clearCv.current;
+        if (v && cv && v.videoWidth && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          void clearSmoke(cv, v);
+          enter(true);
+          setWalking(false);
+          return;
+        }
         enter(true);
-        window.setTimeout(() => setWalking(false), 600);
+        window.setTimeout(() => setWalking(false), 900);
       },
     );
   }
@@ -218,6 +240,7 @@ export default function PanoLanding({ categories, shelves = {} }: { categories: 
     const tall = window.matchMedia(TALL).matches;
     playFilm(
       tall ? ART[look].backTall : ART[look].back,
+      walkSecs(tall),
       () => {
         setWalking(true);
         enter(false);
@@ -265,6 +288,18 @@ export default function PanoLanding({ categories, shelves = {} }: { categories: 
     check();
     window.addEventListener(SHOP_NOTE_EVENT, check);
     return () => window.removeEventListener(SHOP_NOTE_EVENT, check);
+  }, []);
+
+  // the smoke: if the phone held back its autoplay (Low Power Mode), the
+  // first touch anywhere starts it
+  useEffect(() => {
+    const kick = () => {
+      document.querySelectorAll<HTMLVideoElement>(".pano-smoke-v").forEach((v) => {
+        if (v.paused) v.play().catch(() => {});
+      });
+    };
+    window.addEventListener("pointerdown", kick, { once: true, passive: true });
+    return () => window.removeEventListener("pointerdown", kick);
   }, []);
 
   // which look: follows light/dark, live
@@ -365,8 +400,8 @@ export default function PanoLanding({ categories, shelves = {} }: { categories: 
 
     // where the view looks, and how wide; dragging moves the target, the view eases to it
     const tallNow = () => window.matchMedia(TALL).matches;
-    const view = { yaw: 0, pitch: 0, fov: fovFor(tallNow()), roll: 0 };
-    const aim = { yaw: 0, pitch: 0, zoom: fovInside(tallNow()) };
+    const view = { yaw: 0, pitch: pitchInside(tallNow()), fov: fovInside(tallNow()), roll: 0 };
+    const aim = { yaw: 0, pitch: pitchInside(tallNow()), zoom: fovInside(tallNow()) };
     let w = 0;
     let h = 0;
     const size = () => {
@@ -504,17 +539,14 @@ export default function PanoLanding({ categories, shelves = {} }: { categories: 
       const isIn = enteredRef.current;
       if (isIn !== wasInside) {
         wasInside = isIn;
-        // stepping in: from close on the counter, the room opens out
-        // stepping in: always facing the counter, as the walk-in ends, then
-        // easing to the view inside
+        // stepping in: facing the counter, already at the view inside (no
+        // zoom: the smoke clearing over it is the whole transition)
         if (isIn) {
           view.yaw = aim.yaw = 0;
-          view.pitch = 0;
-          aim.pitch = pitchInside(tallNow());
+          view.pitch = aim.pitch = pitchInside(tallNow());
           view.roll = 0;
           gyroOff = null;
-          view.fov = fovFor(tallNow());
-          aim.zoom = fovInside(tallNow());
+          view.fov = aim.zoom = fovInside(tallNow());
         }
       }
 
@@ -693,6 +725,37 @@ export default function PanoLanding({ categories, shelves = {} }: { categories: 
             {/* eslint-disable-next-line @next/next/no-img-element */}
             {lookSeen && <img className="pano-front-art" src={ART[look].front} alt="The Babajee shopfront" draggable={false} />}
           </picture>
+          {/* smoke drifting on the street wall (the swirls once painted there),
+              three looping clips placed over the picture as it is cropped;
+              they clear away when the walk in starts */}
+          <div className="pano-smoke" aria-hidden="true">
+            {SMOKE.map((k) => (
+              <video
+                key={k}
+                className={`pano-smoke-v pano-smoke-${k}`}
+                src={`${BASE}/walkin/smoke-${k}.mp4`}
+                autoPlay
+                muted
+                loop
+                playsInline
+                disablePictureInPicture
+                preload="auto"
+                // shown only once it really plays: iOS in Low Power Mode blocks
+                // autoplay and would otherwise put its play button on the wall
+                // slowed: set as it loads (a new source resets the rate) and again on play
+                onLoadedMetadata={(e) => {
+                  e.currentTarget.defaultPlaybackRate = SMOKE_RATE;
+                  e.currentTarget.playbackRate = SMOKE_RATE;
+                }}
+                onPlaying={(e) => {
+                  e.currentTarget.playbackRate = SMOKE_RATE;
+                  e.currentTarget.setAttribute("data-on", "");
+                }}
+              />
+            ))}
+          </div>
+          {/* and the mouse leaves its own smoke as it moves */}
+          <SmokeTrail on={!walking && !inside} />
           <video
             ref={film}
             className="pano-walk"
@@ -706,7 +769,6 @@ export default function PanoLanding({ categories, shelves = {} }: { categories: 
               the words read on the street without a box round them */}
           <div className="pano-front-shade" aria-hidden="true" />
           <div className="pano-front-copy">
-            <span className="pano-front-kick">Andheri West · Mumbai</span>
             <Logo priority className="pano-front-logo" />
             <p className="pano-front-tag">Papers, trays, glass and everything that goes with them.</p>
             <div className="pano-front-actions">
@@ -719,6 +781,9 @@ export default function PanoLanding({ categories, shelves = {} }: { categories: 
             </div>
           </div>
         </div>
+
+        {/* the walk in's last frame of smoke, cleared away over the shop */}
+        <canvas ref={clearCv} className="pano-clear" aria-hidden="true" />
 
         {spots.map((s) => (
           <Link
