@@ -36,6 +36,9 @@ export default function AroniumMessages() {
   const [view, setView] = useState<Msg | null>(null);
   const [note, setNote] = useState("");
   const [help, setHelp] = useState(false);
+  // staff notes as typed in the pane, so Mark replied / Close keep them
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const noteOf = (m: Msg) => (drafts[m.id] ?? m.note).trim();
 
   const load = async () => {
     const sb = getSupabase();
@@ -53,11 +56,16 @@ export default function AroniumMessages() {
     void load();
   }, []);
 
-  async function mark(m: Msg, status: Tab, n = m.note, said?: string) {
+  async function mark(m: Msg, status: Tab, n = noteOf(m), said?: string) {
     try {
       const { error } = await getSupabase()!.from("support_messages").update({ status, note: n }).eq("id", m.id);
       if (error) throw error;
       setRows((r) => (r ?? []).map((x) => (x.id === m.id ? { ...x, status, note: n } : x)));
+      setDrafts((d) => {
+        const next = { ...d };
+        delete next[m.id];
+        return next;
+      });
       toast(said ?? (status === "open" ? "Back to open" : status === "replied" ? "Marked replied" : "Closed"));
     } catch (e) {
       toastError(errText(e));
@@ -67,8 +75,18 @@ export default function AroniumMessages() {
   const shown = (rows ?? []).filter((m) => m.status === tab);
   const count = (t: Tab) => (rows ?? []).filter((m) => m.status === t).length;
   const picked = shown.find((m) => m.id === sel) ?? null;
+  // replying by email or WhatsApp marks it replied (Reopen if it wasn't sent)
+  const replied = (m: Msg) => m.status === "open" && void mark(m, "replied", noteOf(m), "Marked replied. Reopen it if you didn't send the reply.");
+  const email = (m: Msg) => {
+    replied(m);
+    window.location.assign(mailto(m));
+  };
+  const whatsapp = (m: Msg) => {
+    replied(m);
+    window.open(wa(m)!, "_blank", "noreferrer");
+  };
   const open = (m: Msg) => {
-    setNote(m.note);
+    setNote(noteOf(m));
     setView(m);
   };
   useArKeys({ refresh: () => void load(), edit: picked ? () => open(picked) : undefined });
@@ -76,8 +94,8 @@ export default function AroniumMessages() {
   const actions = (m: Msg | null): ArMenuItem[][] => [
     [{ label: "Open", key: "F2", onClick: () => m && open(m), disabled: !m }],
     [
-      { label: "Reply by email", onClick: () => m && window.location.assign(mailto(m)), disabled: !m },
-      { label: "Reply on WhatsApp", onClick: () => m && window.open(wa(m)!, "_blank", "noreferrer"), disabled: !m || !wa(m) },
+      { label: "Reply by email", onClick: () => m && email(m), disabled: !m },
+      { label: "Reply on WhatsApp", onClick: () => m && whatsapp(m), disabled: !m || !wa(m) },
     ],
     [
       { label: "Mark replied", onClick: () => m && mark(m, "replied"), disabled: !m || m.status === "replied" },
@@ -108,8 +126,8 @@ export default function AroniumMessages() {
         tools={[
           { icon: "refresh", label: "Refresh", onClick: () => void load() },
           { icon: "open", label: "Open", disabled: !picked, onClick: () => picked && open(picked) },
-          { icon: "export", label: "Email", disabled: !picked, onClick: () => picked && window.location.assign(mailto(picked)) },
-          { icon: "swap", label: "WhatsApp", disabled: !picked || !wa(picked), onClick: () => picked && window.open(wa(picked)!, "_blank", "noreferrer") },
+          { icon: "export", label: "Reply by email", disabled: !picked, onClick: () => picked && email(picked), title: picked ? undefined : "Pick a message first" },
+          { icon: "swap", label: "WhatsApp", disabled: !picked || !wa(picked), onClick: () => picked && whatsapp(picked), title: picked && !wa(picked) ? "No phone number on this message" : undefined },
           { icon: "paid", label: "Mark replied", disabled: !picked || picked.status === "replied", onClick: () => picked && mark(picked, "replied") },
           { icon: "box", label: "Close", disabled: !picked || picked.status === "closed", onClick: () => picked && mark(picked, "closed") },
           { icon: "history", label: "Reopen", disabled: !picked || picked.status === "open", onClick: () => picked && mark(picked, "open") },
@@ -135,6 +153,38 @@ export default function AroniumMessages() {
         <div className="ard4-pane">
           <ArSection title={`${picked.name} · ${TOPIC[picked.topic] ?? picked.topic}`} />
           <p className="ard4-text">{picked.message}</p>
+          <ArField label="Staff note" hint="Only staff see it: what you replied, what's pending. Kept with Mark replied, Close or Reopen.">
+            <input
+              className="adm-input"
+              maxLength={500}
+              value={drafts[picked.id] ?? picked.note}
+              onChange={(e) => setDrafts((d) => ({ ...d, [picked.id]: e.target.value }))}
+              onBlur={(e) => {
+                if ((e.relatedTarget as HTMLElement | null)?.closest?.(".ard4-btnrow, .ars-toolbar, [role=toolbar]")) return;
+                if (e.target.value.trim() !== picked.note) void mark(picked, picked.status, e.target.value.trim(), "Note saved");
+              }}
+            />
+          </ArField>
+          <div className="ard4-btnrow">
+            <button type="button" className="adm-btn pri" onClick={() => email(picked)}>
+              Reply by email
+            </button>
+            {wa(picked) && (
+              <button type="button" className="adm-btn" onClick={() => whatsapp(picked)}>
+                WhatsApp
+              </button>
+            )}
+            {picked.status !== "closed" && (
+              <button type="button" className="adm-btn" onClick={() => void mark(picked, "closed")}>
+                Close
+              </button>
+            )}
+            {picked.status !== "open" && (
+              <button type="button" className="adm-btn" onClick={() => void mark(picked, "open")}>
+                Reopen
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -178,11 +228,11 @@ export default function AroniumMessages() {
               <input className="adm-input" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
             </ArField>
             <div className="ard4-btnrow">
-              <a className="adm-btn" href={mailto(view)}>
+              <a className="adm-btn" href={mailto(view)} onClick={() => view.status === "open" && void mark(view, "replied", note.trim(), "Marked replied. Reopen it if you didn't send the reply.")}>
                 Reply by email
               </a>
               {wa(view) && (
-                <a className="adm-btn" href={wa(view)!} target="_blank" rel="noreferrer">
+                <a className="adm-btn" href={wa(view)!} target="_blank" rel="noreferrer" onClick={() => view.status === "open" && void mark(view, "replied", note.trim(), "Marked replied. Reopen it if you didn't send the reply.")}>
                   WhatsApp
                 </a>
               )}
@@ -208,7 +258,7 @@ export default function AroniumMessages() {
 
       <ArHelp open={help} onClose={() => setHelp(false)} title="Messages">
         <p>What people send from the shop&apos;s Contact page. The site never answers by itself: reply by email or WhatsApp, then mark the message replied, or close it.</p>
-        <p>Click a row to read it underneath; double-click (or F2) opens it with a staff note only staff see. Right-click a row for everything you can do with it.</p>
+        <p>Click a row to read it underneath, with its staff note (only staff see it) and the reply buttons. Replying by email or WhatsApp marks it replied; Reopen it if the reply wasn&apos;t sent. Right-click a row for everything you can do with it.</p>
       </ArHelp>
     </ArScreen>
   );

@@ -250,3 +250,75 @@
   font-size: 0.9rem;
   font-variant-numeric: tabular-nums;
 }
+
+/* The tokens this section uses, so it reads the same outside the product
+   editor (the Stock dialog in both designs), where .ap / .ape don't set them. */
+.stk {
+  --ap-hot: var(--bb-hot, #ff4d8d);
+  --ap-line: var(--color-line, rgba(127, 127, 127, 0.35));
+  --ap-muted: var(--color-muted, #8a8a93);
+  --ap-panel: var(--color-iron, transparent);
+  --ap-ink: var(--color-paper, currentColor);
+  --ap-good: var(--bb-green, #7ef0c4);
+}
+
+/* Add stock / Stock adjustment: two real buttons, the chosen one filled */
+.stk-tabs {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.stk-tabs button {
+  flex: 1 1 140px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--ap-line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ap-ink) 6%, transparent);
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.stk-tabs button:hover {
+  border-color: var(--color-rasta-gold, #f5c542);
+}
+.stk-tabs button.is-on {
+  background: var(--color-rasta-gold, #f5c542);
+  border-color: var(--color-rasta-gold, #f5c542);
+  color: var(--color-ink, #111);
+}
+.stk-tabs button:focus-visible {
+  outline: 2px solid var(--ap-good);
+  outline-offset: 2px;
+}
+
+/* the chosen part of a segment: filled gold with dark text, in any design */
+.stk-form .stk-seg button.is-on {
+  background: var(--color-rasta-gold, #f5c542);
+  color: var(--color-ink, #111);
+}
+.stk-form .stk-seg button:not(.is-on):hover {
+  color: inherit;
+}
+.stk-units {
+  display: flex;
+  flex-wrap: wrap;
+}
+.stk-units button {
+  flex: 1 1 auto;
+  min-height: 42px;
+}
+.stk-units button + button {
+  border-left: 1px solid var(--ap-line);
+}
+
+/* why the button can't be used yet */
+.stk-why {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--color-red-soft, #ff8a8a);
+}
+.stk-why.is-soft {
+  color: var(--ap-muted);
+}

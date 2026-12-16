@@ -14,9 +14,11 @@ import { BuyerGstin } from "@/components/admin/order/BuyerGstin";
 import { Confirm } from "@/components/admin/order/Confirm";
 import { OrderProfit } from "@/components/admin/order/OrderProfit";
 import { Roadmap, STEP_DO, STEP_LABEL, StepForm } from "@/components/admin/order/Steps";
+import { TrackingForm } from "@/components/admin/order/Ship";
+import { useListHref } from "@/components/admin/order/list";
 import { useAuth } from "@/lib/auth";
 import { gstLabel } from "@/lib/gst";
-import { actionsFor, eventText, STEPS, type OrderAction, type OrderStatus } from "@/lib/order-status";
+import { actionsFor, editBlock, eventText, STEPS, type OrderAction, type OrderStatus } from "@/lib/order-status";
 import {
   addOrderComment,
   cameBack,
@@ -76,6 +78,10 @@ export default function AroniumOrderDoc() {
   const [selPay, setSelPay] = useState<string | null>(null);
   const [asking, setAsking] = useState<OrderAction | null>(null);
   const [form, setForm] = useState<"refund" | "return" | "edit" | null>(null);
+  // "Cancel and refund" on an invoiced order: the refund form, everything picked, back in stock
+  const [cancelling, setCancelling] = useState(false);
+  const [tracking, setTracking] = useState(false);
+  const listHref = useListHref();
   const [undoing, setUndoing] = useState<Refund | null>(null);
   const [stepping, setStepping] = useState<OrderStatus | null>(null);
   const [answering, setAnswering] = useState<OrderRequest | null>(null);
@@ -98,7 +104,7 @@ export default function AroniumOrderDoc() {
   const [logging, setLogging] = useState(false);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [contacts, setContacts] = useState<OrderContact[]>([]);
-  const [methods, setMethods] = useState<string[]>(["UPI", "Bank transfer", "Cash"]);
+  const [methods, setMethods] = useState<string[]>(["UPI", "Card", "Bank transfer", "Cash"]);
   const lineMenu = useArMenu();
   const payMenu = useArMenu();
 
@@ -169,6 +175,7 @@ export default function AroniumOrderDoc() {
       setResending(false);
       setComingBack(false);
       setBackConfirm(false);
+      setCancelling(false);
       await load();
     } catch (e) {
       setErr(errText(e));
@@ -176,6 +183,7 @@ export default function AroniumOrderDoc() {
       setForm(null);
       setUndoing(null);
       setStepping(null);
+      setCancelling(false);
     }
     setBusy(false);
   }
@@ -206,19 +214,19 @@ export default function AroniumOrderDoc() {
   if (o === undefined)
     return (
       <div className="arx">
-        <DocStrip listHref="/admin/orders" tab="…" closeHref="/admin/orders" />
+        <DocStrip listHref={listHref} tab="…" closeHref={listHref} />
         <p className="arx-dim">{err || "Loading the order."}</p>
       </div>
     );
   if (o === null)
     return (
       <div className="arx">
-        <DocStrip listHref="/admin/orders" tab="Not found" closeHref="/admin/orders" />
+        <DocStrip listHref={listHref} tab="Not found" closeHref={listHref} />
         <p className="arx-dim">This order doesn&apos;t exist, or was removed.</p>
       </div>
     );
 
-  const actions = actionsFor(o.status);
+  const actions = actionsFor(o.status, !!o.invoice_number);
   const items = o.order_items ?? [];
   const count = items.reduce((n, i) => n + i.quantity, 0);
   const ship = o.shipments?.[0];
@@ -228,6 +236,11 @@ export default function AroniumOrderDoc() {
   const openReq = (o.order_requests ?? []).find((r) => r.status === "open");
   const canEdit = ["pending", "paid", "packed"].includes(o.status) && refunds.amount === 0 && !o.invoice_number;
   const canRefund = ["paid", "packed", "shipped", "delivered"].includes(o.status) && left > 0;
+  // why Edit is greyed, said on it and under the status
+  const editWhy = canEdit ? "" : editBlock(o, refunds.amount);
+  // paid or packed with an invoice: cancelling is a full refund with the items back in stock
+  const cancelRefund = (o.status === "paid" || o.status === "packed") && !!o.invoice_number && canRefund;
+  const startCancelRefund = () => (setCancelling(true), setForm("refund"));
   const canReturn = ["shipped", "delivered"].includes(o.status) && left > 0 && items.some((i) => i.quantity > (refunds.byItem.get(i.id) ?? 0));
   const balance = paid == null || o.status === "cancelled" || o.status === "refunded" ? 0 : Math.round((o.total - paid) * 100) / 100;
   const failed = o.status === "shipped" && !!o.delivery_failed_at;
@@ -286,12 +299,23 @@ export default function AroniumOrderDoc() {
   const paidSum = r2(captured.reduce((n, x) => n + x.amount, 0));
   // Print and Save as PDF go straight to the print window (the invoice is
   // issued on first print, as before); Print preview shows it first
-  const printDoc = (doc: "invoice" | "cn") =>
+  const printDoc = (doc: "invoice" | "cn" | "slip") =>
     printFrame(invoiceSrc([o.id], doc), ".prt-page", (m) => toastError(new Error(m)));
   const canInvoice = o.paid_total != null && o.status !== "cancelled";
   const reqs = o.order_requests ?? [];
   const dirty = notes !== o.notes || comment.trim() !== "";
 
+  // accepting a request: an unpaid order is simply cancelled; a paid one
+  // opens the refund (or return) form filled in from the request
+  const accept = (r: OrderRequest) => {
+    if (o.status === "pending" && r.kind === "cancel")
+      return void act(async () => {
+        await updateOrder(o.id, "cancelled", { note: `Cancelled at the customer's request${r.reason ? `: ${r.reason}` : ""}`, restock: true });
+        await resolveRequest(r.id, true, "");
+      }, `${o.order_number} cancelled at the customer's request`);
+    setAnswering(r);
+    setForm(r.kind === "cancel" ? "refund" : "return");
+  };
   const startFail = () => (setFailWhy(reasons[0]), setFailNote(""), setFailing(true));
   const startResend = () => (setReCarrier(ship?.carrier ?? ""), setReTracking(""), setResending(true));
   const startRto = () => {
@@ -310,17 +334,20 @@ export default function AroniumOrderDoc() {
 
   return (
     <div className="arx">
-      <DocStrip listHref="/admin/orders" tab={o.order_number} closeHref="/admin/orders" />
+      <DocStrip listHref={listHref} tab={o.order_number} closeHref={listHref} />
       <ArToolbar
         tools={[
           { icon: nextStep ? (NEXT_ICON[nextStep.to] ?? "open") : "open", label: nextStep?.label ?? "Next step", disabled: busy || !nextStep || !!openReq || failed, onClick: () => nextStep && pickStep(nextStep.to) },
-          { icon: "history", label: "Log a contact", disabled: !(o.status === "pending" || o.profile_id), onClick: () => setLogging(true) },
+          { icon: "history", label: "Log a contact", onClick: () => setLogging(true) },
           { icon: "truck", label: failed ? "Send again" : "Delivery failed", disabled: busy || o.status !== "shipped", onClick: failed ? startResend : startFail },
           { icon: "import", label: "Returned (RTO)", disabled: busy || !failed, onClick: startRto, title: "Returned to origin" },
-          { icon: "edit", label: "Edit order", disabled: busy || !canEdit, onClick: () => setForm("edit") },
+          { icon: "edit", label: "Edit order", disabled: busy || !canEdit, onClick: () => setForm("edit"), title: editWhy || undefined },
           { icon: "import", label: "Return items", disabled: busy || !canReturn, onClick: () => setForm("return") },
           { icon: "export", label: "Refund", disabled: busy || !canRefund, onClick: () => setForm("refund") },
-          { icon: "clear", label: cancel?.label ?? "Cancel order", disabled: busy || !cancel, onClick: () => cancel && setAsking(cancel) },
+          cancelRefund
+            ? { icon: "clear", label: "Cancel and refund", disabled: busy, onClick: startCancelRefund, title: `Invoice ${o.invoice_number} is issued, so the order is called off with a full refund (a credit note), items back in stock` }
+            : { icon: "clear", label: cancel?.label ?? "Cancel order", disabled: busy || !cancel, onClick: () => cancel && setAsking(cancel) },
+          { icon: "print", label: "Packing slip", onClick: () => printDoc("slip"), disabled: o.status === "cancelled", title: "Items, quantities and the ship-to address, no prices" },
           { icon: "print", label: o.invoice_number ? "Invoice" : "Issue invoice", onClick: () => setPreview("invoice"), disabled: !canInvoice, title: o.invoice_number ? `Invoice ${o.invoice_number}` : "Issued on first print" },
           { icon: "print", label: "Credit notes", onClick: () => setPreview("cn"), disabled: !(o.invoice_number && (o.order_refunds ?? []).length > 0) },
           { icon: "refresh", label: "Refresh", onClick: () => void load() },
@@ -365,14 +392,11 @@ export default function AroniumOrderDoc() {
           <button
             type="button"
             className="arx-minib is-b"
-            disabled={busy || !canRefund}
-            title={canRefund ? undefined : "Nothing left to refund on this order"}
-            onClick={() => {
-              setAnswering(openReq);
-              setForm(openReq.kind === "cancel" ? "refund" : "return");
-            }}
+            disabled={busy || (!canRefund && !(o.status === "pending" && openReq.kind === "cancel"))}
+            title={canRefund || o.status === "pending" ? undefined : "Nothing left to refund on this order"}
+            onClick={() => accept(openReq)}
           >
-            {openReq.kind === "cancel" ? "Accept and refund everything" : "Accept and refund"}
+            {o.status === "pending" && openReq.kind === "cancel" ? "Accept and cancel" : openReq.kind === "cancel" ? "Accept and refund everything" : "Accept and refund"}
           </button>
           <button type="button" className="arx-minib" disabled={busy} onClick={() => (setReply(""), setDeclining(openReq))}>
             Decline
@@ -436,6 +460,12 @@ export default function AroniumOrderDoc() {
         <div className="arx-hcell">
           <span className="arx-sub" style={{ maxWidth: 420, whiteSpace: "normal" }}>
             {next}
+            {editWhy && ["pending", "paid", "packed"].includes(o.status) && (
+              <>
+                <br />
+                Edit: {editWhy}
+              </>
+            )}
           </span>
         </div>
       </DocHead>
@@ -461,7 +491,7 @@ export default function AroniumOrderDoc() {
           <div className="arx-pane">
             <MiniBar
               tools={[
-                { icon: "edit", label: "Edit", disabled: busy || !canEdit, onClick: () => setForm("edit"), title: canEdit ? undefined : o.invoice_number ? "An issued invoice can't change: refund instead" : "This order can't be edited now" },
+                { icon: "edit", label: "Edit", disabled: busy || !canEdit, onClick: () => setForm("edit"), title: editWhy || (canEdit ? undefined : "This order can't be edited now") },
                 { icon: "clear", label: "Delete", disabled: busy || !canEdit || !selLine, onClick: () => setForm("edit") },
                 { icon: "import", label: "Return items", disabled: busy || !canReturn, onClick: () => setForm("return") },
                 { icon: "export", label: "Refund", disabled: busy || !canRefund, onClick: () => setForm("refund") },
@@ -591,7 +621,7 @@ export default function AroniumOrderDoc() {
                 { icon: "edit", label: "Edit", disabled: true, title: "A payment stays as recorded; refund instead" },
                 { icon: "clear", label: "Delete", disabled: true, title: "A payment stays as recorded; refund instead" },
                 balance < 0 && { icon: "export", label: "Mark refund paid", disabled: busy, onClick: () => void act(() => settleBalance(o.id), `${money(-balance)} marked as refunded`) },
-                { icon: "history", label: "Log a contact", disabled: !(o.status === "pending" || o.profile_id), onClick: () => setLogging(true) },
+                { icon: "history", label: "Log a contact", onClick: () => setLogging(true) },
               ]}
             />
             <div
@@ -650,7 +680,7 @@ export default function AroniumOrderDoc() {
           <section className="arx-card">
             <h3>Deliver to</h3>
             <p className="arx-lines">
-              {[o.address_line1, o.address_line2, o.address_landmark && (/^near\b/i.test(o.address_landmark.trim()) ? o.address_landmark.trim() : `Near ${o.address_landmark}`), `${o.address_city}, ${o.address_state} ${o.address_pincode}`]
+              {[o.address_line1, o.address_line2, o.address_landmark && (/^near\b/i.test(o.address_landmark.trim()) ? o.address_landmark.trim() : `Near ${o.address_landmark}`), `${[o.address_city, o.address_state].filter(Boolean).join(", ")} ${o.address_pincode}`.trim()]
                 .filter(Boolean)
                 .map((l) => (
                   <span key={String(l)}>{l}</span>
@@ -688,6 +718,9 @@ export default function AroniumOrderDoc() {
               <button type="button" className="arx-minib is-b" disabled={busy || o.status !== "packed"} onClick={() => setStepping("shipped")}>
                 <ArIcon name="truck" size={16} />
                 Ship with courier
+              </button>
+              <button type="button" className="arx-minib" disabled={busy || o.status !== "shipped"} onClick={() => setTracking(true)} title={o.status === "shipped" ? "Fix or add the courier and tracking number; the order stays shipped" : "Once it's shipped"}>
+                Edit tracking
               </button>
               <button type="button" className="arx-minib" disabled={busy || o.status !== "shipped" || failed} onClick={startFail}>
                 Delivery failed
@@ -732,7 +765,7 @@ export default function AroniumOrderDoc() {
                   WhatsApp
                 </a>
               )}
-              <button type="button" className="arx-minib" disabled={!(o.status === "pending" || o.profile_id)} onClick={() => setLogging(true)}>
+              <button type="button" className="arx-minib" onClick={() => setLogging(true)}>
                 Log a call or message
               </button>
             </div>
@@ -793,11 +826,9 @@ export default function AroniumOrderDoc() {
                             <button
                               type="button"
                               className="arx-minib is-b"
-                              disabled={busy || !canRefund}
-                              onClick={() => {
-                                setAnswering(r);
-                                setForm(r.kind === "cancel" ? "refund" : "return");
-                              }}
+                              disabled={busy || (!canRefund && !(o.status === "pending" && r.kind === "cancel"))}
+                              title={canRefund || o.status === "pending" ? undefined : "Nothing left to refund on this order"}
+                              onClick={() => accept(r)}
                             >
                               Accept
                             </button>
@@ -903,11 +934,9 @@ export default function AroniumOrderDoc() {
               <button className="arx-minib is-b" disabled={busy || !comment.trim()}>
                 Post
               </button>
-              {o.profile_id && (
-                <button type="button" className="arx-minib" onClick={() => setLogging(true)}>
-                  Log a call or message
-                </button>
-              )}
+              <button type="button" className="arx-minib" onClick={() => setLogging(true)}>
+                Log a call or message
+              </button>
             </form>
             {timeline.length ? (
               <ol className="arx-tl">
@@ -965,6 +994,7 @@ export default function AroniumOrderDoc() {
           [
             { label: o.invoice_number ? `Print invoice ${o.invoice_number}` : "Issue invoice", onClick: () => printDoc("invoice"), disabled: !canInvoice },
             { label: "Print credit notes", onClick: () => printDoc("cn"), disabled: !(o.invoice_number && (o.order_refunds ?? []).length > 0) },
+            { label: "Print packing slip", onClick: () => printDoc("slip"), disabled: o.status === "cancelled" },
           ],
         )}
       />
@@ -1020,6 +1050,7 @@ export default function AroniumOrderDoc() {
             to={stepping}
             busy={busy}
             onCancel={() => setStepping(null)}
+            onRefund={canRefund ? () => (setStepping(null), startCancelRefund()) : undefined}
             onConfirm={(opts) =>
               act(
                 () => setStep(o.id, stepping, opts),
@@ -1029,13 +1060,26 @@ export default function AroniumOrderDoc() {
           />
         )}
       </Dialog>
-      <Dialog open={form !== null} onClose={() => (setForm(null), setAnswering(null), setComingBack(false))} wide={form === "edit"}>
+      <Dialog open={tracking} onClose={() => setTracking(false)}>
+        {tracking && (
+          <TrackingForm
+            order={o}
+            onCancel={() => setTracking(false)}
+            onDone={() => {
+              setTracking(false);
+              toast(`Tracking saved on ${o.order_number}`);
+              void load();
+            }}
+          />
+        )}
+      </Dialog>
+      <Dialog open={form !== null} onClose={() => (setForm(null), setAnswering(null), setComingBack(false), setCancelling(false))} wide={form === "edit"}>
         {(form === "refund" || form === "return") && (
           <RefundForm
             order={o}
             mode={form}
             busy={busy}
-            onCancel={() => (setForm(null), setAnswering(null), setComingBack(false))}
+            onCancel={() => (setForm(null), setAnswering(null), setComingBack(false), setCancelling(false))}
             onSubmit={(r: RefundInput) =>
               act(
                 async () => {
@@ -1045,7 +1089,9 @@ export default function AroniumOrderDoc() {
                 },
                 comingBack
                   ? `${o.order_number} came back · ${money(r.amount)} refunded`
-                  : answering
+                  : cancelling
+                    ? `${o.order_number} cancelled · ${money(r.amount)} refunded, credit note issued`
+                    : answering
                     ? `${answering.kind === "cancel" ? "Cancellation" : "Return"} approved · ${money(r.amount)} refunded`
                     : `${r.returned ? "Return recorded" : "Refunded"} · ${money(r.amount)} on ${o.order_number}`,
               )
@@ -1058,7 +1104,9 @@ export default function AroniumOrderDoc() {
                   ? answering.kind === "cancel"
                     ? { everything: true, restock: true, note: `Cancelled at the customer's request${answering.reason ? `: ${answering.reason}` : ""}` }
                     : { qty: Object.fromEntries(answering.items.map((x) => [x.item, x.qty])), restock: true, note: answering.reason }
-                  : undefined
+                  : cancelling
+                    ? { everything: true, restock: true, title: "Cancel and refund", note: "Order cancelled" }
+                    : undefined
             }
           />
         )}

@@ -8,13 +8,17 @@ import "@/components/admin/storefront.css";
 import { ArEmpty, ArGrid, ArScreen, ArSection, ArSwitch, ArToolbar, stdMenu, Tick, useArKeys, type ArCol } from "./aronium-kit";
 import { ArField, ArHelp, ArInfo, ArPanel } from "./aronium-help";
 import { ArConfirm } from "./aronium-d-kit";
+import { useLeaveGuard } from "../kit";
 
 // Storefront • Banners as an Aronium list: the homepage's rotating banners
 // in the order they turn, a row each. New banner / Edit / Delete / Move up /
 // Move down / Show on the homepage from the toolbar and the right-click
 // menu; Edit opens Aronium's slide-in panel with a preview, the words, where
 // it goes, the colour or picture and the dates it runs between. Showing or
-// hiding saves at once (with Undo); the rest waits for Save.
+// hiding saves at once (with Undo); the rest waits for Save. New banner
+// opens the panel empty: nothing is saved until "Save and show" (or "Save
+// hidden" with the switch off), and it goes first in the list. A picture is
+// saved the moment it uploads.
 const TONES: [Tone, string][] = [
   ["gold", "Gold"],
   ["green", "Green"],
@@ -35,7 +39,7 @@ export default function AroniumBanners() {
   const load = () =>
     listRows("site_banners").then(
       (l) => {
-        setList(l);
+        setList(l.slice().sort((a, b) => a.position - b.position));
         setErr("");
       },
       (e) => setErr(errText(e)),
@@ -48,17 +52,9 @@ export default function AroniumBanners() {
   const i = rows.findIndex((b) => b.id === sel);
   const picked = i >= 0 ? rows[i] : null;
 
-  async function add() {
-    try {
-      const id = await saveRow("site_banners", { title: "New banner", subtitle: "", image_url: "", link_url: "/shop/", button_label: "Shop now", tone: "gold", position: rows.length, is_visible: false });
-      const fresh = await listRows("site_banners");
-      setList(fresh);
-      setSel(id);
-      setEdit(fresh.find((b) => b.id === id) ?? null);
-      toast("Banner added, switched off until it's ready");
-    } catch (e) {
-      toastError(errText(e));
-    }
+  // a new banner: the panel opens with a draft; nothing is saved until Save
+  function add() {
+    setEdit({ id: "", title: "", subtitle: "", image_url: "", link_url: "/shop/", button_label: "Shop now", tone: "gold", position: Math.min(0, ...rows.map((b) => b.position)) - 1, is_visible: true, starts_at: null, ends_at: null } as Banner);
   }
   async function move(k: number, d: number) {
     if (k + d < 0 || k + d >= rows.length) return;
@@ -127,11 +123,11 @@ export default function AroniumBanners() {
         tools={[
           { icon: "refresh", label: "Refresh", onClick: () => void load() },
           { icon: "add", label: "New banner", onClick: () => void add() },
-          { icon: "edit", label: "Edit", disabled: !picked, onClick: () => picked && setEdit(picked) },
-          { icon: "del", label: "Delete", disabled: !picked, onClick: () => picked && setDel(picked) },
-          { icon: "export", label: "Move up", disabled: !picked || i === 0, onClick: () => move(i, -1) },
-          { icon: "import", label: "Move down", disabled: !picked || i === rows.length - 1, onClick: () => move(i, 1) },
-          { icon: "preview", label: picked?.is_visible ? "Hide" : "Show", disabled: !picked, onClick: () => picked && show(picked, !picked.is_visible) },
+          { icon: "edit", label: "Edit", disabled: !picked, reason: "Pick a row in the list first", onClick: () => picked && setEdit(picked) },
+          { icon: "del", label: "Delete", disabled: !picked, reason: "Pick a row in the list first", onClick: () => picked && setDel(picked) },
+          { icon: "export", label: "Move up", disabled: !picked || i === 0, reason: !picked ? "Pick a row in the list first" : "Already first", onClick: () => move(i, -1) },
+          { icon: "import", label: "Move down", disabled: !picked || i === rows.length - 1, reason: !picked ? "Pick a row in the list first" : "Already last", onClick: () => move(i, 1) },
+          { icon: "preview", label: picked?.is_visible ? "Hide" : "Show", disabled: !picked, reason: "Pick a row in the list first", onClick: () => picked && show(picked, !picked.is_visible) },
           { icon: "help", label: "Help", onClick: () => setHelp(true) },
         ]}
       />
@@ -145,7 +141,7 @@ export default function AroniumBanners() {
         <ArGrid cols={cols} rows={rows} keyOf={(b) => b.id} sel={sel} onSel={setSel} onOpen={setEdit} menu={menu} className="ars-grid" />
       )}
 
-      {edit && <BannerPanel key={edit.id} b={edit} onClose={() => setEdit(null)} onShow={(on) => show(edit, on)} onSaved={load} />}
+      {edit && <BannerPanel key={edit.id || "new"} b={edit} onClose={() => setEdit(null)} onShow={(on) => show(edit, on)} onSaved={load} />}
 
       <ArConfirm open={!!del} title={`Delete ${del?.title || "this banner"}?`} onYes={() => del && remove(del)} onClose={() => setDel(null)}>
         <p>It comes off the homepage and goes for good.</p>
@@ -153,19 +149,23 @@ export default function AroniumBanners() {
 
       <ArHelp open={help} onClose={() => setHelp(false)} title="Banners">
         <p>The banners that turn on the homepage, in this order: use Move up and Move down to change it. A banner with dates only shows between them.</p>
-        <p>Show and Hide save at once, with Undo. Everything else in the editor waits for Save. A new banner starts hidden until it&apos;s ready.</p>
+        <p>Show and Hide save at once, with Undo; switching a banner on with unsaved changes saves them too. A picture is saved as soon as it uploads. Everything else in the editor waits for Save. New banner: fill it in, then Save and show (or switch On the homepage off first to save it hidden). It goes first in the list.</p>
       </ArHelp>
     </ArScreen>
   );
 }
 
 function BannerPanel({ b, onClose, onShow, onSaved }: { b: Banner; onClose: () => void; onShow: (on: boolean) => Promise<void>; onSaved: () => Promise<void> | void }) {
+  const fresh = !b.id;
   const [d, setD] = useState(b);
   const [busy, setBusy] = useState(false);
   const set = (p: Partial<Banner>) => setD({ ...d, ...p });
-  const dirty = JSON.stringify({ ...d, is_visible: b.is_visible }) !== JSON.stringify(b);
+  // what's saved: the banner as it came, with a picture uploaded since
+  const [base, setBase] = useState(b);
+  const dirty = fresh ? !!d.title.trim() : JSON.stringify({ ...d, is_visible: base.is_visible }) !== JSON.stringify(base);
+  useLeaveGuard(dirty);
 
-  async function save() {
+  async function save(show = fresh ? d.is_visible : base.is_visible) {
     for (const u of [d.link_url, d.image_url])
       if (u && !/^(https:\/\/|\/)/.test(u)) {
         toastError("Links and pictures start with / (on the shop) or https://");
@@ -177,8 +177,15 @@ function BannerPanel({ b, onClose, onShow, onSaved }: { b: Banner; onClose: () =
     }
     setBusy(true);
     try {
-      await saveRow("site_banners", { ...d, is_visible: b.is_visible });
-      toast("Banner saved");
+      if (fresh) {
+        const { id: _id, ...row } = d;
+        void _id;
+        await saveRow("site_banners", { ...row, is_visible: show });
+        toast(show ? "Banner added and on the homepage" : "Banner saved, off the homepage until you switch it on");
+      } else {
+        await saveRow("site_banners", { ...d, is_visible: show });
+        toast(show && !base.is_visible ? "Banner saved and on the homepage" : "Banner saved");
+      }
       await onSaved();
       onClose();
     } catch (e) {
@@ -191,8 +198,14 @@ function BannerPanel({ b, onClose, onShow, onSaved }: { b: Banner; onClose: () =
     setBusy(true);
     try {
       const url = await uploadBannerImage(f);
-      set({ image_url: url });
-      toast("Picture uploaded: save the banner to use it");
+      setD((x) => ({ ...x, image_url: url }));
+      // the upload is the change: on a saved banner it's kept at once
+      if (!fresh) {
+        await saveRow("site_banners", { id: b.id, image_url: url });
+        setBase((x) => ({ ...x, image_url: url }));
+        toast(base.is_visible ? "Picture saved: it's on the homepage now" : "Picture saved");
+        void onSaved();
+      }
     } catch (e) {
       toastError(errText(e));
     }
@@ -200,7 +213,16 @@ function BannerPanel({ b, onClose, onShow, onSaved }: { b: Banner; onClose: () =
   }
 
   return (
-    <ArPanel open title={b.title || "Banner"} width="wide" canSave={dirty && !busy} onSave={save} onClose={onClose}>
+    <ArPanel
+      open
+      title={fresh ? "New banner" : b.title || "Banner"}
+      width="wide"
+      canSave={dirty && !busy}
+      saveReason={fresh ? "Type a heading first" : busy ? "Saving" : "Nothing changed yet"}
+      saveLabel={fresh ? (d.is_visible ? "Save and show" : "Save hidden") : "Save"}
+      onSave={() => void save()}
+      onClose={onClose}
+    >
       <div className="sfm-banner-preview ard4-preview" data-tone={d.tone} style={d.image_url ? { backgroundImage: `url("${d.image_url.replace(/"/g, "")}")` } : undefined}>
         <b>{d.title || "Heading"}</b>
         {d.subtitle && <span>{d.subtitle}</span>}
@@ -209,11 +231,14 @@ function BannerPanel({ b, onClose, onShow, onSaved }: { b: Banner; onClose: () =
       <div className="ara-toggles">
         <ArSwitch
           on={d.is_visible}
-          label="On the homepage"
+          label={d.is_visible ? "On the homepage" : "Off the homepage"}
           disabled={busy}
           onChange={(on) => {
             setD((x) => ({ ...x, is_visible: on }));
-            void onShow(on);
+            if (fresh) return;
+            // switching on with unsaved changes saves them too, so the homepage never shows the old words
+            if (on && dirty) void save(true);
+            else void onShow(on);
           }}
         />
       </div>

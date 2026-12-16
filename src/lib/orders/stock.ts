@@ -113,7 +113,7 @@ export async function getSettings(): Promise<StoreSettings> {
     store_state: data.store_state ?? "",
     return_days: data.return_days ?? 7,
     unpaid_hours: data.unpaid_hours ?? 48,
-    payment_methods: (data.payment_methods as string[] | null) ?? ["UPI", "Bank transfer", "Cash"],
+    payment_methods: (data.payment_methods as string[] | null) ?? ["UPI", "Card", "Bank transfer", "Cash"],
     low_stock_at: data.low_stock_at ?? 3,
     store_name: data.store_name ?? "Babajee",
     legal_name: data.legal_name ?? "",

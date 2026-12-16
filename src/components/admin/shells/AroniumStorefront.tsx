@@ -10,6 +10,7 @@ import { deleteRow, getLook, listRows, reorder, saveLook, saveRow, SECTION_KINDS
 import { errText } from "@/lib/orders-db";
 import { ArEmpty, ArGrid, ArScreen, ArSection, ArSwitch, ArToolbar, stdMenu, Tick, useArKeys, type ArCol } from "./aronium-kit";
 import { ArField, ArHelp, ArInfo, ArPanel } from "./aronium-help";
+import { useLeaveGuard } from "../kit";
 import { ArConfirm, ArSubTabs } from "./aronium-d-kit";
 import ColourEditor from "@/components/admin/colours/ColourEditor";
 
@@ -63,6 +64,8 @@ export default function AroniumStorefront() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // leaving with the announcement typed but not saved asks first
+  useLeaveGuard(!!look && (line.announcement !== look.announcement || line.announcement_link !== look.announcement_link));
   async function saveLine() {
     const link = line.announcement_link.trim();
     if (link && !/^(https:\/\/|\/)/.test(link)) {
@@ -72,6 +75,7 @@ export default function AroniumStorefront() {
     try {
       await saveLook({ announcement: line.announcement.trim(), announcement_link: link });
       setLook((l) => (l ? { ...l, announcement: line.announcement.trim(), announcement_link: link } : l));
+      setLine({ announcement: line.announcement.trim(), announcement_link: link });
       toast(line.announcement.trim() ? "Announcement saved" : "Announcement taken down");
     } catch (x) {
       toastError(errText(x));
@@ -181,21 +185,21 @@ export default function AroniumStorefront() {
       : tab === "line"
         ? [
             { icon: "refresh", label: "Refresh", onClick: loadAll },
-            { icon: "save", label: "Save", disabled: !look, onClick: () => void saveLine() },
-            { icon: "clear", label: "Take down", disabled: !look?.announcement, onClick: () => setLine({ announcement: "", announcement_link: "" }) },
+            { icon: "save", label: "Save", disabled: !look, reason: "Loading", onClick: () => void saveLine() },
+            { icon: "clear", label: "Take down", disabled: !look?.announcement, reason: "There is no announcement up", onClick: () => setLine({ announcement: "", announcement_link: "" }) },
             { icon: "help", label: "Help", onClick: () => setHelp(true) },
           ]
         : [
             { icon: "refresh", label: "Refresh", onClick: loadAll },
             { icon: "add", label: "New section", onClick: () => setAdding(true) },
-            { icon: "edit", label: "Edit", disabled: !pickedS, onClick: () => pickedS && setEdit(pickedS) },
-            { icon: "del", label: "Delete", disabled: !pickedS, onClick: () => pickedS && setDel(pickedS) },
-            { icon: "export", label: "Move up", disabled: !pickedS || si === 0, onClick: () => move(si, -1) },
-            { icon: "import", label: "Move down", disabled: !pickedS || si === list.length - 1, onClick: () => move(si, 1) },
+            { icon: "edit", label: "Edit", disabled: !pickedS, reason: "Pick a row in the list first", onClick: () => pickedS && setEdit(pickedS) },
+            { icon: "del", label: "Delete", disabled: !pickedS, reason: "Pick a row in the list first", onClick: () => pickedS && setDel(pickedS) },
+            { icon: "export", label: "Move up", disabled: !pickedS || si === 0, reason: !pickedS ? "Pick a row in the list first" : "Already first", onClick: () => move(si, -1) },
+            { icon: "import", label: "Move down", disabled: !pickedS || si === list.length - 1, reason: !pickedS ? "Pick a row in the list first" : "Already last", onClick: () => move(si, 1) },
             {
               icon: "preview",
               label: pickedS?.is_visible ? "Hide" : "Show",
-              disabled: !pickedS,
+              disabled: !pickedS, reason: "Pick a row in the list first",
               onClick: () => pickedS && update(pickedS, { is_visible: !pickedS.is_visible }, pickedS.is_visible ? "Hidden from the homepage" : "Shown on the homepage", true),
             },
             { icon: "help", label: "Help", onClick: () => setHelp(true) },
@@ -316,6 +320,7 @@ function SectionPanel({ s, cats, cols, onClose, onSave, onShow }: { s: HomeSecti
   const k = SECTION_KINDS.find((x) => x.kind === s.kind);
   const [d, setD] = useState({ title: s.title, body: s.body, ref: s.ref, item_count: s.item_count, is_visible: s.is_visible });
   const dirty = d.title !== s.title || d.body !== s.body || d.ref !== s.ref || d.item_count !== s.item_count;
+  useLeaveGuard(dirty);
   return (
     <ArPanel
       open
@@ -334,7 +339,9 @@ function SectionPanel({ s, cats, cols, onClose, onSave, onShow }: { s: HomeSecti
           label="Shown"
           onChange={(on) => {
             setD({ ...d, is_visible: on });
-            void onShow(on);
+            // showing it with unsaved changes saves them too, so the homepage never shows the old words
+            if (on && dirty) void onSave({ title: d.title, body: d.body, ref: d.ref, item_count: d.item_count, is_visible: true }).then(onClose);
+            else void onShow(on);
           }}
         />
       </div>

@@ -13,6 +13,7 @@ import { errText, getSettings, listCustomers, type Customer, type StoreSettings 
 import { useAuth } from "@/lib/auth";
 import { can, useStaff } from "@/lib/staff";
 import { ArIcon } from "../shells/aronium-kit";
+import { invoiceSrc, printFrame, printReceipt } from "../print/printing";
 import CounterSettingsForm from "./CounterSettings";
 import { CreditPanel, ON_ACCOUNT, RefundPanel, SplitPanel } from "./TillMore";
 import { DrawerPanel, HistoryPanel, ParkedPanel, type Parked } from "./TillPanels";
@@ -173,7 +174,9 @@ export default function Till() {
       toast(`Only ${v.stock_qty} of ${p.name}${v.label !== "Default" ? ` · ${v.label}` : ""} in stock`);
       return;
     }
-    if (!(v.price > 0)) toast(`${p.name} has no price: set one with Price`);
+    // no shelf price: ask for this sale's price straight away (it isn't a discount)
+    const unpriced = !(v.price > 0);
+    if (unpriced) toast(`${p.name} has no price: type one for this sale`);
     if (at >= 0) {
       setLines(lines.map((l, i) => (i === at ? { ...l, qty: l.qty + qty } : l)));
       setSel(at);
@@ -196,7 +199,8 @@ export default function Till() {
       setSel(lines.length);
     }
     setPick(null);
-    search.current?.focus();
+    if (unpriced) setPanel("price");
+    else search.current?.focus();
   }
   const setLine = (i: number, patch: Partial<Line>) => setLines(lines.map((l, n) => (n === i ? { ...l, ...patch } : l)));
   function setQty(i: number, qty: number) {
@@ -247,7 +251,7 @@ export default function Till() {
       }
     }
     if (!id) return toast("No sale at the counter today yet");
-    router.push(`/admin/counter/receipt?id=${id}&reprint=1&print=1`);
+    printReceipt(`id=${id}&reprint=1`, (m) => toast(m));
   }
   function clear() {
     setLines([]);
@@ -329,8 +333,11 @@ export default function Till() {
   async function complete(pays: { method: string; amount: number; reference?: string }[]) {
     if (!lines.length || busy) return;
     if (drawerShut) {
+      // the first sale of the day: open the drawer, and the sale goes through after
+      waiting.current = pays;
+      setDrawerTab("now");
       setPanel("drawer");
-      return toast("Open the cash drawer first");
+      return toast("Open the cash drawer: the sale goes through once it's open");
     }
     const bad = charged.map((l) => (rules ? priceProblem(l.list, l.price, rules) : null)).find(Boolean);
     if (bad) return toast(bad);
@@ -359,14 +366,32 @@ export default function Till() {
       clear();
       setPanel(null);
       toast(sale.change > 0 ? `Sale ${sale.number} done. Change ₹${money(sale.change)}` : `Sale ${sale.number} done`);
-      if (rules?.autoPrint) router.push(`/admin/counter/receipt?id=${sale.id}&print=1`);
+      // printed from here, so the till (and its Last sale band) stays
+      if (rules?.autoPrint) printReceipt(`id=${sale.id}`, (m) => toast(m));
     } catch (e) {
-      toastError(e);
-      if (/drawer/i.test(errText(e))) void loadSession();
+      if (/drawer/i.test(errText(e))) {
+        // the database says the drawer is shut: open it right here, then the sale goes through
+        waiting.current = pays;
+        void loadSession();
+        setDrawerTab("now");
+        setPanel("drawer");
+        toast("Open the cash drawer: the sale goes through once it's open");
+      } else toastError(e);
     }
     setBusy(false);
   }
   const payExact = (method: string) => void complete([{ method, amount: due }]);
+  // a sale held while the drawer was opened; it goes through once it's open
+  const waiting = useRef<{ method: string; amount: number; reference?: string }[] | null>(null);
+  useEffect(() => {
+    if (!session || !waiting.current || busy) return;
+    const pays = waiting.current;
+    waiting.current = null;
+    setPanel(null);
+    void complete(pays);
+    // complete() reads the ticket as it stands
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session]);
 
   function park() {
     if (!lines.length) return toast("Nothing to save: the ticket is empty");
@@ -445,7 +470,13 @@ export default function Till() {
         <TopBtn icon="customer" label="Customer" onClick={() => setPanel("customer")} on={!!who.name || !!who.id} />
         <TopBtn icon="swap" label="Transfer" disabled title="For tables in a restaurant; a shop counter doesn't need it" />
         <TopBtn icon="percent" label="Discount" disabled={!lines.length || !canDiscount} onClick={() => setPanel("discount")} title={canDiscount ? undefined : "Discounts are off (Settings › Counter)"} />
-        <TopBtn icon="tag" label="Price" disabled={!line || !canDiscount} onClick={() => setPanel("price")} />
+        <TopBtn
+          icon="tag"
+          label="Price"
+          disabled={!line || !(canDiscount || !(line.list > 0))}
+          onClick={() => setPanel("price")}
+          title={line && !(line.list > 0) ? "No shelf price: type this sale's price" : canDiscount ? undefined : "Price changes are off (Settings › Counter). An item without a price can still be priced here."}
+        />
         <TopBtn icon="add" label="New sale" onClick={() => (lines.length ? park() : clear())} title="Saves this ticket for later and starts a new one" />
         <TopBtn
           icon="refund"
@@ -491,8 +522,12 @@ export default function Till() {
           Last sale {last.number}
           {last.change > 0 ? ` · change ₹${money(last.change)}` : ""}
           <span className="tl-sp" />
-          <Link href={`/admin/counter/receipt?id=${last.id}&reprint=1`}>Receipt</Link>
-          <Link href={`/admin/orders/print?ids=${last.id}&doc=invoice`}>GST invoice</Link>
+          <button type="button" onClick={() => printReceipt(`id=${last.id}&reprint=1`, (m) => toast(m))} title="Print the receipt again, without leaving the till">
+            Receipt
+          </button>
+          <button type="button" onClick={() => printFrame(invoiceSrc([last.id]), ".prt-page", (m) => toast(m))} title="Print the A4 GST invoice, without leaving the till">
+            GST invoice
+          </button>
           <Link href={`/admin/orders/view?id=${last.id}`}>Open</Link>
           <button type="button" aria-label="Hide" onClick={() => setLast(null)}>
             ×
@@ -722,8 +757,10 @@ export default function Till() {
           onClose={() => setPanel(null)}
           onDone={(id) => {
             setPanel(null);
-            if (rules?.autoPrint) router.push(`/admin/counter/receipt?refund=${id}&print=1`);
-            else toast("Refunded. Reprint it from ≡ › View sales history");
+            if (rules?.autoPrint) {
+              printReceipt(`refund=${id}`, (m) => toast(m));
+              toast("Refunded");
+            } else toast("Refunded. Reprint it from ≡ › View sales history");
           }}
         />
       )}
@@ -735,7 +772,10 @@ export default function Till() {
           onDone={(id) => {
             setPanel(null);
             if (who.id) setOwes(null);
-            router.push(`/admin/counter/receipt?credit=${id}${rules?.autoPrint ? "&print=1" : ""}`);
+            if (rules?.autoPrint) {
+              printReceipt(`credit=${id}`, (m) => toast(m));
+              toast("Payment taken");
+            } else router.push(`/admin/counter/receipt?credit=${id}`);
           }}
         />
       )}
@@ -766,8 +806,9 @@ export default function Till() {
       )}
       {panel === "price" && line && rules && (
         <NumberPanel
+          key={line.key}
           title={`Price · ${line.name}`}
-          label={`Price per piece (listed at ₹${money(line.list)})`}
+          label={line.list > 0 ? `Price per piece (listed at ₹${money(line.list)})` : "Price per piece (no shelf price: this is the price for this sale)"}
           start={line.price}
           onClose={() => setPanel(null)}
           onDone={(v) => {
@@ -877,7 +918,11 @@ function PayPanel({
   const [ref, setRef] = useState("");
   const isCash = method.toLowerCase() === cash.toLowerCase();
   const isAccount = method === ON_ACCOUNT;
-  const owedHere = pays.filter((p) => p.method === ON_ACCOUNT).reduce((n, p) => n + p.amount, 0);
+  // the amount in the box counts on Done without pressing "+ Add payment"
+  const pending = Number(typed) > 0 && method ? { method, amount: round2(Number(typed)), reference: isCash ? "" : ref.trim() } : null;
+  const final = pending ? [...pays, pending] : pays;
+  const f = settle(due, final, cash);
+  const owedHere = final.filter((p) => p.method === ON_ACCOUNT).reduce((n, p) => n + p.amount, 0);
   const overLimit = account.room != null && owedHere > account.room + 0.005;
   // Split evenly: N payments of the chosen way, what's left shared equally
   function splitEvenly() {
@@ -971,27 +1016,27 @@ function PayPanel({
           </ul>
         )}
         <dl className="tl-settle">
-          <dt>Paid</dt>
-          <dd>₹{money(s.paid)}</dd>
-          {s.short > 0 && (
+          <dt>Paid{pending ? " (with the amount above)" : ""}</dt>
+          <dd>₹{money(f.paid)}</dd>
+          {f.short > 0 && (
             <>
               <dt>Still to pay</dt>
-              <dd className="is-bad">₹{money(s.short)}</dd>
+              <dd className="is-bad">₹{money(f.short)}</dd>
             </>
           )}
-          {s.change > 0 && (
+          {f.change > 0 && (
             <>
               <dt>Change</dt>
-              <dd className="is-good">₹{money(s.change)}</dd>
+              <dd className="is-good">₹{money(f.change)}</dd>
             </>
           )}
         </dl>
         {overLimit && <p className="adm-err">That&apos;s over their credit limit: ₹{money(account.room ?? 0)} more is allowed.</p>}
-        {s.overNotCash && <p className="adm-err">Only cash can be paid over the total. Lower the {pays.find((p) => p.method.toLowerCase() !== cash.toLowerCase())?.method} payment to what&apos;s due.</p>}
+        {f.overNotCash && <p className="adm-err">Only cash can be paid over the total. Lower the {final.find((p) => p.method.toLowerCase() !== cash.toLowerCase())?.method} payment to what&apos;s due.</p>}
       </div>
       <footer>
-        <button type="button" className="tl-ok" disabled={!s.ok || busy || overLimit} onClick={() => onDone(pays)}>
-          ✓ {busy ? "Saving…" : s.change > 0 ? `Done · change ₹${money(s.change)}` : "Done"}
+        <button type="button" className="tl-ok" disabled={!f.ok || busy || overLimit} onClick={() => onDone(final)}>
+          ✓ {busy ? "Saving…" : f.change > 0 ? `Done · change ₹${money(f.change)}` : "Done"}
         </button>
         <button type="button" onClick={onClose}>
           ✕ Cancel

@@ -93,9 +93,9 @@ export function printFrame(src: string, ready = ".prt-page", onError?: (msg: str
   f.addEventListener("load", () => setTimeout(wait, 150));
 }
 
-// the GST invoice (or credit notes) page for some orders, as a document only:
+// the GST invoice (or credit notes, or packing slips) page for some orders, as a document only:
 // embed=1 drops its own bar, for the preview and for printFrame
-export const invoiceSrc = (ids: string[], doc: "invoice" | "cn" = "invoice") => `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/admin/orders/print?ids=${ids.join(",")}&doc=${doc}&embed=1`;
+export const invoiceSrc = (ids: string[], doc: "invoice" | "cn" | "slip" = "invoice") => `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/admin/orders/print?ids=${ids.join(",")}&doc=${doc}&embed=1`;
 
 // Print the list on screen as an A4 sheet: the first grid on the page (or in
 // scope), its columns and rows as shown, the screen's filters as details.
@@ -103,3 +103,9 @@ export function printGrid(title: string, meta: [string, string][] = [], scope?: 
   const doc = gridSheet(gridIn(scope ?? document.querySelector(".ar-page")), title, meta);
   printSheets([doc]);
 }
+
+// a till receipt (a sale, ?refund= or ?credit=), for printFrame: printed from
+// the till without leaving it, so the till keeps its "Last sale" band
+export const receiptSrc = (q: string) => `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/admin/counter/receipt?${q}`;
+// print a till receipt straight from the till
+export const printReceipt = (q: string, onError?: (msg: string) => void) => printFrame(receiptSrc(q), ".rcp-paper", onError);

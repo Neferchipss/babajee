@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { toast, toastError } from "@/components/admin/Toaster";
+import { useLeaveGuard } from "@/components/admin/kit";
 import { adminApi } from "@/lib/admin-api";
 import type { AdminCategory } from "@/lib/admin-data";
 import { listCollections, type Collection } from "@/lib/collections";
@@ -49,6 +50,7 @@ function StorefrontPageOriginal() {
     }
     try {
       await saveLook({ announcement: line.announcement.trim(), announcement_link: link });
+      setLook((l) => (l ? { ...l, announcement: line.announcement, announcement_link: line.announcement_link } : l));
       toast(line.announcement.trim() ? "Announcement saved" : "Announcement taken down");
     } catch (x) {
       toastError(errText(x));
@@ -107,14 +109,23 @@ function StorefrontPageOriginal() {
       toastError(errText(e));
     }
   }
+  // delete at once, with Undo in the notice (it puts the section back where it was)
   async function remove(s: HomeSection) {
+    const label = SECTION_KINDS.find((x) => x.kind === s.kind)?.label ?? "Section";
     try {
       await deleteRow("home_sections", s.id);
+      dropDraft(s.id);
       await reload();
+      const { id: _id, ...back } = s;
+      void _id;
+      toast(`${label} removed from the homepage`, { undo: () => void saveRow("home_sections", back).then(reload, toastError) });
     } catch (e) {
       toastError(errText(e));
     }
   }
+  // leaving with typed words not yet saved asks first
+  const lineDirty = !!look && (line.announcement !== look.announcement || line.announcement_link !== look.announcement_link);
+  useLeaveGuard(lineDirty || (sections ?? []).some(dirty));
 
   return (
     <div className="sfm">
@@ -143,7 +154,7 @@ function StorefrontPageOriginal() {
       <section className="adm-card sfm-sections">
         <h2>Homepage sections</h2>
         <p className="adm-muted adm-small">
-          Top to bottom, for every design except Current (which is the painted walk-in). Banners come from <Link href="/admin/storefront/banners">Banners</Link>.
+          Top to bottom, for every shop design except the painted walk-in. Banners come from <Link href="/admin/storefront/banners">Banners</Link>.
         </p>
         {sections === null ? (
           <p className="adm-muted adm-small">Loading.</p>
@@ -156,13 +167,13 @@ function StorefrontPageOriginal() {
                   <div className="sfm-sec-head">
                     <b>{k?.label ?? s.kind}</b>
                     <span className="col-move">
-                      <button type="button" aria-label="Move up" disabled={i === 0} onClick={() => move(i, -1)}>
+                      <button type="button" aria-label="Move up" title={i === 0 ? "Already first" : "Move up"} disabled={i === 0} onClick={() => move(i, -1)}>
                         ↑
                       </button>
-                      <button type="button" aria-label="Move down" disabled={i === sections.length - 1} onClick={() => move(i, 1)}>
+                      <button type="button" aria-label="Move down" title={i === sections.length - 1 ? "Already last" : "Move down"} disabled={i === sections.length - 1} onClick={() => move(i, 1)}>
                         ↓
                       </button>
-                      <button type="button" aria-label={`Remove ${k?.label}`} onClick={() => remove(s)}>
+                      <button type="button" aria-label={`Remove ${k?.label}`} title="Remove (you can undo)" onClick={() => remove(s)}>
                         ×
                       </button>
                     </span>
@@ -206,7 +217,18 @@ function StorefrontPageOriginal() {
                       <textarea className="adm-input" rows={3} value={draftOf(s).body} maxLength={2000} placeholder="A few words about the shop" aria-label="Words" onChange={(e) => setDrafts((d) => ({ ...d, [s.id]: { ...d[s.id], body: e.target.value } }))} />
                     )}
                     <label className="adm-small sfm-show">
-                      <input type="checkbox" checked={s.is_visible} onChange={(e) => update(s, { is_visible: e.target.checked }, e.target.checked ? "Shown on the homepage" : "Hidden from the homepage", true)} /> Shown
+                      <input
+                        type="checkbox"
+                        checked={s.is_visible}
+                        onChange={(e) => {
+                          // showing it saves the typed words with it, so the homepage never shows the old ones
+                          const on = e.target.checked;
+                          const words = on && dirty(s) ? draftOf(s) : {};
+                          if (on && dirty(s)) dropDraft(s.id);
+                          void update(s, { is_visible: on, ...words }, on ? "Shown on the homepage" : "Hidden from the homepage", true);
+                        }}
+                      />{" "}
+                      Shown
                     </label>
                     {dirty(s) && (
                       <span className="adm-actions">

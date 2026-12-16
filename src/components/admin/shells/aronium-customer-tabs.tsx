@@ -82,9 +82,9 @@ export function ArActivity({ id, orders, saved }: { id: string; orders: Order[];
 type Adding = { kind: "contact" | "note"; channel: SupportChannel; orderId: string; open: boolean; body: string };
 const channelName = (c: SupportChannel) => CHANNELS.find(([k]) => k === c)?.[1] ?? "";
 
-export function ArSupport({ customerId, userId, notes, orders, onChange }: { customerId: string; userId: string | undefined; notes: CustomerNote[]; orders: Order[]; onChange: () => Promise<unknown> }) {
+export function ArSupport({ customerId, email = "", userId, notes, orders, onChange }: { customerId: string; email?: string; userId: string | undefined; notes: CustomerNote[]; orders: Order[]; onChange: () => Promise<unknown> }) {
   const router = useRouter();
-  const items = useSupportItems(notes, orders);
+  const items = useSupportItems(notes, orders, customerId, email);
   const [sel, setSel] = useState<string | null>(null);
   const [adding, setAdding] = useState<Adding | null>(null);
   const [busy, setBusy] = useState(false);
@@ -123,7 +123,10 @@ export function ArSupport({ customerId, userId, notes, orders, onChange }: { cus
         { label: "Private note", onClick: () => start("note") },
       ],
       [{ label: i?.note?.status === "resolved" ? "Open again" : "Mark as done", disabled: !i?.note?.status, onClick: () => void flip(i?.note) }],
-      [{ label: "Open order", disabled: !i?.order, onClick: () => i?.order && router.push(`/admin/orders/view?id=${i.order.id}`) }],
+      [
+        { label: "Open order", disabled: !i?.order, onClick: () => i?.order && router.push(`/admin/orders/view?id=${i.order.id}`) },
+        { label: "Open in Messages", disabled: !i?.message, onClick: () => router.push("/admin/support") },
+      ],
       [{ label: "Refresh", key: "F5", onClick: () => void onChange() }],
     );
   const cols: ArCol<SupportItem>[] = [
@@ -145,7 +148,7 @@ export function ArSupport({ customerId, userId, notes, orders, onChange }: { cus
       />
       {waiting > 0 && <ArInfo tone="warn">{waiting} to follow up.</ArInfo>}
       <ArSection title="Support history" n={items.length} />
-      {items.length ? <ArGrid cols={cols} rows={items} keyOf={(i) => i.key} sel={sel} onSel={setSel} onOpen={(i) => i.order && router.push(`/admin/orders/view?id=${i.order.id}`)} menu={menu} className="arc-grid" /> : <ArEmpty title="Nothing yet" action="Log a contact" onAction={() => start("contact")} />}
+      {items.length ? <ArGrid cols={cols} rows={items} keyOf={(i) => i.key} sel={sel} onSel={setSel} onOpen={(i) => (i.message ? router.push("/admin/support") : i.order && router.push(`/admin/orders/view?id=${i.order.id}`))} menu={menu} className="arc-grid" /> : <ArEmpty title="Nothing yet" action="Log a contact" onAction={() => start("contact")} />}
       <p className="arc-note">Only staff see this. Contacts that need a follow-up count on the dashboard until marked as done.</p>
 
       <ArPanel

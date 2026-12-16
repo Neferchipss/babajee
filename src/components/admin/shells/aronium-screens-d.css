@@ -9,7 +9,7 @@
   display: flex;
   gap: 2px;
   margin: 6px 0 0;
-  border-bottom: 2px solid var(--ar-blue, #1ba1e2);
+  border-bottom: 2px solid var(--ar-blue, var(--ar-blue));
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -34,7 +34,7 @@
   background: var(--ar-hover, #484e55);
 }
 .ard4-tabs button.is-on {
-  background: var(--ar-blue, #1ba1e2);
+  background: var(--ar-blue, var(--ar-blue));
 }
 .ard4-tabs b {
   min-width: 20px;
@@ -47,7 +47,7 @@
 }
 .ard4-tabs button.is-on b {
   background: #fff;
-  color: var(--ar-blue, #1ba1e2);
+  color: var(--ar-blue, var(--ar-blue));
 }
 
 /* Periodic Reports ( dd-mm-yyyy - dd-mm-yyyy ) 📅 with its pop-down */
@@ -116,7 +116,7 @@
   background: #484e55;
 }
 .ard4-period-quick button.is-on {
-  background: #1ba1e2;
+  background: var(--ar-blue);
 }
 
 /* grid cells and the bits around a grid */
@@ -331,7 +331,7 @@ textarea.adm-input.ard4-body {
   font-weight: 300;
 }
 .ard4-anx .adm-table th {
-  border-bottom: 2px solid var(--ar-blue, #1ba1e2);
+  border-bottom: 2px solid var(--ar-blue, var(--ar-blue));
 }
 .ard4-anx .live-stats .adm-card b {
   font-weight: 300;

@@ -609,12 +609,12 @@ export const GUIDE: Chapter[] = [
         intro: "The staff who can open the admin, and what each can do.",
         steps: [
           {
-            t: "**Users** lists First name, Last name, Email, Access level (a number, as in Aronium), Role and Active. **Show inactive users** lists those whose access was removed.",
+            t: "**Users** lists First name, Last name, Email, Role and Active. **Show inactive users** lists those whose access was removed.",
             fig: { caption: "Users", bar: { title: "Users & security" }, side: side("Users & security"), tabs: ["*Users", "Security", "Activity log"], tools: [{ icon: "refresh", label: "Refresh" }, { icon: "add", label: "Add user#1" }, { icon: "edit", label: "Edit" }, { icon: "del", label: "Delete" }, { icon: "key", label: "~Reset password" }], grid: { cols: ["First name", "Last name", "Email", "Access level", "Role", "Active"], rows: [["Asha", "Example", "asha@example.com", "5", "Store account", "✓"]] } },
           },
-          { t: "Access levels: **9** Owner, **8** Admin, **5** Store account, **3** Storefront manager, **1** Front-end UI. Only an owner can give owner or admin." },
+          { t: "**Add user** says first that they need a shop account: they sign up on the shop, then you type that email and pick a role (Owner, Admin, Store account, Storefront manager, Front-end UI), each described under the list. Only an owner can give owner or admin." },
           { t: "In a user's panel, **Keep out of visits and analytics** stops their own browsing being counted." },
-          { t: "**Security** shows which level each part of the admin needs." },
+          { t: "**Security** shows which roles can use each part of the admin." },
         ],
       },
       {
@@ -691,15 +691,12 @@ export const GUIDE: Chapter[] = [
         id: "company",
         title: "My company",
         paths: ["/admin/settings"],
-        intro: "The shop's own details, as Aronium's My company, plus the shop's settings.",
+        intro: "The shop's settings, one topic at a time: the same page as the Legacy design's Store settings.",
         steps: [
-          {
-            t: "**Company data**: the shop's name, legal name, tax number (GSTIN), address, state, phone and email, bank account (name, number, IFSC, UPI) and invoice prefix and note. These print on invoices. **Save** wakes up once something changes.",
-            fig: { caption: "My company", bar: { title: "My company" }, side: side("My company"), tabs: ["*Company data", "Void reasons", "My logo", "~Reset database", "Shop settings"], panel: { title: "My company data", fields: [{ label: "Name", value: "Babajee" }, { label: "Tax number#1", value: "27XXXXX0000X1Z0" }, { label: "State / Province", kind: "select", value: "Maharashtra" }], saveN: 2 } },
-          },
-          { t: "**Void reasons**: the return reasons customers pick from, the return window in days, and after how many hours an unpaid order cancels itself." },
-          { t: "**My logo** points to the storefront design. **Reset database** is Aronium's and is not available in Babajee." },
-          { t: "**Shop settings** has the rest: Business details, Payments and bank, Delivery and couriers, GST, Orders, returns and carts, Low stock, and Data export. The admin's design is picked on **Admin theme**, in the Online shop group." },
+          { t: "Pick a topic: **Business details** (what prints on invoices), **Payments and bank**, **Delivery and couriers**, **GST**, **Orders, returns and carts**, **Low stock**, **Counter (till)** or **Data export**. Change what you need, then **Save** at the bottom; each topic saves on its own and a dot marks one with unsaved changes." },
+          { t: "**My company › Shipping and couriers** in the menu opens the delivery topic straight away: shipping charge, free delivery, couriers and delivery problems, all saved by one **Save**." },
+          { t: "A mistake shows by the field and by **Save**. In Payments and bank, a mistyped IFSC or UPI doesn't hold back the rest: the rest saves and that field stays unsaved." },
+          { t: "Leaving with unsaved changes asks first. The admin's design is picked on **Admin theme**, in the Online shop group." },
         ],
       },
       {
@@ -710,7 +707,7 @@ export const GUIDE: Chapter[] = [
         steps: [
           {
             t: "**Colours** sets the shop's colours, light and dark: pick a preset, change any part, check it in the preview, then **Save**. **Revert** goes back to what is live.",
-            fig: { caption: "Colours and homepage", bar: { title: "Storefront" }, side: side("Storefront"), tabs: ["*Colours and homepage", "Banners", "Pages, blog and FAQs", "Menus"], strip: ["Colours", "Announcement", "*Homepage sections#1"], tools: [{ icon: "refresh", label: "Refresh" }, { icon: "add", label: "New section#2" }, { icon: "edit", label: "Edit" }, { icon: "sort", label: "Move up" }, { icon: "sort", label: "Move down" }, { icon: "paid", label: "Hide" }, { icon: "del", label: "Delete" }], grid: { cols: ["#", "Section", "Shows", "Shown"], rows: [["1", "Banners", "", "✓"], ["2", "Products", "Best sellers", "✓"]], sel: 1 } },
+            fig: { caption: "Colours and homepage", bar: { title: "Storefront" }, side: side("Storefront"), tabs: ["*Colours and homepage", "Banners", "Pages and blog", "FAQs", "Menus"], strip: ["Colours", "Announcement", "*Homepage sections#1"], tools: [{ icon: "refresh", label: "Refresh" }, { icon: "add", label: "New section#2" }, { icon: "edit", label: "Edit" }, { icon: "sort", label: "Move up" }, { icon: "sort", label: "Move down" }, { icon: "paid", label: "Hide" }, { icon: "del", label: "Delete" }], grid: { cols: ["#", "Section", "Shows", "Shown"], rows: [["1", "Banners", "", "✓"], ["2", "Products", "Best sellers", "✓"]], sel: 1 } },
           },
           { t: "**Announcement**: the line along the top of the shop, with an optional link; **Take down** removes it." },
           { t: "**Homepage sections**: the homepage top to bottom. **New section** (pick a kind), **Edit** in the slide-in panel, **Move up** / **Move down**, **Show** / **Hide** (at once, with Undo) and **Delete** (asked first)." },
@@ -723,7 +720,7 @@ export const GUIDE: Chapter[] = [
         intro: "Storefront › Banners: the homepage's rotating banners, a row each, in the order they turn.",
         steps: [
           { t: "**New banner**, **Edit**, **Delete**, **Move up** / **Move down** and **Show on the homepage** / **Take off the homepage**, from the toolbar or right-click." },
-          { t: "**Edit** slides in a preview and the banner's Heading, Line under it, Button words, where it **Goes to**, the **Colour** (Dark, Gold, Green, Paper) or a **Picture**, and **Starts** / **Ends** dates it runs between. **Save** keeps them; showing or hiding saves at once, with Undo." },
+          { t: "**Edit** slides in a preview and the banner's Heading, Line under it, Button words, where it **Goes to**, the **Colour** (Dark, Gold, Green, Paper) or a **Picture**, and **Starts** / **Ends** dates it runs between. **Save** keeps them; a picture is saved as soon as it uploads; showing or hiding saves at once, with Undo, and switching it on with unsaved changes saves them too. **New banner** opens the panel empty: **Save and show** puts it first on the homepage." },
         ],
       },
       {
@@ -732,7 +729,7 @@ export const GUIDE: Chapter[] = [
         paths: ["/admin/storefront/pages"],
         intro: "Storefront › Pages, blog and FAQs: **Pages**, **Blog**, **FAQs** and **Search listings** as tabs, each its own grid.",
         steps: [
-          { t: "**New page** / **New post** opens the slide-in panel: the words, then its search listing (Title in Google, Description in Google) on a second tab. **New question** takes a topic, the question and the answer." },
+          { t: "**New page** / **New post** opens the slide-in panel: the words, then its search listing (Title in Google, Description in Google) on a second tab. **New question** opens an empty panel: topic, question, answer, then **Save and show** (it goes first on the FAQ page). One click on a question opens it to change." },
           { t: "**Put on the shop** / **Take off the shop**, **Move up** / **Move down**, **Open on the shop** and **Delete** (asked first), from the toolbar or right-click. **Search listings** sets the Google title and description of the shop's built-in pages." },
         ],
       },
@@ -742,7 +739,7 @@ export const GUIDE: Chapter[] = [
         paths: ["/admin/storefront/menus"],
         intro: "Storefront › Menus: the extra links in the shop's header and footer, beside the shop's own (Shop, categories, account). **Header** and **Footer** are tabs, a row a link in order.",
         steps: [
-          { t: "**New link**, **Edit** (the words and where it goes), **Delete**, **Move up** / **Move down** and **Show** / **Hide**. Showing saves at once, with Undo; words and links wait for **Save**." },
+          { t: "**New link** opens an empty panel: the words, **Page** (pick one of the shop's pages) or an address, then **Save and show**. It goes first in its menu. **Edit**, **Delete** (asks first), **Move up** / **Move down** and **Show** / **Hide**. Showing saves at once, with Undo; changed words and links wait for **Save**." },
         ],
       },
       {
@@ -861,7 +858,7 @@ export const GUIDE: Chapter[] = [
       {
         id: "t-unpaid",
         title: "Get an unpaid order paid",
-        intro: "Babajee has no card gateway: an order is placed unpaid, someone from the shop contacts the customer to take payment, then marks it paid. Unpaid orders cancel themselves after the hours set in My company › Void reasons.",
+        intro: "Babajee has no card gateway: an order is placed unpaid, someone from the shop contacts the customer to take payment, then marks it paid. Unpaid orders cancel themselves after the hours set in My company › Payments and bank.",
         steps: [
           {
             t: "Open **Documents › Payment pending**. Each order shows how long it has waited and how long until it cancels itself; the oldest are first.",
@@ -1000,7 +997,7 @@ export const GUIDE: Chapter[] = [
         intro: "Staff sign in with their own shop account.",
         steps: [
           { t: "They make an account on the shop first." },
-          { t: "Open **Users & security › Add user**, type their email and pick the access level (9 Owner … 1 Front-end UI). **Save**." },
+          { t: "Open **Users & security › Add user**, type their email and pick their role. **Add user**." },
           { t: "To change their level: select them, **Edit**. To remove their access: **Delete** (their shop account stays)." },
           { t: "**Keep out of visits and analytics** stops their own browsing being counted." },
         ],
@@ -1030,7 +1027,7 @@ export const GUIDE: Chapter[] = [
         title: "Change the shop's settings",
         intro: "Shipping, returns, GST, payment details and more.",
         steps: [
-          { t: "**My company › Company data** for what prints on invoices; **Save**." },
+          { t: "**My company › Business details** for what prints on invoices; **Save**." },
           { t: "**My company › Shop settings** for shipping, couriers, returns, carts, low-stock level, GST and data export. Each topic saves on its own." },
         ],
       },

@@ -41,6 +41,7 @@
 .prd-spec { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) 28px; gap: 6px; align-items: center; }
 
 .prd-needs { margin: 0; padding-left: 18px; color: var(--adm-bad); }
+.prd-needs li.is-soft { color: var(--adm-muted); }
 .prd-ready { color: var(--adm-good); font-weight: 600; }
 .prd-subbtn { display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: left; cursor: pointer; }
 .prd-subpop { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--adm-line); border-radius: 10px; background: var(--adm-panel); }

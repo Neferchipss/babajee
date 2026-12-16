@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { when } from "@/components/admin/ui";
-import { addCustomerNote, errText, requestsFor, setNoteStatus, type CustomerNote, type Order, type OrderRequest, type SupportChannel } from "@/lib/orders-db";
+import { addCustomerNote, customerMessages, errText, requestsFor, setNoteStatus, type CustomerMessage, type CustomerNote, type Order, type OrderRequest, type SupportChannel } from "@/lib/orders-db";
 
 // Everything between the shop and one customer, newest first: contacts the
 // staff logged (a call, a WhatsApp, an email), private notes, the customer's
@@ -20,16 +20,16 @@ export const CHANNELS: [SupportChannel, string][] = [
 ];
 const channelName = (c: SupportChannel) => CHANNELS.find(([k]) => k === c)?.[1] ?? "";
 
-export type SupportItem = { key: string; at: string; head: string; body?: string; order?: Order; note?: CustomerNote; tone?: "open" | "bad" };
+export type SupportItem = { key: string; at: string; head: string; body?: string; order?: Order; note?: CustomerNote; message?: CustomerMessage; tone?: "open" | "bad" };
 
-export default function SupportHistory({ customerId, userId, notes, orders, onChange }: { customerId: string; userId: string | undefined; notes: CustomerNote[]; orders: Order[]; onChange: () => Promise<unknown> }) {
+export default function SupportHistory({ customerId, email = "", userId, notes, orders, onChange }: { customerId: string; email?: string; userId: string | undefined; notes: CustomerNote[]; orders: Order[]; onChange: () => Promise<unknown> }) {
   const [kind, setKind] = useState<"contact" | "note">("contact");
   const [channel, setChannel] = useState<SupportChannel>("whatsapp");
   const [orderId, setOrderId] = useState("");
   const [open, setOpen] = useState(false);
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
-  const items = useSupportItems(notes, orders);
+  const items = useSupportItems(notes, orders, customerId, email);
 
   async function add(e: React.FormEvent) {
     e.preventDefault();
@@ -133,6 +133,11 @@ export default function SupportHistory({ customerId, userId, notes, orders, onCh
                 </time>
               </div>
               {i.body && <p className="sup-body">{i.body}</p>}
+              {i.message && (
+                <Link href="/admin/support" className="adm-link adm-small">
+                  Open in Messages
+                </Link>
+              )}
               {i.note?.status && (
                 <button type="button" className="adm-link adm-small" onClick={() => flip(i.note!)}>
                   {i.note.status === "open" ? "Mark as done" : "Open again"}
@@ -148,8 +153,17 @@ export default function SupportHistory({ customerId, userId, notes, orders, onCh
 
 // the customer's support history, newest first: notes and logged contacts,
 // their cancel and return requests, failed deliveries
-export function useSupportItems(notes: CustomerNote[], orders: Order[]) {
+export function useSupportItems(notes: CustomerNote[], orders: Order[], customerId = "", email = "") {
   const [requests, setRequests] = useState<(OrderRequest & { order_id: string })[]>([]);
+  // what they sent from the Contact page (Customers › Messages)
+  const [messages, setMessages] = useState<CustomerMessage[]>([]);
+  useEffect(() => {
+    let live = true;
+    if (customerId) customerMessages(customerId, email).then((m) => live && setMessages(m), () => {});
+    return () => {
+      live = false;
+    };
+  }, [customerId, email]);
   const orderIds = orders.map((o) => o.id).join(",");
   useEffect(() => {
     let live = true;
@@ -192,8 +206,17 @@ export function useSupportItems(notes: CustomerNote[], orders: Order[]) {
           tone: "bad",
         });
     }
+    for (const m of messages)
+      out.push({
+        key: `m-${m.id}`,
+        at: m.created_at,
+        head: `Message from the Contact page · ${m.status === "open" ? "waiting for a reply" : m.status}`,
+        body: [m.order_number && `Order ${m.order_number}`, `“${m.message}”`, m.note && `Staff note: ${m.note}`].filter(Boolean).join("\n"),
+        message: m,
+        tone: m.status === "open" ? "open" : undefined,
+      });
     return out.sort((a, b) => b.at.localeCompare(a.at));
-  }, [notes, requests, orders]);
+  }, [notes, requests, orders, messages]);
 
   return items;
 }

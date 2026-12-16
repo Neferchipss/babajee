@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { Suspense, useEffect, useState } from "react";
 import { toast, toastError } from "@/components/admin/Toaster";
+import { useLeaveGuard } from "@/components/admin/kit";
 import { money } from "@/components/admin/ui";
 import { STATES } from "@/lib/addresses";
 import { bill, costOf, GST_BRACKETS, unitProfit } from "@/lib/gst";
-import { errText, getCouriers, getDeliveryRules, getSettings, saveCouriers, saveDeliveryRules, saveSettings, type DeliveryRules, type StoreSettings } from "@/lib/orders-db";
+import { errText, getCouriers, getDeliveryRules, getSettings, saveCouriers, saveDeliveryRules, saveSettings, type StoreSettings } from "@/lib/orders-db";
 import { can, useStaff } from "@/lib/staff";
 import { downloadAllData } from "@/lib/export-all";
 import AroniumCompany from "@/components/admin/shells/AroniumCompany";
@@ -40,13 +41,34 @@ function SettingsPageOriginal() {
   const me = useStaff().me;
   const editable = !!me && can(me.role, "settings");
   const topics = TOPICS.filter(([id]) => editable || VIEW_ONLY.includes(id));
+  const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
+  // which part of the form a problem is about, so it shows by that field too
+  const [errAt, setErrAt] = useState("");
+  const askedT = useSearchParams().get("t");
   const [asked, setTopicState] = useState<Topic>(() => {
-    const t = new URLSearchParams(window.location.search).get("t");
+    const t = askedT;
     return (TOPICS.find(([id]) => id === t)?.[0] ?? "business") as Topic;
   });
   const topic: Topic = topics.some(([id]) => id === asked) ? asked : topics[0][0];
+  // the menu's Settings › Shipping while already here: switch topic in place
+  useEffect(() => {
+    const go = (e: Event) => {
+      const t = (e as CustomEvent<{ t: string }>).detail.t;
+      setTopicState((TOPICS.find(([id]) => id === t)?.[0] ?? "business") as Topic);
+      setErr("");
+      setErrAt("");
+      setMsg("");
+    };
+    window.addEventListener("adm-nav", go);
+    return () => window.removeEventListener("adm-nav", go);
+  }, []);
   const setTopic = (t: Topic) => {
     setTopicState(t);
+    // a message is about the topic it came from
+    setErr("");
+    setErrAt("");
+    setMsg("");
     const u = new URLSearchParams(window.location.search);
     u.set("t", t);
     window.history.replaceState(null, "", `${window.location.pathname}?${u}`);
@@ -54,6 +76,13 @@ function SettingsPageOriginal() {
   const [bank, setBank] = useState({ bank_account_name: "", bank_account_number: "", bank_ifsc: "", bank_upi_id: "" });
   const [ship, setShip] = useState("");
   const [free, setFree] = useState("");
+  // the couriers (0079) and delivery-problem rules (0081), on the Delivery tab and saved with it;
+  // null where this shop's database doesn't hold them yet
+  const [couriers, setCouriers] = useState("");
+  const [hasCouriers, setHasCouriers] = useState(false);
+  const [reasons, setReasons] = useState("");
+  const [late, setLate] = useState("7");
+  const [hasRules, setHasRules] = useState(false);
   const [rate, setRate] = useState("18");
   const [inclusive, setInclusive] = useState(true);
   const [credit, setCredit] = useState(false);
@@ -68,13 +97,11 @@ function SettingsPageOriginal() {
   // the shop's own details, for invoices
   const [store, setStore] = useState({ store_name: "Babajee", legal_name: "", gstin: "", store_address: "", store_phone: "", store_email: "", invoice_prefix: "BJ", invoice_note: "" });
   const [loaded, setLoaded] = useState(false);
-  const [msg, setMsg] = useState("");
-  const [err, setErr] = useState("");
   // each topic's fields as they are on screen, and as last saved
   const raw: Record<Topic, unknown> = {
     business: store,
     payments: { methods, unpaidHours, bank },
-    delivery: { ship, free },
+    delivery: { ship, free, couriers, reasons, late },
     gst: { rate, inclusive, credit, cess, home },
     orders: { returnDays, abandonHours, expireDays },
     stock: { lowAt },
@@ -98,6 +125,9 @@ function SettingsPageOriginal() {
     if (t === "delivery") {
       setShip(v.ship);
       setFree(v.free);
+      setCouriers(v.couriers);
+      setReasons(v.reasons);
+      setLate(v.late);
     }
     if (t === "gst") {
       setRate(v.rate);
@@ -113,11 +143,19 @@ function SettingsPageOriginal() {
     }
     if (t === "stock") setLowAt(v.lowAt);
     setErr("");
+    setErrAt("");
   }
 
   useEffect(() => {
-    getSettings()
-      .then((s) => {
+    Promise.all([getSettings(), getCouriers().catch(() => null), getDeliveryRules().catch(() => null)])
+      .then(([s, c, r]) => {
+        setCouriers((c ?? []).join(", "));
+        setHasCouriers(c !== null);
+        if (r) {
+          setReasons(r.fail_reasons.join(", "));
+          setLate(String(r.late_days));
+        }
+        setHasRules(!!r);
         setShip(String(s.shipping));
         setFree(s.free_shipping_over == null ? "" : String(s.free_shipping_over));
         setRate(String(s.gst_rate));
@@ -154,26 +192,44 @@ function SettingsPageOriginal() {
   }
 
   // this topic's fields, checked, as the database takes them
-  function patchOf(t: Topic): { patch?: Partial<StoreSettings>; problem?: string } {
+  // problem: what's wrong, at: the field it's about. A payments problem in one
+  // field (a mistyped IFSC) doesn't hold back the others: they save, and that
+  // field stays unsaved with its message.
+  function patchOf(t: Topic): { patch?: Partial<StoreSettings>; problem?: string; at?: string; partial?: boolean } {
     if (t === "business") {
       const gstin = store.gstin.trim().toUpperCase();
-      if (gstin && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin)) return { problem: "That GSTIN doesn't look right: it's 15 characters, like 27ABCDE1234F1Z5." };
+      if (gstin && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin)) return { problem: "That GSTIN doesn't look right: it's 15 characters, like 27ABCDE1234F1Z5.", at: "gstin" };
       const prefix = store.invoice_prefix.trim().toUpperCase();
-      if (!/^[A-Z0-9]{1,5}$/.test(prefix)) return { problem: "The invoice prefix is 1 to 5 letters or numbers, like BJ." };
+      if (!/^[A-Z0-9]{1,5}$/.test(prefix)) return { problem: "The invoice prefix is 1 to 5 letters or numbers, like BJ.", at: "prefix" };
       return { patch: { ...store, store_name: store.store_name.trim() || "Babajee", gstin, invoice_prefix: prefix } };
     }
     if (t === "payments") {
+      const patch: Partial<StoreSettings> = { bank_account_name: bank.bank_account_name.trim(), bank_account_number: bank.bank_account_number.replace(/\s/g, "") };
+      const problems: [string, string][] = [];
       const hold = Math.round(Number(unpaidHours) || 0);
-      if (hold < 0 || hold > 720) return { problem: "Unpaid orders can be held for 0 to 720 hours (30 days)." };
+      if (hold < 0 || hold > 720) problems.push(["hold", "Unpaid orders can be held for 0 to 720 hours (30 days)."]);
+      else patch.unpaid_hours = hold;
       const payMethods = [...new Set(methods.split(",").map((m) => m.trim()).filter(Boolean))];
-      if (!payMethods.length || payMethods.some((m) => m.length > 40) || payMethods.length > 8) return { problem: "List 1 to 8 payment methods, separated by commas, each up to 40 characters." };
+      if (!payMethods.length || payMethods.some((m) => m.length > 40) || payMethods.length > 8) problems.push(["methods", "List 1 to 8 payment methods, separated by commas, each up to 40 characters."]);
+      else patch.payment_methods = payMethods;
       const ifsc = bank.bank_ifsc.trim().toUpperCase();
-      if (ifsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) return { problem: "That IFSC doesn't look right: 11 characters, like HDFC0001234." };
+      if (ifsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) problems.push(["ifsc", "That IFSC doesn't look right: 11 characters, like HDFC0001234."]);
+      else patch.bank_ifsc = ifsc;
       const upi = bank.bank_upi_id.trim();
-      if (upi && !/^[\w.-]{2,}@[a-zA-Z]{2,}$/.test(upi)) return { problem: "That UPI ID doesn't look right: like babajee@okhdfcbank." };
-      return { patch: { unpaid_hours: hold, payment_methods: payMethods, bank_account_name: bank.bank_account_name.trim(), bank_account_number: bank.bank_account_number.replace(/\s/g, ""), bank_ifsc: ifsc, bank_upi_id: upi } };
+      if (upi && !/^[\w.-]{2,}@[a-zA-Z]{2,}$/.test(upi)) problems.push(["upi", "That UPI ID doesn't look right: like babajee@okhdfcbank."]);
+      else patch.bank_upi_id = upi;
+      if (!problems.length) return { patch };
+      return { patch, problem: problems.map((x) => x[1]).join(" "), at: problems[0][0], partial: true };
     }
-    if (t === "delivery") return { patch: { shipping: Number(ship) || 0, free_shipping_over: free.trim() === "" ? null : Number(free) } };
+    if (t === "delivery") {
+      const list = couriers.split(",").map((x) => x.trim()).filter(Boolean);
+      if (hasCouriers && (list.length > 20 || list.some((x) => x.length > 40))) return { problem: "Up to 20 couriers, each up to 40 characters.", at: "couriers" };
+      const why = reasons.split(",").map((x) => x.trim()).filter(Boolean);
+      if (hasRules && (!why.length || why.length > 12 || why.some((x) => x.length > 60))) return { problem: "List 1 to 12 reasons a delivery can fail, each up to 60 characters.", at: "reasons" };
+      const days = Math.round(Number(late) || 0);
+      if (hasRules && (days < 1 || days > 60)) return { problem: "Late is 1 to 60 days after shipping.", at: "late" };
+      return { patch: { shipping: Number(ship) || 0, free_shipping_over: free.trim() === "" ? null : Number(free) } };
+    }
     if (t === "gst") {
       const r = Number(rate);
       if (!(r >= 0 && r <= 40)) return { problem: "GST rate must be between 0 and 40%." };
@@ -194,14 +250,36 @@ function SettingsPageOriginal() {
   async function save(e: React.FormEvent) {
     e.preventDefault();
     setErr("");
+    setErrAt("");
     setMsg("");
-    const { patch, problem } = patchOf(topic);
-    if (problem) return setErr(problem);
+    const { patch, problem, at, partial } = patchOf(topic);
+    if (problem && !partial) {
+      setErrAt(at ?? "");
+      return setErr(problem);
+    }
     if (!patch) return;
     try {
       await saveSettings(patch);
-      setSaved((v) => ({ ...v, [topic]: JSON.stringify(raw[topic]) }));
+      if (topic === "delivery") {
+        if (hasCouriers) await saveCouriers([...new Set(couriers.split(",").map((x) => x.trim()).filter(Boolean))]);
+        if (hasRules) await saveDeliveryRules({ fail_reasons: [...new Set(reasons.split(",").map((x) => x.trim()).filter(Boolean))], late_days: Math.round(Number(late) || 0) });
+      }
       const label = TOPICS.find(([id]) => id === topic)![1];
+      if (partial) {
+        // what saved is now the saved state; the field with the problem keeps its old saved value, so it still shows as unsaved
+        const before = JSON.parse(saved.payments ?? "null");
+        const now = raw.payments as { methods: string; unpaidHours: string; bank: typeof bank };
+        const keep = {
+          methods: patch.payment_methods ? now.methods : before?.methods,
+          unpaidHours: patch.unpaid_hours !== undefined ? now.unpaidHours : before?.unpaidHours,
+          bank: { ...now.bank, bank_ifsc: patch.bank_ifsc !== undefined ? now.bank.bank_ifsc : before?.bank.bank_ifsc, bank_upi_id: patch.bank_upi_id !== undefined ? now.bank.bank_upi_id : before?.bank.bank_upi_id },
+        };
+        setSaved((v) => ({ ...v, payments: JSON.stringify(keep) }));
+        setErrAt(at ?? "");
+        setErr(`The rest is saved. ${problem}`);
+        return;
+      }
+      setSaved((v) => ({ ...v, [topic]: JSON.stringify(raw[topic]) }));
       setMsg(`${label} saved. New orders use them from now on.`);
       toast(`${label} saved`);
     } catch (x) {
@@ -209,6 +287,10 @@ function SettingsPageOriginal() {
       toastError(x);
     }
   }
+  // leaving with unsaved typing on any topic asks first
+  useLeaveGuard(editable && loaded && TOPICS.some(([id]) => dirtyOf(id)));
+  // a problem shows by its field as well as by the Save button
+  const fieldErr = (at: string) => (err && errAt === at ? <span className="adm-err adm-small" role="alert" style={{ margin: 0 }}>{err.replace(/^The rest is saved\. /, "")}</span> : null);
 
   // a worked example with the rule as it stands on screen
   const g = { rate: Number(rate) || 0, inclusive, credit };
@@ -219,7 +301,7 @@ function SettingsPageOriginal() {
   return (
     <div>
       <h1 className="sr-only">Settings</h1>
-      {err && <p className="adm-err">{err}</p>}
+      {err && !editable && <p className="adm-err">{err}</p>}
 
       <header className="adm-pagehead">
         <h1>Store settings</h1>
@@ -270,6 +352,7 @@ function SettingsPageOriginal() {
                 spellCheck={false}
                 onChange={(e) => setStore({ ...store, gstin: e.target.value.toUpperCase().replace(/\s/g, "") })}
               />
+              {fieldErr("gstin")}
               <span className="adm-muted adm-small">Leave empty until the shop is registered: invoices then say &ldquo;Invoice&rdquo; instead of &ldquo;Tax invoice&rdquo;, with no GSTIN. Supplier bills still split their GST by state, taking the shop&apos;s state below (Maharashtra, 27) until a GSTIN is entered.</span>
             </label>
             <label className="adm-label">
@@ -291,6 +374,7 @@ function SettingsPageOriginal() {
                 Invoice number prefix
                 <input className="adm-input" value={store.invoice_prefix} disabled={!loaded} maxLength={5} onChange={(e) => setStore({ ...store, invoice_prefix: e.target.value.toUpperCase() })} />
                 <span className="adm-muted adm-small">Numbers run {store.invoice_prefix || "BJ"}/26-27/0001, 0002… and start again each April.</span>
+                {fieldErr("prefix")}
               </label>
               <label className="adm-label" style={{ gridColumn: "1 / -1" }}>
                 Terms and conditions
@@ -312,6 +396,48 @@ function SettingsPageOriginal() {
               Free delivery on orders of (₹)
               <input className="adm-input" inputMode="decimal" value={free} disabled={!loaded} placeholder="Leave empty for never" onChange={(e) => setFree(e.target.value.replace(/[^\d.]/g, ""))} />
             </label>
+          </section>
+        )}
+        {topic === "delivery" && (
+          <section className="adm-card" style={{ display: "grid", gap: 16 }}>
+            <h2 style={{ margin: 0 }}>Couriers</h2>
+            {!hasCouriers && loaded ? (
+              <p className="adm-muted adm-small" style={{ margin: 0 }}>
+                The courier list can&apos;t be kept on this shop yet. Until it can, the ship form remembers the couriers typed in it.
+              </p>
+            ) : (
+              <label className="adm-label">
+                The couriers you use, separated by commas
+                <input className="adm-input" value={couriers} disabled={!loaded} onChange={(e) => setCouriers(e.target.value)} placeholder="Delhivery, DTDC, Blue Dart, India Post" />
+                <span className="adm-muted adm-small">Offered when an order is marked shipped. Any other name can still be typed there.</span>
+                {fieldErr("couriers")}
+              </label>
+            )}
+          </section>
+        )}
+        {topic === "delivery" && (
+          <section className="adm-card" style={{ display: "grid", gap: 16 }}>
+            <h2 style={{ margin: 0 }}>Delivery problems</h2>
+            {!hasRules && loaded ? (
+              <p className="adm-muted adm-small" style={{ margin: 0 }}>
+                These can&apos;t be changed on this shop yet. Until they can, the standard reasons and 7 days are used.
+              </p>
+            ) : (
+              <>
+                <label className="adm-label">
+                  Reasons a delivery can fail, separated by commas
+                  <input className="adm-input" value={reasons} disabled={!loaded} onChange={(e) => setReasons(e.target.value)} />
+                  <span className="adm-muted adm-small">The choices when you record a failed delivery on an order. Orders already marked keep the reason they were given.</span>
+                  {fieldErr("reasons")}
+                </label>
+                <label className="adm-label">
+                  Days after shipping before an order counts as late
+                  <input className="adm-input" inputMode="numeric" value={late} disabled={!loaded} onChange={(e) => setLate(e.target.value.replace(/\D/g, ""))} />
+                  <span className="adm-muted adm-small">Late orders are listed in Analytics › Reports › Late deliveries, to chase with the courier.</span>
+                  {fieldErr("late")}
+                </label>
+              </>
+            )}
           </section>
         )}
 
@@ -416,7 +542,10 @@ function SettingsPageOriginal() {
               <label className="adm-label">
                 Ways customers can pay
                 <input className="adm-input" value={methods} disabled={!loaded} maxLength={300} onChange={(e) => setMethods(e.target.value)} />
-                <span className="adm-muted adm-small">Separated by commas. These are the choices in &ldquo;Mark paid&rdquo; (with Other always there), and how payments are grouped in reports.</span>
+                <span className="adm-muted adm-small">
+                  Separated by commas. These are the choices in &ldquo;Mark paid&rdquo; (with Other always there), and how payments are grouped in reports. The till&apos;s payment buttons are set on <Link href="/admin/payment-types">Payment types</Link>.
+                </span>
+                {fieldErr("methods")}
               </label>
               <label className="adm-label">
                 Hours an unpaid order is held for payment
@@ -426,6 +555,7 @@ function SettingsPageOriginal() {
                     ? `An order not marked paid within ${Number(unpaidHours)} hour${Number(unpaidHours) === 1 ? "" : "s"} cancels itself: its items go back into stock and the customer gets the cancelled email. The order emails tell customers this deadline.`
                     : "0 means unpaid orders are never cancelled automatically: they hold their stock until you mark them paid or cancel them."}
                 </span>
+                {fieldErr("hold")}
               </label>
             </section>
         <section className="adm-card" style={{ display: "grid", gap: 16 }}>
@@ -445,11 +575,13 @@ function SettingsPageOriginal() {
                 <label className="adm-label">
                   IFSC
                   <input className="adm-input" value={bank.bank_ifsc} disabled={!loaded} autoComplete="off" maxLength={11} spellCheck={false} onChange={(e) => setBank({ ...bank, bank_ifsc: e.target.value.toUpperCase().replace(/\s/g, "") })} />
+                  {fieldErr("ifsc")}
                 </label>
               </div>
               <label className="adm-label">
                 UPI ID
                 <input className="adm-input" value={bank.bank_upi_id} disabled={!loaded} autoComplete="off" spellCheck={false} placeholder="babajee@okhdfcbank" onChange={(e) => setBank({ ...bank, bank_upi_id: e.target.value.replace(/\s/g, "") })} />
+                {fieldErr("upi")}
               </label>
             </section>
           </>
@@ -486,8 +618,13 @@ function SettingsPageOriginal() {
 
         </fieldset>
         {/* always in reach at the bottom of the screen, for this topic */}
-        {editable && (dirtyOf(topic) || msg) && (
+        {editable && (dirtyOf(topic) || msg || err) && (
           <div className="adm-actions set-save">
+            {err && (
+              <p className="adm-err adm-small" role="alert" style={{ margin: 0, flexBasis: "100%" }}>
+                {err}
+              </p>
+            )}
             {dirtyOf(topic) ? (
               <>
                 <span className="adm-small" style={{ alignSelf: "center" }}>
@@ -509,129 +646,9 @@ function SettingsPageOriginal() {
         )}
       </form>
 
-      {topic === "delivery" && <Couriers editable={editable} />}
-      {topic === "delivery" && <DeliveryRulesCard editable={editable} />}
       {topic === "counter" && <CounterSettings editable={editable} />}
       {topic === "data" && <DataExport />}
     </div>
-  );
-}
-
-// the couriers offered when an order is shipped (0079), saved on their own
-function Couriers({ editable }: { editable: boolean }) {
-  const [list, setList] = useState<string[] | null | undefined>(undefined);
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    getCouriers()
-      .then((l) => {
-        setList(l);
-        setText((l ?? []).join(", "));
-      })
-      .catch(() => setList(null));
-  }, []);
-  const next = [...new Set(text.split(",").map((x) => x.trim()).filter(Boolean))];
-  async function go() {
-    if (next.length > 20 || next.some((x) => x.length > 40)) return toastError("Up to 20 couriers, each up to 40 characters.");
-    setBusy(true);
-    try {
-      await saveCouriers(next);
-      setList(next);
-      toast("Couriers saved");
-    } catch (e) {
-      toastError(e);
-    }
-    setBusy(false);
-  }
-  return (
-    <section className="adm-card" style={{ display: "grid", gap: 12, maxWidth: 560, marginTop: 16 }}>
-      <h2 style={{ margin: 0 }}>Couriers</h2>
-      {list === null ? (
-        <p className="adm-muted adm-small" style={{ margin: 0 }}>
-          The courier list needs a database update (0079) that hasn&apos;t been applied yet. Until then, the ship form remembers the couriers typed in it.
-        </p>
-      ) : (
-        <>
-          <label className="adm-label">
-            The couriers you use, separated by commas
-            <input className="adm-input" value={text} disabled={list === undefined || !editable} onChange={(e) => setText(e.target.value)} placeholder="Delhivery, DTDC, Blue Dart, India Post" />
-            <span className="adm-muted adm-small">Offered when an order is marked shipped. Any other name can still be typed there.</span>
-          </label>
-          {editable && list && next.join(",") !== list.join(",") && (
-            <button type="button" className="adm-btn pri" style={{ justifySelf: "start" }} disabled={busy} onClick={go}>
-              {busy ? "Saving" : "Save couriers"}
-            </button>
-          )}
-        </>
-      )}
-    </section>
-  );
-}
-
-// failed-delivery reasons and when a shipment counts as late (0081), saved on their own
-function DeliveryRulesCard({ editable }: { editable: boolean }) {
-  const [rules, setRules] = useState<DeliveryRules | null | undefined>(undefined);
-  const [reasons, setReasons] = useState("");
-  const [late, setLate] = useState("");
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    getDeliveryRules()
-      .then((r) => {
-        setRules(r);
-        if (r) {
-          setReasons(r.fail_reasons.join(", "));
-          setLate(String(r.late_days));
-        }
-      })
-      .catch(() => setRules(null));
-  }, []);
-  const next: DeliveryRules = { fail_reasons: [...new Set(reasons.split(",").map((x) => x.trim()).filter(Boolean))], late_days: Math.round(Number(late) || 0) };
-  const dirty = !!rules && (next.fail_reasons.join(",") !== rules.fail_reasons.join(",") || next.late_days !== rules.late_days);
-  async function go() {
-    if (!next.fail_reasons.length || next.fail_reasons.length > 12 || next.fail_reasons.some((x) => x.length > 60)) return toastError("List 1 to 12 reasons, each up to 60 characters.");
-    if (next.late_days < 1 || next.late_days > 60) return toastError("Late is 1 to 60 days after shipping.");
-    setBusy(true);
-    try {
-      await saveDeliveryRules(next);
-      setRules(next);
-      toast("Delivery rules saved");
-    } catch (e) {
-      toastError(e);
-    }
-    setBusy(false);
-  }
-  return (
-    <section className="adm-card" style={{ display: "grid", gap: 12, maxWidth: 560, marginTop: 16 }}>
-      <h2 style={{ margin: 0 }}>Delivery problems</h2>
-      {rules === null ? (
-        <p className="adm-muted adm-small" style={{ margin: 0 }}>
-          These need a database update (0081) that hasn&apos;t been applied yet. Until then the standard reasons and 7 days are used.
-        </p>
-      ) : (
-        <>
-          <label className="adm-label">
-            Reasons a delivery can fail, separated by commas
-            <input className="adm-input" value={reasons} disabled={rules === undefined || !editable} onChange={(e) => setReasons(e.target.value)} />
-            <span className="adm-muted adm-small">The choices when you record a failed delivery on an order. Orders already marked keep the reason they were given.</span>
-          </label>
-          <label className="adm-label">
-            Days after shipping before an order counts as late
-            <input className="adm-input" inputMode="numeric" value={late} disabled={rules === undefined || !editable} onChange={(e) => setLate(e.target.value.replace(/\D/g, ""))} />
-            <span className="adm-muted adm-small">Late orders are listed in Analytics › Reports › Late deliveries, to chase with the courier.</span>
-          </label>
-          {editable && dirty && (
-            <span className="adm-actions">
-              <button type="button" className="adm-btn" onClick={() => (setReasons(rules!.fail_reasons.join(", ")), setLate(String(rules!.late_days)))}>
-                Discard
-              </button>
-              <button type="button" className="adm-btn pri" disabled={busy} onClick={go}>
-                {busy ? "Saving" : "Save delivery problems"}
-              </button>
-            </span>
-          )}
-        </>
-      )}
-    </section>
   );
 }
 
@@ -682,8 +699,7 @@ function NotifyToggle() {
   );
 }
 
-// The Aronium-style design shows Aronium's My company screen instead, and
-// this page under My company › Shop settings (?view=shop), below its tabs.
+// The Aronium-style design shows this page as its My company screen.
 export default function SettingsPage() {
   return (
     <Suspense>
@@ -693,7 +709,6 @@ export default function SettingsPage() {
 }
 function SettingsByStyle() {
   const style = useAdminStyle();
-  const shop = useSearchParams().get("view") === "shop";
   if (style !== "aronium") return <SettingsPageOriginal />;
-  return shop ? <AroniumCompany shopPage={<SettingsPageOriginal />} /> : <AroniumCompany />;
+  return <AroniumCompany shopPage={<SettingsPageOriginal />} />;
 }

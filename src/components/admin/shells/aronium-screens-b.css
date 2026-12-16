@@ -1,7 +1,7 @@
 /* The Aronium-style design's Stock, Reporting, Customers & suppliers, Users
    & security and My company screens (AroniumStock, AroniumReports,
    AroniumCustomers, AroniumUsers, AroniumCompany). Colours are Aronium's:
-   #252525 ground, #333 bands, #484e55 under the pointer, #1ba1e2 blue. */
+   #252525 ground, #333 bands, #484e55 under the pointer, var(--ar-blue) blue. */
 
 .ars-pad {
   padding-inline: 8px;
@@ -81,7 +81,7 @@
   display: flex;
   gap: 2px;
   padding-top: 8px;
-  border-bottom: 2px solid #1ba1e2;
+  border-bottom: 2px solid var(--ar-blue);
 }
 .ars-chip {
   display: inline-flex;
@@ -89,7 +89,7 @@
   gap: 6px;
   padding: 4px 14px;
   border: 0;
-  background: #1ba1e2;
+  background: var(--ar-blue);
   color: #fff;
   font: inherit;
   font-size: 15px;
@@ -174,10 +174,10 @@
   background: #484e55;
 }
 .ars-rep-group button.is-on {
-  background: #1ba1e2;
+  background: var(--ar-blue);
 }
 .ars-totals {
-  border-top: 2px solid #1ba1e2;
+  border-top: 2px solid var(--ar-blue);
 }
 .ars-totals td {
   font-weight: 600;
@@ -229,7 +229,7 @@
   background: #484e55;
 }
 .ars-filter-btns button:disabled {
-  color: #777;
+  color: #a9a9a9;
   cursor: default;
 }
 
@@ -253,7 +253,7 @@
   display: flex;
   gap: 2px;
   padding-top: 8px;
-  border-bottom: 2px solid #1ba1e2;
+  border-bottom: 2px solid var(--ar-blue);
 }
 .ars-innertabs button {
   position: relative;
@@ -269,7 +269,7 @@
   background: #484e55;
 }
 .ars-innertabs button.is-on {
-  background: #1ba1e2;
+  background: var(--ar-blue);
 }
 
 @media (max-width: 999px) {
@@ -332,7 +332,7 @@
   flex-wrap: wrap;
   gap: 2px;
   margin: 0 0 12px;
-  border-bottom: 2px solid #1ba1e2;
+  border-bottom: 2px solid var(--ar-blue);
 }
 .arb-ptabs button {
   position: relative;
@@ -348,7 +348,7 @@
   background: #484e55;
 }
 .arb-ptabs button.is-on {
-  background: #1ba1e2;
+  background: var(--ar-blue);
 }
 .arb-ptabs button.is-on::after,
 .ars-innertabs a.is-on::after {
@@ -359,7 +359,7 @@
   margin-left: -6px;
   border: 6px solid transparent;
   border-bottom: 0;
-  border-top-color: #1ba1e2;
+  border-top-color: var(--ar-blue);
 }
 .arb-fields {
   display: grid;
@@ -420,7 +420,7 @@
   border: 0;
   padding: 0;
   background: none;
-  color: #1ba1e2;
+  color: var(--ar-link);
   font: inherit;
   cursor: pointer;
   text-decoration: none;
@@ -429,7 +429,7 @@
   margin: 4px 0 10px;
   padding: 0;
   list-style: none;
-  border-top: 2px solid #1ba1e2;
+  border-top: 2px solid var(--ar-blue);
 }
 .arb-list li {
   padding: 7px 8px;
@@ -453,7 +453,7 @@
   cursor: pointer;
 }
 .arb-step button:disabled {
-  color: #777;
+  color: #a9a9a9;
   cursor: default;
 }
 .arb-step input {
@@ -484,7 +484,7 @@
   align-items: flex-start;
   margin: 4px 0;
   padding: 10px 12px;
-  border: 1px dotted #1ba1e2;
+  border: 1px dotted var(--ar-blue);
   background: rgb(27 161 226 / 0.12);
   font-size: 14px;
 }
@@ -509,12 +509,12 @@
 }
 .arb-secbox {
   margin-top: 14px;
-  border: 1px solid #1ba1e2;
+  border: 1px solid var(--ar-blue);
 }
 .arb-secbox h3 {
   margin: 0;
   padding: 6px 10px;
-  background: #1ba1e2;
+  background: var(--ar-blue);
   font-size: 15px;
 }
 .arb-secrows {
@@ -537,7 +537,7 @@
   height: 16px;
   margin-left: 6px;
   border-radius: 50%;
-  background: #1ba1e2;
+  background: var(--ar-blue);
   color: #fff;
   font-size: 11px;
   font-style: normal;
@@ -571,7 +571,7 @@
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  background: #1ba1e2;
+  background: var(--ar-blue);
   color: #fff;
 }
 .arb-steps small {
@@ -602,7 +602,7 @@
   background: #484e55;
 }
 .ars-innertabs a.is-on {
-  background: #1ba1e2;
+  background: var(--ar-blue);
 }
 .ars-innertabs a.is-off {
   color: #8a8a8a;
@@ -628,7 +628,7 @@
   background: #333;
 }
 .ars-chip-x.is-on {
-  background: #1ba1e2;
+  background: var(--ar-blue);
 }
 .ars-chip-x button {
   padding: 4px 8px 4px 14px;
@@ -644,7 +644,7 @@
   font-size: 17px;
 }
 .ars-chip.is-on {
-  background: #1ba1e2;
+  background: var(--ar-blue);
 }
 .ars-filter-check {
   display: flex !important;
@@ -706,7 +706,7 @@
   background: #e5f1fb;
 }
 .arv-bar button:disabled {
-  color: #999;
+  color: #a9a9a9;
 }
 .arv-save {
   position: relative;
@@ -878,7 +878,7 @@
   text-transform: uppercase;
 }
 #site .adm-frame[data-adm-style="aronium"] .arp-tree .arb-treeadd {
-  color: #1ba1e2;
+  color: var(--ar-link);
 }
 /* the group builder slides in like Aronium's panels */
 .arb-slide {
@@ -902,7 +902,7 @@
   justify-content: space-between;
   gap: 10px;
   padding: 14px 20px;
-  border-bottom: 2px solid #1ba1e2;
+  border-bottom: 2px solid var(--ar-blue);
 }
 .arb-slide > header h2 {
   margin: 0;
@@ -949,7 +949,7 @@
   background: #484e55;
 }
 .ars-seg button.is-on {
-  background: #1ba1e2;
+  background: var(--ar-blue);
 }
 .ars-low {
   color: #ffb74d;

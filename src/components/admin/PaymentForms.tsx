@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { money } from "@/components/admin/ui";
 import { isoDay } from "@/lib/dates";
-import { addCustomerNote, errText, markPaid, type Order, type SupportChannel } from "@/lib/orders-db";
+import { addCustomerNote, addOrderComment, errText, markPaid, type Order, type SupportChannel } from "@/lib/orders-db";
 
 // Manual payment (the client takes payment by hand, 0055/0056): the form that
 // marks an unpaid order paid with how the money came in, and the one that logs
@@ -91,6 +91,7 @@ export function MarkPaidForm({ order: o, methods, onDone, onCancel }: { order: O
 // quick outcomes for a payment call; "Call back" also opens a follow-up on Home
 const OUTCOMES = ["No answer", "Will pay today", "Will pay later", "Call back", "Wrong number", "Wants to cancel"];
 // after payment: delivery, a question, a complaint
+const CH_NAME: Partial<Record<SupportChannel, string>> = { call: "Call", whatsapp: "WhatsApp", email: "Email" };
 const AFTER = ["No answer", "Call back", "Asked about delivery", "Address changed", "Complaint", "Sorted"];
 
 export function LogContactForm({ order: o, userId, onDone, onCancel }: { order: Order; userId: string | undefined; onDone: () => void; onCancel: () => void }) {
@@ -107,12 +108,13 @@ export function LogContactForm({ order: o, userId, onDone, onCancel }: { order: 
   async function save(e: React.FormEvent) {
     e.preventDefault();
     setErr("");
-    if (!o.profile_id) return setErr("This order has no customer account to log against.");
     if (!userId) return setErr("Sign in again to log this.");
     if (!body) return setErr("Pick what happened, or write a note.");
     setBusy(true);
     try {
-      await addCustomerNote(o.profile_id, userId, `${unpaid ? "Payment for " : ""}${o.order_number}: ${body}`, { kind: "contact", channel, order_id: o.id, open: follow });
+      // a phone or guest order has no account: it goes on the order's activity instead
+      if (!o.profile_id) await addOrderComment(o.id, userId, `${CH_NAME[channel] ?? "Contact"}: ${unpaid ? "payment · " : ""}${body}`);
+      else await addCustomerNote(o.profile_id, userId, `${unpaid ? "Payment for " : ""}${o.order_number}: ${body}`, { kind: "contact", channel, order_id: o.id, open: follow });
       onDone();
     } catch (x) {
       setErr(errText(x));
@@ -124,7 +126,8 @@ export function LogContactForm({ order: o, userId, onDone, onCancel }: { order: 
     <form method="dialog" onSubmit={save} className="pay-form">
       <h2>Log a contact · {o.order_number}</h2>
       <p className="adm-muted" style={{ margin: 0 }}>
-        {o.contact_name} · {o.contact_phone}. It goes on the order and in the customer&apos;s support history.
+        {o.contact_name} · {o.contact_phone}.{" "}
+        {o.profile_id ? "It goes on the order and in the customer's support history." : "No customer account on this order, so it goes on the order's activity."}
       </p>
       <fieldset className="adm-fieldset">
         <legend>How</legend>
@@ -167,10 +170,12 @@ export function LogContactForm({ order: o, userId, onDone, onCancel }: { order: 
         </span>
         <input className="adm-input" maxLength={300} placeholder={outcome === "Call back" ? "e.g. after 5 pm" : "Anything to remember"} value={note} onChange={(e) => setNote(e.target.value)} />
       </label>
-      <label className="adm-check">
-        <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} />
-        Needs a follow-up (listed on Home until done)
-      </label>
+      {o.profile_id && (
+        <label className="adm-check">
+          <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} />
+          Needs a follow-up (listed on Home until done)
+        </label>
+      )}
       {err && <p className="adm-err">{err}</p>}
       <div className="adm-actions" style={{ justifyContent: "flex-end" }}>
         <button type="button" className="adm-btn" onClick={onCancel}>
@@ -181,5 +186,19 @@ export function LogContactForm({ order: o, userId, onDone, onCancel }: { order: 
         </button>
       </div>
     </form>
+  );
+}
+
+// How an order taken by the shop was paid, when "Payment already received"
+// is ticked (New order, both designs): the shop's methods as chips.
+export function MethodChips({ methods, value, onChange }: { methods: string[]; value: string; onChange: (m: string) => void }) {
+  return (
+    <div className="adm-chips" role="group" aria-label="How was it paid?">
+      {methods.map((m) => (
+        <button key={m} type="button" className={`adm-chip ${value === m ? "is-on" : ""}`} aria-pressed={value === m} onClick={() => onChange(m)}>
+          {m}
+        </button>
+      ))}
+    </div>
   );
 }

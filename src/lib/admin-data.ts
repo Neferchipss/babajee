@@ -4,7 +4,6 @@
 // see supabase/migrations/0003_catalogue.sql. A customer session gets an
 // empty read and a rejected write no matter what this code does.
 import { toNumber } from "./currency";
-import { uncounted } from "./stock-in/db";
 import { getSupabase } from "./supabase";
 import { slugify } from "./slug";
 
@@ -257,10 +256,11 @@ export async function getProduct(id: string): Promise<AdminProduct | null> {
   return data ? toProduct(data as unknown as ProductRow) : null;
 }
 
-// A new product counts its stock (from 0) once the whole shop does; while
-// some options are still uncounted, or the check fails, it starts uncounted.
+// A new product counts its stock from the start (from 0), so it shows on
+// Stock with the rest and adding stock is one step. Counting can be switched
+// off on Stock for things that are never counted.
 export async function createProduct(input: { category_id: string; slug: string; name: string; description: string }) {
-  const track = await uncounted().then((n) => n === 0, () => false);
+  const track = true;
   const { data, error } = await db().from("products").insert({ ...input, is_visible: true }).select("id").single();
   if (error) throw error;
   const { error: variantError } = await db()
@@ -418,12 +418,15 @@ export async function upsertVariant(productId: string, variant: Partial<AdminVar
     const { error } = await db().from("product_variants").update(patch).eq("id", id);
     if (error) throw skuTaken(error);
   } else {
-    // a new option counts stock (from 0) when another option of its product does
+    // a new option counts stock (from 0), unless its product already has
+    // loose options and none of them is counted (then it follows them).
+    // A box follows its loose option (the database sets it, 0061).
     let track = variant.track_stock;
     if (track === undefined) {
-      const { data, error } = await db().from("product_variants").select("id").eq("product_id", productId).eq("track_stock", true).limit(1);
+      const { data, error } = await db().from("product_variants").select("track_stock").eq("product_id", productId).is("unit_variant_id", null);
       if (error) throw error;
-      track = (data ?? []).length > 0;
+      const loose = (data ?? []) as { track_stock: boolean }[];
+      track = loose.length === 0 || loose.some((x) => x.track_stock);
     }
     const { error } = await db()
       .from("product_variants")
@@ -447,15 +450,36 @@ export async function upsertVariant(productId: string, variant: Partial<AdminVar
 // ProductOrdered, and hiding it is the way to take it off the shop.
 export class ProductOrdered extends Error {
   constructor(name: string) {
-    super(`${name} has been ordered, so it stays for those orders. Hide it instead.`);
+    super(`${name} has orders or stock bills, so it can't be deleted. Archive it instead.`);
     this.name = "ProductOrdered";
   }
+}
+
+// Which of these products can't be deleted, and why: ordered, or on a stock
+// bill (0091). Asked before the delete dialog's button, so it can offer
+// "Archive instead" up front. Before 0091 is applied it knows nothing (an
+// empty map) and the delete itself still refuses.
+export type ProductUse = "ordered" | "bills";
+export async function productUses(ids: string[]): Promise<Map<string, ProductUse>> {
+  const out = new Map<string, ProductUse>();
+  if (!ids.length) return out;
+  const { data, error } = await db().rpc("admin_product_uses", { p_products: ids });
+  if (error) return out;
+  for (const r of (data ?? []) as { product_id: string; ordered: boolean; bills: boolean }[]) if (r.ordered || r.bills) out.set(r.product_id, r.ordered ? "ordered" : "bills");
+  return out;
+}
+
+// Products to another category, together (their old sub-categories drop off, 0063)
+export async function moveProducts(ids: string[], categoryId: string) {
+  if (!ids.length) return;
+  const { error } = await db().from("products").update({ category_id: categoryId }).in("id", ids);
+  if (error) throw error;
 }
 
 export async function deleteProduct(product: AdminProduct) {
   const { error } = await db().rpc("admin_delete_product", { p_product: product.id });
   if (error) {
-    if (error.message === "product_ordered") throw new ProductOrdered(product.name);
+    if (error.message === "product_ordered" || /stock bills/i.test(error.message)) throw new ProductOrdered(product.name);
     throw error;
   }
   const paths = product.images.map((i) => i.storage_path).filter((p) => p && p !== "demo");

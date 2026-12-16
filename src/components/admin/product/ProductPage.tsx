@@ -14,12 +14,16 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Confirm, Failed, GstPicker, Loading, SaveBar, Toggle } from "@/components/admin/kit";
+import { Failed, GstPicker, Loading, SaveBar, Toggle } from "@/components/admin/kit";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { AddPhotos, PhotoGroup } from "@/components/admin/editor/Photos";
 import { BoxSetup, BoxesBlock } from "@/components/admin/editor/Boxes";
 import { BundleBlock } from "@/components/admin/editor/Bundle";
 import { GstNote, type Rules } from "@/components/admin/editor/Pricing";
+import { STATUSES, blockedText, publishCheck, warnText } from "@/components/admin/editor/ProductBasics";
+import { DeleteProductsDialog } from "@/components/admin/product/CatalogueDialogs";
+import CollectionChips from "@/components/admin/product/CollectionChips";
+import { photosFor } from "@/lib/product-photos";
 import { StockHistory, Videos } from "@/components/admin/editor/Details";
 import { useBoxes, usePhotoManager } from "@/components/admin/editor/useProductParts";
 import { adminApi } from "@/lib/admin-api";
@@ -64,6 +68,9 @@ type Draft = {
 };
 
 const num = (s: string) => (s.trim() === "" ? null : Number(s));
+// a new option's key, until it's saved
+let keys = 0;
+const newKey = () => `new-${++keys}`;
 const str = (n: number | null | undefined) => (n == null ? "" : String(n));
 const optionOf = (v: AdminVariant): Option => ({
   key: v.id,
@@ -93,11 +100,7 @@ const draftOf = (p: AdminProduct): Draft => ({
   seo_description: p.seo_description,
   options: p.variants.filter((v) => !v.unit_variant_id).map(optionOf),
 });
-const STATUS: [ProductStatus, string, string][] = [
-  ["draft", "Draft", "Being prepared: not on the shop"],
-  ["published", "Active", "On the shop"],
-  ["archived", "Archived", "Retired: off the shop, kept for its orders"],
-];
+const STATUS = STATUSES;
 
 export default function ProductPage({ id }: { id: string }) {
   const api = adminApi();
@@ -168,13 +171,24 @@ function Editor({ api, product, categories, shop, onReload }: { api: Api; produc
   const live = d.options.filter((o) => !o.remove);
   const many = live.length > 1;
 
-  // what it still needs before it can be Active
-  const needs = [
-    !d.name.trim() && "a name",
-    !live.some((o) => Number(o.price) > 0) && "a selling price",
-    !product.images.length && !photos.itemsOf(null).length && "a photo",
-    !d.hsn && "an HSN code",
-  ].filter(Boolean) as string[];
+  // the one publish rule: a name and a price to go on the shop; a photo and an HSN code recommended
+  const rule = publishCheck({ name: d.name, prices: live.map((o) => Number(o.price) || 0), photos: product.images.length + photosFor(product.slug).length, hsn: d.hsn });
+  const needs = rule.missing;
+
+  // unsaved changes: in-app links (‹ Products, Add or adjust in Inventory…) ask first, as leaving the tab does
+  useEffect(() => {
+    if (!dirty) return;
+    const onClick = (e: MouseEvent) => {
+      const a = (e.target as HTMLElement).closest?.("a[href]") as HTMLAnchorElement | null;
+      if (!a || a.target === "_blank" || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey) return;
+      if (!window.confirm("You have unsaved changes on this product. Leave without saving them?")) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
+  }, [dirty]);
 
   function check(): string {
     if (!d.name.trim()) return "The product needs a name.";
@@ -189,8 +203,8 @@ function Editor({ api, product, categories, shop, onReload }: { api: Api; produc
     }
     if (d.hsn && !/^(\d{4}|\d{6}|\d{8})$/.test(d.hsn)) return "An HSN code is 4, 6 or 8 digits.";
     if (d.cess_rate && !(Number(d.cess_rate) >= 0)) return "Cess is a percentage.";
-    // making it Active needs the essentials; one already Active can still be saved
-    if (d.status === "published" && base.status !== "published" && needs.length) return `To make it Active it still needs ${needs.join(", ")}.`;
+    // going on the shop needs a name and a price; one already on the shop can still be saved
+    if (d.status === "published" && base.status !== "published" && needs.length) return blockedText(needs);
     return "";
   }
 
@@ -240,25 +254,15 @@ function Editor({ api, product, categories, shop, onReload }: { api: Api; produc
       if (!same("subcategory_ids") || !same("category_id")) await api.setProductSubcategories(product.id, d.subcategory_ids);
       if (!same("status")) await api.setProductStatus({ ...product, variants: (await api.getProduct(product.id))!.variants }, d.status);
       await onReload();
-      toast(`${d.name.trim()} saved`);
+      if (d.status === "published" && base.status !== "published" && rule.recommended.length) toast(`${d.name.trim()} saved. ${warnText(rule.recommended)}`, { tone: "info" });
+      else toast(`${d.name.trim()} saved`);
     } catch (e) {
       toastError(errText(e));
     }
     setBusy(false);
   }
 
-  async function remove() {
-    setBusy(true);
-    try {
-      await api.deleteProduct(product);
-      toast(`${product.name} deleted`);
-      router.push("/admin/products");
-    } catch (e) {
-      toastError(errText(e));
-      setBusy(false);
-      setDeleting(false);
-    }
-  }
+
 
   const rules: Rules = { rate: d.gst_rate ?? shop.rate, inclusive: shop.inclusive, credit: shop.credit, cess: shop.cessOn ? Number(d.cess_rate) || 0 : 0 };
 
@@ -340,7 +344,7 @@ function Editor({ api, product, categories, shop, onReload }: { api: Api; produc
                 className="adm-btn"
                 onClick={() =>
                   set({
-                    options: [...d.options, { key: `new-${Date.now()}`, label: "", price: live[0]?.price ?? "", compare_at: "", sku: "", barcode: "", weight_g: live[0]?.weight_g ?? "", is_visible: true }],
+                    options: [...d.options, { key: newKey(), label: "", price: live[0]?.price ?? "", compare_at: "", sku: "", barcode: "", weight_g: live[0]?.weight_g ?? "", is_visible: true }],
                   })
                 }
               >
@@ -399,8 +403,13 @@ function Editor({ api, product, categories, shop, onReload }: { api: Api; produc
                 );
               })}
             </div>
+            {!boxes.boxMode && (
+              <button type="button" className="adm-btn" onClick={boxes.enable}>
+                + Sell in boxes
+              </button>
+            )}
             {boxes.boxMode && (
-              <details className="prd-boxsetup">
+              <details className="prd-boxsetup" open={!boxes.sizes.length}>
                 <summary>Box sizes for this product</summary>
                 <BoxSetup {...boxes.setup} />
               </details>
@@ -470,10 +479,15 @@ function Editor({ api, product, categories, shop, onReload }: { api: Api; produc
         <aside className="prd-side">
           <section className="adm-card prd-card">
             <h2>Ready for the shop?</h2>
-            {needs.length ? (
+            {needs.length || rule.recommended.length ? (
               <ul className="prd-needs">
                 {needs.map((n) => (
-                  <li key={n}>Needs {n}</li>
+                  <li key={n}>Needs {n} to go on the shop</li>
+                ))}
+                {rule.recommended.map((n) => (
+                  <li key={n} className="is-soft">
+                    No {n.replace(/^an? /, "")} yet{n === "an HSN code" ? ": invoices need it (Tax, below)" : " (recommended)"}
+                  </li>
                 ))}
               </ul>
             ) : (
@@ -482,6 +496,11 @@ function Editor({ api, product, categories, shop, onReload }: { api: Api; produc
           </section>
 
           <Organise api={api} d={d} set={set} categories={categories} />
+
+          <section className="adm-card prd-card">
+            <h2>Collections</h2>
+            <CollectionChips productId={product.id} />
+          </section>
 
           <section className="adm-card prd-card">
             <h2>Tax</h2>
@@ -505,7 +524,7 @@ function Editor({ api, product, categories, shop, onReload }: { api: Api; produc
           {can(role, "delete") && (
             <section className="adm-card prd-card">
               <h2>Delete</h2>
-              <p className="adm-muted adm-small">For good, with its options and photos. A product that has been ordered can&apos;t be deleted: archive it instead.</p>
+              <p className="adm-muted adm-small">For good, with its options and photos. One with orders or stock bills can&apos;t be deleted: you&apos;re offered Archive instead.</p>
               <button type="button" className="adm-btn bad" onClick={() => setDeleting(true)}>
                 Delete this product
               </button>
@@ -515,7 +534,16 @@ function Editor({ api, product, categories, shop, onReload }: { api: Api; produc
       </div>
 
       <SaveBar dirty={dirty} busy={busy} onSave={save} onDiscard={() => setD(base)} />
-      <Confirm open={deleting} title={`Delete ${product.name}?`} body="Its options and photos go too. This can't be undone." confirmLabel="Delete" busy={busy} onConfirm={remove} onCancel={() => setDeleting(false)} />
+      <DeleteProductsDialog
+        list={deleting ? [product] : null}
+        api={api}
+        onClose={() => setDeleting(false)}
+        onDone={({ gone }) => {
+          setDeleting(false);
+          if (gone.length) router.push("/admin/products");
+          else void onReload();
+        }}
+      />
     </div>
   );
 }
@@ -545,7 +573,7 @@ function Organise({ api, d, set, categories }: { api: Api; d: Draft; set: (p: Pa
     <section className="adm-card prd-card">
       <h2>Organise</h2>
       <label className="adm-label">
-        Type
+        Category
         <select className="adm-input" value={d.category_id} onChange={(e) => set({ category_id: e.target.value, subcategory_ids: [] })}>
           {categories.map((c) => (
             <option key={c.id} value={c.id}>
@@ -557,7 +585,7 @@ function Organise({ api, d, set, categories }: { api: Api; d: Draft; set: (p: Pa
       <div className="adm-label">
         Sub-categories
         <button type="button" className="adm-input prd-subbtn" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {picked.length ? picked.map((t) => t.name).join(", ") : tags.length ? "Pick…" : "None for this type yet"}
+          {picked.length ? picked.map((t) => t.name).join(", ") : tags.length ? "Pick…" : "None for this category yet"}
           <span aria-hidden="true">▾</span>
         </button>
         {open && (
@@ -575,7 +603,7 @@ function Organise({ api, d, set, categories }: { api: Api; d: Draft; set: (p: Pa
                 </fieldset>
               ))
             ) : (
-              <p className="adm-muted adm-small">This type has no sub-categories yet.</p>
+              <p className="adm-muted adm-small">This category has no sub-categories yet.</p>
             )}
             <Link className="adm-small" href={`/admin/products/categories?id=${d.category_id}`}>
               Manage {categories.find((c) => c.id === d.category_id)?.name}&apos;s sub-categories →

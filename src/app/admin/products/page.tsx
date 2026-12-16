@@ -10,8 +10,10 @@ import { toast, toastError } from "@/components/admin/Toaster";
 import ProductEditor, { EditableName, EditablePrice, mainPrice, needsOf, needsWork, setMainPrice } from "@/components/admin/ProductEditor";
 import "@/components/admin/admin-products.css";
 import { adminApi, isAdminDemo } from "@/lib/admin-api";
-import { Bin, Dialog } from "@/components/admin/ui";
-import { ProductOrdered, type AdminCategory, type AdminProduct, type ProductStatus } from "@/lib/admin-data";
+import { Bin } from "@/components/admin/ui";
+import { DeleteProductsDialog } from "@/components/admin/product/CatalogueDialogs";
+import { setStatusMany, STATUS_WORD } from "@/components/admin/editor/ProductBasics";
+import { type AdminCategory, type AdminProduct, type ProductStatus } from "@/lib/admin-data";
 import { formatPrice } from "@/lib/currency";
 import { photosFor } from "@/lib/product-photos";
 import { slugify } from "@/lib/slug";
@@ -46,7 +48,7 @@ const NEED_HEAD: Record<Need, { title: string; note: (c: NeedCounts) => string }
   },
   photo: { title: "No photo", note: () => "Customers see a plain tile for these. Open one and drop photos into its panel." },
   price: { title: "No price", note: () => "These can't be ordered until they have a selling price. Switch to the table view and type prices straight in." },
-  hidden: { title: "Drafts", note: () => "Not on the shop yet. Open one, finish it, and set it to On the shop." },
+  hidden: { title: "Drafts", note: () => "Not on the shop yet. Tick them with Select and Put on the shop (each needs a selling price), or open one to finish it." },
   archived: { title: "Archived", note: () => "Retired products, kept with their orders. Set one to Draft or On the shop to bring it back." },
   low: { title: "Low stock", note: () => "Options at or under their low mark. Restock, then update the count." },
   out: { title: "Out of stock", note: () => "None left: the shop stops selling these until the count goes up." },
@@ -196,44 +198,19 @@ function ProductsAdmin() {
     if (fresh) setRows((rs) => [fresh, ...rs]);
     setNeed("all");
     setQuery("");
-    toast(`${d.name} added${d.visible ? "" : ", hidden from the shop"}`);
+    toast(`${d.name} ${d.visible ? "added, on the shop" : "added as a draft, not on the shop yet"}`);
   }
 
-  // delete these products; ordered ones can't go and are reported instead
+  // delete these products: the dialog checks first, and archives any that can't go
   const [deleting, setDeleting] = useState<AdminProduct[] | null>(null);
-  const [delBusy, setDelBusy] = useState(false);
-  async function deleteNow(list: AdminProduct[]) {
-    setDelBusy(true);
-    const gone: string[] = [];
-    const kept: string[] = [];
-    for (const p of list) {
-      try {
-        await api.deleteProduct(p);
-        gone.push(p.id);
-      } catch (e) {
-        if (e instanceof ProductOrdered) kept.push(p.name);
-        else {
-          toastError(e);
-          break;
-        }
-      }
-    }
-    setRows((rs) => rs.filter((r) => !gone.includes(r.id)));
-    setSelected((s) => new Set([...s].filter((id) => !gone.includes(id))));
-    if (openId && gone.includes(openId)) setOpenId(null);
-    if (gone.length) toast(gone.length === 1 ? `${list.find((p) => p.id === gone[0])!.name} deleted` : `${gone.length} products deleted`);
-    if (kept.length)
-      toast(kept.length === 1 ? `${kept[0]} has been ordered, so it stays. Hide it instead.` : `${kept.length} have been ordered, so they stay. Hide them instead.`, { tone: "info" });
-    setDelBusy(false);
-    setDeleting(null);
-  }
 
   async function bulk(status: ProductStatus) {
     setBulkBusy(true);
     try {
-      for (const p of rows.filter((r) => selected.has(r.id))) await api.setProductStatus(p, status);
-      toast(`${selected.size} product${selected.size === 1 ? "" : "s"} ${status === "published" ? "made Active" : status === "draft" ? "made drafts" : "archived"}`);
-      setSelected(new Set());
+      // the one publish rule: any without a selling price are skipped and named
+      const r = await setStatusMany(api, rows.filter((x) => selected.has(x.id)), status);
+      toast(r.message, { tone: r.skipped.length ? "info" : "ok" });
+      setSelected(new Set(rows.filter((x) => r.skipped.includes(x.name) && selected.has(x.id)).map((x) => x.id)));
       await load();
     } catch (e) {
       setErr(errText(e));
@@ -311,12 +288,12 @@ function ProductsAdmin() {
               </svg>
               <span>Cards</span>
             </button>
-            <button type="button" aria-pressed={view === "sheet"} title="A table, like a spreadsheet" onClick={() => pickView("sheet")}>
+            <button type="button" aria-pressed={view === "sheet"} title="A table, like a spreadsheet: type names and prices straight in, and add products on its first row. Remembered on this device." onClick={() => pickView("sheet")}>
               <svg viewBox="0 0 20 20" aria-hidden="true">
                 <rect x="3" y="3.5" width="14" height="13" rx="1.5" />
                 <path d="M3 8h14M3 12.3h14M8 3.5v13" />
               </svg>
-              <span>Table</span>
+              <span>Quick edit table</span>
             </button>
           </span>
           {cat && (
@@ -339,9 +316,9 @@ function ProductsAdmin() {
 
       {selecting && (
         <div className="ap-bulk" role="region" aria-label="Selected products">
-          <span>{selected.size ? `${selected.size} selected` : "Tick products to show or hide them together"}</span>
+          <span>{selected.size ? `${selected.size} selected` : "Tick products to put them on the shop, make them drafts, archive or delete them together"}</span>
           <button type="button" className="ap-chip" disabled={!selected.size || bulkBusy} onClick={() => bulk("published")}>
-            Make Active
+            Put on the shop
           </button>
           <button type="button" className="ap-chip" disabled={!selected.size || bulkBusy} onClick={() => bulk("draft")}>
             Make draft
@@ -457,33 +434,17 @@ function ProductsAdmin() {
         )}
       </div>
 
-      <Dialog open={deleting !== null} onClose={() => !delBusy && setDeleting(null)}>
-        {deleting && (
-          <form
-            method="dialog"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void deleteNow(deleting);
-            }}
-          >
-            <h2>{deleting.length === 1 ? `Delete ${deleting[0].name}?` : `Delete ${deleting.length} products?`}</h2>
-            <p className="adm-muted" style={{ margin: 0 }}>
-              {deleting.length === 1 ? "It goes" : "They go"} for good, with {deleting.length === 1 ? "its" : "their"} options and photos. This can&apos;t be undone.
-            </p>
-            <p className="adm-muted adm-small" style={{ margin: 0 }}>
-              Anything that has been ordered stays, for those orders. To take it off the shop but keep it, archive it instead.
-            </p>
-            <div className="adm-actions" style={{ justifyContent: "flex-end" }}>
-              <button type="button" className="adm-btn" disabled={delBusy} onClick={() => setDeleting(null)}>
-                Keep
-              </button>
-              <button className="adm-btn bad" disabled={delBusy}>
-                {delBusy ? "Deleting" : "Delete"}
-              </button>
-            </div>
-          </form>
-        )}
-      </Dialog>
+      <DeleteProductsDialog
+        list={deleting}
+        api={api}
+        onClose={() => setDeleting(null)}
+        onDone={({ gone, archived }) => {
+          setDeleting(null);
+          setSelected((s) => new Set([...s].filter((id) => !gone.includes(id) && !archived.includes(id))));
+          if (openId && gone.includes(openId)) setOpenId(null);
+          if (gone.length || archived.length) void load();
+        }}
+      />
     </div>
   );
 }
@@ -520,7 +481,7 @@ function Card({
   return (
     <div className={`apc ${open ? "is-open" : ""} ${checked ? "is-checked" : ""} ${p.is_visible ? "" : "is-hidden"}`}>
       {/* its status, where the shop's card has its heart: drafts and archived ones say so */}
-      {p.status !== "published" && <span className={`apc-status is-${p.status}`}>{p.status === "draft" ? "Draft" : "Archived"}</span>}
+      {p.status !== "published" && <span className={`apc-status is-${p.status}`}>{STATUS_WORD[p.status]}</span>}
       {!selecting && onDelete && (
         <button type="button" className="apc-bin" aria-label={`Delete ${p.name}`} title="Delete" onClick={onDelete}>
           <Bin />
@@ -581,7 +542,7 @@ function QuickAdd({ categories, cat }: { categories: AdminCategory[]; cat: strin
         <b aria-hidden="true">+</b>
       </span>
       <span className="apc-name">Add a product</span>
-      <span className="apc-meta">{cat ? `to ${categories.find((c) => c.id === cat)?.name ?? "this category"}` : "Name it, then add photos"}</span>
+      <span className="apc-meta">{cat ? `to ${categories.find((c) => c.id === cat)?.name ?? "this category"}` : "Name, price and a photo, on one screen"}</span>
     </Link>
   );
 }

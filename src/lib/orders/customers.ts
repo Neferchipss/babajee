@@ -201,6 +201,63 @@ export async function updateCustomer(id: string, patch: Partial<CustomerAccount>
   const { error } = await (await db()).rpc("admin_update_customer", { p_customer: id, p: patch });
   if (error) throw error;
 }
+// ---------------------------------------------------------------- contact and addresses (0090)
+// Before 0090 is applied these say so instead of a database error.
+export const NEEDS_0090 = "Editing phone, email and addresses needs database update 0090.";
+const or0090 = (e: { code?: string; message?: string }) =>
+  e.code === "PGRST202" || e.code === "42883" || /Could not find the function/i.test(e.message ?? "") ? new Error(NEEDS_0090) : e;
+export async function updateCustomerContact(id: string, patch: { phone?: string; email?: string }) {
+  const { error } = await (await db()).rpc("admin_update_customer_contact", { p_customer: id, p: patch });
+  if (error) throw or0090(error);
+}
+export type AddressInput = { id?: string; label?: string; recipient_name?: string; phone?: string; line1: string; line2: string; landmark?: string; city: string; state: string; pincode: string; is_default?: boolean };
+export async function saveCustomerAddress(customer: string, a: AddressInput): Promise<string> {
+  const { data, error } = await (await db()).rpc("admin_save_customer_address", { p_customer: customer, p: a });
+  if (error) throw or0090(error);
+  return String(data);
+}
+export async function deleteCustomerAddress(id: string) {
+  const { error } = await (await db()).rpc("admin_delete_customer_address", { p_address: id });
+  if (error) throw or0090(error);
+}
+// a customer already on the list with this phone number (its last 10 digits)
+export const samePhone = (rows: Customer[], phone: string) => {
+  const d = phone.replace(/\D/g, "").slice(-10);
+  return d.length === 10 ? (rows.find((c) => c.phone.replace(/\D/g, "").slice(-10) === d) ?? null) : null;
+};
+// Add a customer, and their business name and GSTIN when given (0066). A bad
+// GSTIN is refused before the customer is added.
+export async function addCustomerWithBusiness(c: NewCustomer, business: { name: string; gstin: string } | null): Promise<string> {
+  const gstin = business?.gstin.trim().toUpperCase() ?? "";
+  if (gstin && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin)) throw new Error("A GSTIN is 15 characters, like 27ABCDE1234F1Z5.");
+  const id = await addCustomer(c);
+  if (business && (business.name.trim() || gstin)) {
+    try {
+      await updateCustomer(id, { customer_type: "business", business_name: business.name.trim(), gstin });
+    } catch {
+      throw new Error(`${c.name.trim()} was added, but the business details weren't saved. Set them on their page.`);
+    }
+  }
+  return id;
+}
+// what they sent from the Contact page (0074): by their account, or their email
+export type CustomerMessage = { id: string; topic: string; order_number: string; message: string; status: "open" | "replied" | "closed"; note: string; created_at: string };
+export async function customerMessages(id: string, email: string): Promise<CustomerMessage[]> {
+  const sb = await db();
+  const q = sb.from("support_messages").select("id, topic, order_number, message, status, note, created_at").order("created_at", { ascending: false }).limit(50);
+  const { data, error } = await (email ? q.or(`profile_id.eq.${id},email.eq."${email.replace(/["\\]/g, "")}"`) : q.eq("profile_id", id));
+  if (error) return [];
+  return (data ?? []) as CustomerMessage[];
+}
+// paid orders placed in the range that still have no invoice (paid before
+// invoices were issued automatically), to issue them in one go
+export async function uninvoicedPaidIn(from: string, to: string): Promise<string[]> {
+  const a = new Date(`${from}T00:00:00+05:30`).toISOString();
+  const b = new Date(new Date(`${to}T00:00:00+05:30`).getTime() + 86400000).toISOString();
+  const { data, error } = await (await db()).from("orders").select("id").is("invoice_number", null).not("paid_total", "is", null).neq("status", "cancelled").eq("is_test", false).gte("created_at", a).lt("created_at", b).limit(1000);
+  if (error) throw error;
+  return (data ?? []).map((r) => String(r.id));
+}
 export async function customerDetail(id: string) {
   const sb = (await db());
   const [orders, addresses, notes] = await Promise.all([

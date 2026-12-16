@@ -8,12 +8,14 @@ import type { CreditNoteRow } from "@/lib/credit-note";
 import "../finance.css";
 import AroniumInvoices from "@/components/admin/shells/AroniumInvoices";
 import { useAdminStyle } from "@/lib/admin-style";
-import { creditNotesIn, errText, getOrders, invoicedOrders, uninvoicedPaid, type Order } from "@/lib/orders-db";
+import { toast, toastError } from "@/components/admin/Toaster";
+import { creditNotesIn, errText, getOrders, invoicedOrders, issueInvoices, uninvoicedPaidIn, type Order } from "@/lib/orders-db";
+import { invoiceMatch } from "@/lib/invoice";
 
 // Finance › Invoices and credit notes: every tax document dated in the range,
 // with its order, buyer and amount. Invoices are issued when an order is paid
 // (0051); credit notes when an invoiced order is refunded.
-type Data = { ask: string; invoices: Order[]; notes: CreditNoteRow[]; noteOrders: Map<string, Order>; missing: number };
+type Data = { ask: string; invoices: Order[]; notes: CreditNoteRow[]; noteOrders: Map<string, Order>; missing: string[] };
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 
 export default function InvoicesPage() {
@@ -23,12 +25,15 @@ export default function InvoicesPage() {
 function InvoicesPageOriginal() {
   const [range, setRange] = useRange("month");
   const [tab, setTab] = useState<"invoices" | "notes">("invoices");
-  const ask = `${range.from}|${range.to}`;
+  const [tick, setTick] = useState(0);
+  const [q, setQ] = useState("");
+  const [issuing, setIssuing] = useState(false);
+  const ask = `${range.from}|${range.to}|${tick}`;
   const [res, setRes] = useState<Data | { ask: string; err: string } | null>(null);
 
   useEffect(() => {
     (async () => {
-      const [invoices, notes, missing] = await Promise.all([invoicedOrders(range.from, range.to), creditNotesIn(range.from, range.to), uninvoicedPaid(range.from, range.to)]);
+      const [invoices, notes, missing] = await Promise.all([invoicedOrders(range.from, range.to), creditNotesIn(range.from, range.to), uninvoicedPaidIn(range.from, range.to)]);
       const noteOrders = new Map((await getOrders([...new Set(notes.map((n) => n.order_id))])).map((o) => [o.id, o]));
       setRes({ ask, invoices: invoices.filter((o) => !o.is_test), notes, noteOrders, missing });
     })().catch((e) => setRes({ ask, err: errText(e) || "Couldn't load the invoices. Sign in again and retry." }));
@@ -38,6 +43,21 @@ function InvoicesPageOriginal() {
   const err = res?.ask === ask && "err" in res ? res.err : "";
   const live = d ? d.invoices.filter((o) => o.status !== "cancelled") : [];
   const sum = (xs: number[]) => Math.round(xs.reduce((a, b) => a + b, 0) * 100) / 100;
+  // the search box: invoice or order number, buyer, GSTIN
+  const invoices = d ? d.invoices.filter((o) => invoiceMatch(q, [o.invoice_number, o.order_number, o.contact_name, o.buyer_gstin])) : [];
+  const notes = d ? d.notes.filter((n) => invoiceMatch(q, [n.number, d.noteOrders.get(n.order_id)?.invoice_number, d.noteOrders.get(n.order_id)?.order_number, d.noteOrders.get(n.order_id)?.contact_name])) : [];
+  async function issueAll(ids: string[]) {
+    setIssuing(true);
+    try {
+      const got = await issueInvoices(ids);
+      const n = got.filter((g) => g.invoice_number).length;
+      toast(`${n} invoice${n === 1 ? "" : "s"} issued, dated today`);
+      setTick((t) => t + 1);
+    } catch (e) {
+      toastError(e);
+    }
+    setIssuing(false);
+  }
 
   return (
     <div className="anx">
@@ -48,15 +68,19 @@ function InvoicesPageOriginal() {
       <div className="anx-bar">
         <RangePicker value={range} onChange={setRange} />
       </div>
+      <input className="adm-input" type="search" style={{ maxWidth: 420, margin: "8px 0" }} placeholder="Search invoice or order number, customer or GSTIN" aria-label="Search invoices" value={q} onChange={(e) => setQ(e.target.value)} />
       {err && <p className="adm-err">{err}</p>}
-      {d && d.missing > 0 && (
+      {d && d.missing.length > 0 && (
         <p className="adm-balance owe">
           <span>
             <b>
-              {d.missing} paid order{d.missing === 1 ? " has" : "s have"} no invoice yet
+              {d.missing.length} paid order{d.missing.length === 1 ? "" : "s"} placed in this range {d.missing.length === 1 ? "has" : "have"} no invoice yet
             </b>{" "}
-            · paid before invoices were issued automatically. Open {d.missing === 1 ? "its" : "their"} invoice from the order to issue it.
+            · paid before invoices were issued automatically. Issued now, {d.missing.length === 1 ? "it's" : "they're"} dated today.
           </span>
+          <button type="button" className="adm-btn pri" disabled={issuing} onClick={() => void issueAll(d.missing)}>
+            {issuing ? "Issuing…" : `Issue ${d.missing.length === 1 ? "it" : `all ${d.missing.length}`}`}
+          </button>
         </p>
       )}
       {!d && !err ? (
@@ -82,10 +106,10 @@ function InvoicesPageOriginal() {
           </div>
           <div className="adm-chips" role="tablist" style={{ margin: "12px 0" }}>
             <button type="button" role="tab" aria-selected={tab === "invoices"} className={`adm-chip ${tab === "invoices" ? "is-on" : ""}`} onClick={() => setTab("invoices")}>
-              Invoices <b>{d.invoices.length}</b>
+              Invoices <b>{invoices.length}</b>
             </button>
             <button type="button" role="tab" aria-selected={tab === "notes"} className={`adm-chip ${tab === "notes" ? "is-on" : ""}`} onClick={() => setTab("notes")}>
-              Credit notes <b>{d.notes.length}</b>
+              Credit notes <b>{notes.length}</b>
             </button>
             <span className="ov-gap" />
             {tab === "invoices" && live.length > 0 && (
@@ -96,7 +120,7 @@ function InvoicesPageOriginal() {
           </div>
           <section className="adm-card fin-table">
             {tab === "invoices" ? (
-              d.invoices.length ? (
+              invoices.length ? (
                 <table className="rpt-table">
                   <thead>
                     <tr>
@@ -110,7 +134,7 @@ function InvoicesPageOriginal() {
                     </tr>
                   </thead>
                   <tbody>
-                    {d.invoices.map((o) => (
+                    {invoices.map((o) => (
                       <tr key={o.id} className={o.status === "cancelled" ? "adm-muted" : ""}>
                         <td>
                           <b>{o.invoice_number}</b>
@@ -136,9 +160,9 @@ function InvoicesPageOriginal() {
                   </tbody>
                 </table>
               ) : (
-                <p className="adm-muted">No invoices dated in this range.</p>
+                <p className="adm-muted">{q.trim() ? "No invoice matches the search." : "No invoices dated in this range."}</p>
               )
-            ) : d.notes.length ? (
+            ) : notes.length ? (
               <table className="rpt-table">
                 <thead>
                   <tr>
@@ -152,7 +176,7 @@ function InvoicesPageOriginal() {
                   </tr>
                 </thead>
                 <tbody>
-                  {d.notes.map((n) => {
+                  {notes.map((n) => {
                     const o = d.noteOrders.get(n.order_id);
                     return (
                       <tr key={n.id}>
@@ -175,7 +199,7 @@ function InvoicesPageOriginal() {
                 </tbody>
               </table>
             ) : (
-              <p className="adm-muted">No credit notes dated in this range.</p>
+              <p className="adm-muted">{q.trim() ? "No credit note matches the search." : "No credit notes dated in this range."}</p>
             )}
           </section>
         </>

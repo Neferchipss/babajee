@@ -21,7 +21,7 @@ export default function AroniumDesigns({ sketch }: { sketch: (id: AdminStyle) =>
     <ArScreen className="arc">
       <ArToolbar
         tools={[
-          { icon: "paid", label: "Use design", disabled: sel === style, onClick: () => setAdminStyle(sel) },
+          { icon: "paid", label: "Use design", disabled: sel === style, reason: "This design is already in use", onClick: () => setAdminStyle(sel) },
           { icon: "preview", label: "Preview", onClick: () => window.open(`${base}/admin/?look=${sel}`, "_blank", "noopener") },
           { icon: "help", label: "Help", onClick: () => setHelp(true) },
         ]}

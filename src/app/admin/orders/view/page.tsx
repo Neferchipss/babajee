@@ -9,12 +9,14 @@ import { LogContactForm, MarkPaidForm } from "@/components/admin/PaymentForms";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { Dialog, money, StatusPill, when } from "@/components/admin/ui";
 import { useAuth } from "@/lib/auth";
-import { actionsFor, eventText, STEPS, type OrderAction, type OrderStatus } from "@/lib/order-status";
+import { actionsFor, editBlock, eventText, STEPS, type OrderAction, type OrderStatus } from "@/lib/order-status";
 import { gstLabel } from "@/lib/gst";
 import { trackLink } from "@/lib/tracking";
 import { addOrderComment, contactsFor, type OrderContact, cameBack, deliveryFailed, DELIVERY_DEFAULTS, getDeliveryRules, sendAgain, editOrder, errText, getOrder, getSettings, paymentsFor, refundOrder, refundsOf, resolveRequest, setOrderNotes, setStep, settleBalance, setBuyerGstin, updateOrder, undoRefund, type Order, type OrderRequest, type Payment, type Refund } from "@/lib/orders-db";
 import { Confirm } from "@/components/admin/order/Confirm";
 import { Roadmap, STEP_DO, STEP_LABEL, StepForm } from "@/components/admin/order/Steps";
+import { TrackingForm } from "@/components/admin/order/Ship";
+import { useListHref } from "@/components/admin/order/list";
 import { OrderProfit } from "@/components/admin/order/OrderProfit";
 import { BuyerGstin } from "@/components/admin/order/BuyerGstin";
 import AroniumOrderDoc from "@/components/admin/shells/AroniumOrderDoc";
@@ -42,6 +44,10 @@ function OrderViewOriginal() {
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState<OrderAction | null>(null);
   const [form, setForm] = useState<"refund" | "return" | "edit" | null>(null);
+  // "Cancel and refund" on an invoiced order: the refund form, everything picked, back in stock
+  const [cancelling, setCancelling] = useState(false);
+  const [tracking, setTracking] = useState(false);
+  const listHref = useListHref();
   const [undoing, setUndoing] = useState<Refund | null>(null);
   const [stepping, setStepping] = useState<OrderStatus | null>(null);
   // a customer request being answered: accepting opens the refund form filled in
@@ -66,7 +72,7 @@ function OrderViewOriginal() {
   const [logging, setLogging] = useState(false);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [contacts, setContacts] = useState<OrderContact[]>([]);
-  const [methods, setMethods] = useState<string[]>(["UPI", "Bank transfer", "Cash"]);
+  const [methods, setMethods] = useState<string[]>(["UPI", "Card", "Bank transfer", "Cash"]);
   useEffect(() => {
     getSettings()
       .then((s) => setMethods(s.payment_methods))
@@ -133,6 +139,7 @@ function OrderViewOriginal() {
       setResending(false);
       setComingBack(false);
       setBackConfirm(false);
+      setCancelling(false);
       await load();
     } catch (e) {
       setErr(errText(e));
@@ -140,6 +147,7 @@ function OrderViewOriginal() {
       setForm(null);
       setUndoing(null);
       setStepping(null);
+      setCancelling(false);
     }
     setBusy(false);
   }
@@ -164,14 +172,14 @@ function OrderViewOriginal() {
   if (o === null)
     return (
       <div>
-        <Link href="/admin/orders" className="adm-back">
+        <Link href={listHref} className="adm-back">
           ← Orders
         </Link>
         <p className="adm-muted">This order doesn&apos;t exist, or was removed.</p>
       </div>
     );
 
-  const actions = actionsFor(o.status);
+  const actions = actionsFor(o.status, !!o.invoice_number);
   const items = o.order_items ?? [];
   const count = items.reduce((n, i) => n + i.quantity, 0);
   const ship = o.shipments?.[0];
@@ -181,7 +189,12 @@ function OrderViewOriginal() {
   const openReq = (o.order_requests ?? []).find((r) => r.status === "open");
   // an issued invoice can't change (0051): refund instead, which issues a credit note
   const canEdit = ["pending", "paid", "packed"].includes(o.status) && refunds.amount === 0 && !o.invoice_number;
+  // why Edit can't be used, said beside the greyed button
+  const editWhy = canEdit ? "" : editBlock(o, refunds.amount);
   const canRefund = ["paid", "packed", "shipped", "delivered"].includes(o.status) && left > 0;
+  // paid or packed with an invoice: cancelling is a full refund with the items back in stock
+  const cancelRefund = (o.status === "paid" || o.status === "packed") && !!o.invoice_number && canRefund;
+  const startCancelRefund = () => (setCancelling(true), setForm("refund"));
   const canReturn = ["shipped", "delivered"].includes(o.status) && left > 0 && items.some((i) => i.quantity > (refunds.byItem.get(i.id) ?? 0));
   const balance = paid == null || o.status === "cancelled" || o.status === "refunded" ? 0 : Math.round((o.total - paid) * 100) / 100;
 
@@ -233,7 +246,7 @@ function OrderViewOriginal() {
 
   return (
     <div className="ov">
-      <Link href="/admin/orders" className="adm-back">
+      <Link href={listHref} className="adm-back">
         ← Orders
       </Link>
 
@@ -298,6 +311,11 @@ function OrderViewOriginal() {
                 Log a contact
               </button>
             )}
+            {o.status !== "cancelled" && (
+              <Link href={`/admin/orders/print?ids=${o.id}&doc=slip`} className="adm-btn" target="_blank">
+                Packing slip
+              </Link>
+            )}
             {STEPS.includes(o.status) && <span className="adm-muted adm-small">Or tap a step on the road, forward or back.</span>}
             <span className="ov-gap" />
             {o.paid_total != null && o.status !== "cancelled" && (
@@ -316,8 +334,8 @@ function OrderViewOriginal() {
                 Delivery failed
               </button>
             )}
-            {canEdit && (
-              <button type="button" className="adm-btn" disabled={busy} onClick={() => setForm("edit")}>
+            {(canEdit || (["pending", "paid", "packed"].includes(o.status) && editWhy)) && (
+              <button type="button" className="adm-btn" disabled={busy || !canEdit} title={editWhy || undefined} onClick={() => setForm("edit")}>
                 Edit order
               </button>
             )}
@@ -336,8 +354,14 @@ function OrderViewOriginal() {
                 {cancel.label}
               </button>
             )}
+            {cancelRefund && (
+              <button type="button" className="adm-btn bad" disabled={busy} onClick={startCancelRefund} title={`Invoice ${o.invoice_number} is issued, so the order is called off with a full refund (a credit note), items back in stock`}>
+                Cancel and refund
+              </button>
+            )}
           </div>
         )}
+        {editWhy && ["pending", "paid", "packed"].includes(o.status) && <p className="adm-muted adm-small" style={{ margin: "8px 0 0" }}>Edit: {editWhy}</p>}
       </section>
 
       {err && <p className="adm-err">{err}</p>}
@@ -393,18 +417,35 @@ function OrderViewOriginal() {
             </span>
           </div>
           <div className="ov-request-do">
-            <button
-              type="button"
-              className="adm-btn pri"
-              disabled={busy || !canRefund}
-              title={canRefund ? undefined : "Nothing left to refund on this order"}
-              onClick={() => {
-                setAnswering(openReq);
-                setForm(openReq.kind === "cancel" ? "refund" : "return");
-              }}
-            >
-              {openReq.kind === "cancel" ? "Accept and refund everything" : "Accept and refund"}
-            </button>
+            {o.status === "pending" && openReq.kind === "cancel" ? (
+              // not paid: nothing to refund, accepting simply cancels it
+              <button
+                type="button"
+                className="adm-btn pri"
+                disabled={busy}
+                onClick={() =>
+                  act(async () => {
+                    await updateOrder(o.id, "cancelled", { note: `Cancelled at the customer's request${openReq.reason ? `: ${openReq.reason}` : ""}`, restock: true });
+                    await resolveRequest(openReq.id, true, "");
+                  }, `${o.order_number} cancelled at the customer's request`)
+                }
+              >
+                Accept and cancel
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="adm-btn pri"
+                disabled={busy || !canRefund}
+                title={canRefund ? undefined : "Nothing left to refund on this order"}
+                onClick={() => {
+                  setAnswering(openReq);
+                  setForm(openReq.kind === "cancel" ? "refund" : "return");
+                }}
+              >
+                {openReq.kind === "cancel" ? "Accept and refund everything" : "Accept and refund"}
+              </button>
+            )}
             <button type="button" className="adm-btn" disabled={busy} onClick={() => (setReply(""), setDeclining(openReq))}>
               Decline
             </button>
@@ -537,11 +578,9 @@ function OrderViewOriginal() {
               <button className="adm-btn" disabled={busy || !comment.trim()}>
                 Post
               </button>
-              {o.profile_id && (
-                <button type="button" className="adm-btn" onClick={() => setLogging(true)}>
-                  Log a call or message
-                </button>
-              )}
+              <button type="button" className="adm-btn" onClick={() => setLogging(true)}>
+                Log a call or message
+              </button>
             </form>
             {timeline.length > 0 ? (
               <ol className="adm-tl">
@@ -585,7 +624,7 @@ function OrderViewOriginal() {
             </div>
             <h3 className="ov-h3">Deliver to</h3>
             <p className="adm-small ov-addr">
-              {[o.address_line1, o.address_line2, o.address_landmark && (/^near\b/i.test(o.address_landmark.trim()) ? o.address_landmark.trim() : `Near ${o.address_landmark}`), `${o.address_city}, ${o.address_state} ${o.address_pincode}`]
+              {[o.address_line1, o.address_line2, o.address_landmark && (/^near\b/i.test(o.address_landmark.trim()) ? o.address_landmark.trim() : `Near ${o.address_landmark}`), `${[o.address_city, o.address_state].filter(Boolean).join(", ")} ${o.address_pincode}`.trim()]
                 .filter(Boolean)
                 .map((l) => (
                   <span key={String(l)}>{l}</span>
@@ -606,6 +645,17 @@ function OrderViewOriginal() {
               </>
             )}
             <BuyerGstin key={`${o.id}-${o.buyer_gstin ?? ""}`} o={o} busy={busy} onSave={(g) => act(() => setBuyerGstin(o.id, g), g ? "Buyer's GSTIN saved" : "Buyer's GSTIN removed")} />
+            {o.status === "shipped" && !ship && (
+              <>
+                <h3 className="ov-h3">Courier</h3>
+                <p className="adm-small ov-addr">
+                  <span>No courier noted.</span>
+                  <button type="button" className="adm-link" onClick={() => setTracking(true)}>
+                    Add tracking
+                  </button>
+                </p>
+              </>
+            )}
             {ship && (
               <>
                 <h3 className="ov-h3">Courier</h3>
@@ -623,6 +673,11 @@ function OrderViewOriginal() {
                         </>
                       )}
                     </span>
+                  )}
+                  {o.status === "shipped" && (
+                    <button type="button" className="adm-link" style={{ justifySelf: "start" }} onClick={() => setTracking(true)}>
+                      Edit tracking
+                    </button>
                   )}
                 </p>
               </>
@@ -669,6 +724,7 @@ function OrderViewOriginal() {
             to={stepping}
             busy={busy}
             onCancel={() => setStepping(null)}
+            onRefund={canRefund ? () => (setStepping(null), startCancelRefund()) : undefined}
             onConfirm={(opts) =>
               act(
                 () => setStep(o.id, stepping, opts),
@@ -842,13 +898,26 @@ function OrderViewOriginal() {
           </form>
         )}
       </Dialog>
-      <Dialog open={form !== null} onClose={() => (setForm(null), setAnswering(null), setComingBack(false))} wide={form === "edit"}>
+      <Dialog open={tracking} onClose={() => setTracking(false)}>
+        {tracking && (
+          <TrackingForm
+            order={o}
+            onCancel={() => setTracking(false)}
+            onDone={() => {
+              setTracking(false);
+              toast(`Tracking saved on ${o.order_number}`);
+              void load();
+            }}
+          />
+        )}
+      </Dialog>
+      <Dialog open={form !== null} onClose={() => (setForm(null), setAnswering(null), setComingBack(false), setCancelling(false))} wide={form === "edit"}>
         {(form === "refund" || form === "return") && (
           <RefundForm
             order={o}
             mode={form}
             busy={busy}
-            onCancel={() => (setForm(null), setAnswering(null), setComingBack(false))}
+            onCancel={() => (setForm(null), setAnswering(null), setComingBack(false), setCancelling(false))}
             onSubmit={(r: RefundInput) =>
               act(
                 async () => {
@@ -858,6 +927,8 @@ function OrderViewOriginal() {
                 },
                 comingBack
                   ? `${o.order_number} came back · ${money(r.amount)} refunded`
+                  : cancelling
+                  ? `${o.order_number} cancelled · ${money(r.amount)} refunded, credit note issued`
                   : answering
                   ? `${answering.kind === "cancel" ? "Cancellation" : "Return"} approved · ${money(r.amount)} refunded`
                   : `${r.returned ? "Return recorded" : "Refunded"} · ${money(r.amount)} on ${o.order_number}`,
@@ -871,6 +942,8 @@ function OrderViewOriginal() {
                 ? answering.kind === "cancel"
                   ? { everything: true, restock: true, note: `Cancelled at the customer's request${answering.reason ? `: ${answering.reason}` : ""}` }
                   : { qty: Object.fromEntries(answering.items.map((x) => [x.item, x.qty])), restock: true, note: answering.reason }
+                : cancelling
+                ? { everything: true, restock: true, title: "Cancel and refund", note: "Order cancelled" }
                 : undefined
             }
           />

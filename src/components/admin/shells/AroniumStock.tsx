@@ -14,24 +14,29 @@ import { correctStock, setCounting as setCountingDb } from "@/lib/stock-in/db";
 import { Confirm } from "@/components/admin/kit";
 import BuyingPrice from "@/components/admin/stock/BuyingPrice";
 import ProductStock from "@/components/admin/stock/ProductStock";
-import { useRouter } from "next/navigation";
+import CountAll from "@/components/admin/stock/CountAll";
+import { isAdminDemo } from "@/lib/admin-api";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ArGrid, ArIcon, ArScreen, ArSwitch, ArToolbar, useArKeys, useArMenu, type ArCol, type ArMenuItem } from "./aronium-kit";
 import "./aronium-screens-b.css";
 
 // Stock in the Aronium-style design, as Aronium's Management • Stock: a
 // toolbar, four view switches (negative, non zero, zero, active products)
 // with the three coloured counts, product groups on the left, and every
-// counted option with its quantity, buying cost and value at cost and at the
-// selling price, totalled at the foot. Quick inventory sets the counted
-// quantity of the selected option. Babajee's extras: Counted / Not counted /
-// Everything (an option only limits sales once it is counted), the Low at
-// column, Start or Stop counting, Buying price and Add or adjust (the same
-// forms as Inventory > Stock), and Stock in and Suppliers. Print and Save as
-// PDF print the list as shown (an A4 STOCK sheet with the filters and the
-// totals); Inventory count report prints a count sheet by product group,
-// with blank Counted and Difference columns to fill in by hand.
+// option with its quantity, buying cost and value at cost and at the
+// selling price, totalled at the foot. The process is Legacy's: it opens on
+// Everything (Counted / Not counted / Low / Out to narrow it), honours
+// ?product= and ?show=, and every row has its own "Add or adjust" button
+// (double-click or Enter does the same), which opens the add-stock form for
+// that option, boxes included. Start or Stop counting and Buying price act
+// on the selected row. Stock in starts a new purchase bill. Print prints the
+// list as shown (an A4 STOCK sheet; pick "Save as PDF" as the printer for a
+// PDF); Inventory count report prints a count sheet by product group, with
+// blank Counted and Difference columns to fill in by hand.
 type Mode = "all" | "barcode" | "code" | "name";
 type Row = { p: AdminProduct; v: AdminVariant };
+type Show = "all" | "counted" | "uncounted" | "low" | "out";
+const SHOWS: Show[] = ["all", "counted", "uncounted", "low", "out"];
 const MODES: { id: Mode; icon: string; label: string }[] = [
   { id: "all", icon: "star", label: "Search everything" },
   { id: "barcode", icon: "barcode", label: "Search by barcode" },
@@ -46,6 +51,7 @@ const cell = (v: unknown) => {
 export default function AroniumStock() {
   const api = adminApi();
   const router = useRouter();
+  const params = useSearchParams();
   const tree = useArMenu();
   const [products, setProducts] = useState<AdminProduct[] | null>(null);
   const [cats, setCats] = useState<AdminCategory[]>([]);
@@ -61,11 +67,14 @@ export default function AroniumStock() {
   const [active, setActive] = useState(false);
   const [sel, setSel] = useState<string | null>(null);
   const [counting, setCounting] = useState<Row | null>(null);
-  const [show, setShow] = useState<"counted" | "uncounted" | "all">("counted");
+  // as Legacy: one product from its page (?product=), a list from Home or the alert (?show=low)
+  const focus = params.get("product") ?? "";
+  const asked = params.get("show") as Show | null;
+  const [show, setShow] = useState<Show>(focus ? "all" : asked && SHOWS.includes(asked) ? asked : "all");
   const [shopLow, setShopLow] = useState(3);
   const [stopping, setStopping] = useState<Row | null>(null);
   const [pricing, setPricing] = useState<Row | null>(null);
-  const [managing, setManaging] = useState<AdminProduct | null>(null);
+  const [managing, setManaging] = useState<Row | null>(null);
   const [busyId, setBusyId] = useState("");
   const [company, setCompany] = useState<Company | null>(null);
 
@@ -107,13 +116,19 @@ export default function AroniumStock() {
   // one row per loose option (boxes count through their pieces)
   const all: Row[] = useMemo(() => (products ?? []).flatMap((p) => p.variants.filter((v) => !v.unit_variant_id).map((v) => ({ p, v }))), [products]);
   const counted = all.filter((r) => r.v.track_stock);
-  const rows = show === "counted" ? counted : show === "uncounted" ? all.filter((r) => !r.v.track_stock) : all;
+  const lowAt = (r: Row) => r.p.low_stock_at ?? shopLow;
+  // the same rule as Home and the low-stock alert (0083): a counted, shown
+  // option of an active product
+  const watched = (r: Row) => r.v.track_stock && r.v.is_visible && r.p.status === "published";
+  const isLow = (r: Row) => watched(r) && r.v.stock_qty > 0 && r.v.stock_qty <= lowAt(r);
+  const isOut = (r: Row) => watched(r) && r.v.stock_qty <= 0;
+  const pool = focus ? all.filter((r) => r.p.id === focus) : all;
+  const rows = show === "counted" ? pool.filter((r) => r.v.track_stock) : show === "uncounted" ? pool.filter((r) => !r.v.track_stock) : show === "low" ? pool.filter(isLow) : show === "out" ? pool.filter(isOut) : pool;
   const counts = {
     neg: counted.filter((r) => r.v.stock_qty < 0).length,
     zero: counted.filter((r) => r.v.stock_qty === 0).length,
     pos: counted.filter((r) => r.v.stock_qty > 0).length,
   };
-  const lowAt = (r: Row) => r.p.low_stock_at ?? shopLow;
   const s = q.trim().toLowerCase();
   const shown = rows.filter((r) => {
     if (cat && r.p.category_id !== cat) return false;
@@ -145,9 +160,30 @@ export default function AroniumStock() {
     saleIn: sum(valueIn),
   };
   const picked = shown.find((r) => r.v.id === sel) ?? null;
+  // the open row, read again after every change so its count is fresh
+  const man = managing ? (all.find((r) => r.v.id === managing.v.id) ?? managing) : null;
   const m = (n: number | null) => (n == null ? "" : money(Math.round(n * 100) / 100));
 
   const cols: ArCol<Row>[] = [
+    {
+      k: "act",
+      label: "",
+      render: (r) => (
+        <button
+          type="button"
+          className="ars-rowbtn"
+          title={`Add stock to ${name(r)}, or adjust its count`}
+          onClick={(e) => {
+            e.stopPropagation();
+            setSel(r.v.id);
+            setManaging(r);
+          }}
+          onDoubleClick={(e) => e.stopPropagation()}
+        >
+          Add or adjust
+        </button>
+      ),
+    },
     { k: "code", label: "Code", render: (r) => r.v.sku ?? "", sort: (r) => r.v.sku ?? "" },
     { k: "name", label: "Name", render: name, sort: name },
     { k: "qty", label: "Quantity", right: true, render: (r) => (r.v.track_stock ? <span className={r.v.stock_qty < 0 ? "ars-neg" : r.v.stock_qty === 0 ? "ars-zero" : r.v.stock_qty <= lowAt(r) ? "ars-low" : ""}>{r.v.stock_qty}</span> : <span className="adm-muted" title="Not counted">—</span>), sort: (r) => (r.v.track_stock ? r.v.stock_qty : -1e9) },
@@ -168,7 +204,7 @@ export default function AroniumStock() {
   // what's filtered, for the printed sheet's details
   const filters = (): [string, string][] => [
     ["Product group:", cats.find((c) => c.id === cat)?.name ?? "All"],
-    ["Showing:", show === "counted" ? "Counted" : show === "uncounted" ? "Not counted" : "Everything"],
+    ["Showing:", { all: "Everything", counted: "Counted", uncounted: "Not counted", low: "Low", out: "Out" }[show]],
     ["Quantity:", [neg && "Negative", nonZero && "Non zero", zero && "Zero"].filter(Boolean).join(", ") || "All"],
     ["Products:", active ? "Active only" : "All"],
     ...(s ? ([["Search:", q.trim()]] as [string, string][]) : []),
@@ -213,7 +249,6 @@ export default function AroniumStock() {
     };
   }
   const printStock = () => printSheets([stockDoc()]);
-  const quick = () => picked?.v.track_stock && setCounting(picked);
   async function count(r: Row, on: boolean, note = "") {
     setBusyId(r.v.id);
     try {
@@ -232,21 +267,17 @@ export default function AroniumStock() {
     if (r.v.track_stock) setStopping(r);
     else void count(r, true);
   };
-  const history = () => picked && router.push("/admin/inventory/history");
-  useArKeys({ refresh: () => void load(), edit: quick });
-  // Aronium: Print, Save as PDF | Stock history | Quick inventory, Recalculate | Refresh
+  const demoQ = isAdminDemo() ? "demo=1" : "";
+  useArKeys({ refresh: () => void load(), edit: () => picked && setManaging(picked) });
+  const pickFirst = "Click a row first";
   const menu = (r: Row | null): ArMenuItem[] => [
-    { label: "Print", key: "Ctrl+P", disabled: !shown.length, onClick: printStock },
-    { label: "Save as PDF", disabled: !shown.length, onClick: printStock },
-    "-",
-    { label: "Stock history", disabled: !r, onClick: () => router.push("/admin/inventory/history") },
-    "-",
+    { label: "Add or adjust", key: "Enter", disabled: !r, onClick: () => r && setManaging(r) },
     { label: "Quick inventory", disabled: !r?.v.track_stock, onClick: () => r && setCounting(r) },
-    { label: "Recalculate stock quantities", onClick: () => void load() },
-    "-",
-    { label: r?.v.track_stock === false ? "Start counting" : "Stop counting", disabled: !r || !!busyId, onClick: () => toggleCount(r) },
     { label: "Buying price", disabled: !r, onClick: () => r && setPricing(r) },
-    { label: "Add or adjust", disabled: !r, onClick: () => r && setManaging(r.p) },
+    { label: r?.v.track_stock === false ? "Start counting" : "Stop counting", disabled: !r || !!busyId, onClick: () => toggleCount(r) },
+    "-",
+    { label: "Print or save as PDF", key: "Ctrl+P", disabled: !shown.length, onClick: printStock },
+    { label: "Stock history", onClick: () => router.push(`/admin/inventory/history${demoQ ? `?${demoQ}` : ""}`) },
     "-",
     { label: "Refresh", key: "F5", onClick: () => void load() },
   ];
@@ -255,19 +286,15 @@ export default function AroniumStock() {
     <ArScreen className="ars-stock">
       <ArToolbar
         tools={[
-          { icon: "refresh", label: "Refresh", onClick: () => void load() },
-          { icon: "history", label: "Stock history", disabled: !picked, onClick: history },
-          { icon: "print", label: "Print", disabled: !shown.length, onClick: printStock, title: "The list as shown, as an A4 sheet" },
-          { icon: "pdf", label: "Save as PDF", disabled: !shown.length, onClick: printStock, title: "Pick “Save as PDF” as the printer" },
+          { icon: "import", label: "Stock in", href: `/admin/inventory/purchases?new=bill${demoQ ? `&${demoQ}` : ""}`, title: "Enter a new supplier bill" },
+          { icon: "paid", label: picked && !picked.v.track_stock ? "Start counting" : "Stop counting", disabled: !picked || !!busyId, onClick: () => toggleCount(picked), title: picked ? undefined : `Counting: ${pickFirst.toLowerCase()}` },
+          { icon: "tag", label: "Buying price", disabled: !picked, onClick: () => picked && setPricing(picked), title: picked ? "Set or correct the average buying price" : `Buying price: ${pickFirst.toLowerCase()}` },
+          { icon: "history", label: "Stock history", href: `/admin/inventory/history${demoQ ? `?${demoQ}` : ""}`, title: "Every stock change" },
+          { icon: "print", label: "Print", disabled: !shown.length, onClick: printStock, title: "The list as shown, as an A4 sheet. For a PDF, pick “Save as PDF” as the printer." },
           { icon: "excel", label: "Excel", disabled: !shown.length, onClick: excel },
           { icon: "list", label: "Inventory count report", disabled: !shown.length, onClick: () => printSheets([countDoc()]), title: "A count sheet by product group, with blanks to fill in" },
-          { icon: "edit", label: "Quick inventory", disabled: !picked?.v.track_stock, onClick: quick, title: "Set the counted quantity of the selected option" },
-          { icon: "help", label: "Help", href: "/admin/inventory/history", title: "Every stock change" },
-          { icon: "import", label: "Stock in", href: "/admin/inventory/purchases/bill", title: "Enter a supplier bill" },
-          { icon: "box", label: "Suppliers", href: "/admin/inventory/suppliers" },
-          { icon: "paid", label: picked && !picked.v.track_stock ? "Start counting" : "Stop counting", disabled: !picked || !!busyId, onClick: () => toggleCount(picked) },
-          { icon: "tag", label: "Buying price", disabled: !picked, onClick: () => picked && setPricing(picked) },
-          { icon: "add", label: "Add or adjust", disabled: !picked, onClick: () => picked && setManaging(picked.p) },
+          { icon: "box", label: "Suppliers", href: `/admin/inventory/suppliers${demoQ ? `?${demoQ}` : ""}` },
+          { icon: "refresh", label: "Refresh", onClick: () => void load() },
         ]}
       />
       {err && <p className="adm-err">{err}</p>}
@@ -298,9 +325,11 @@ export default function AroniumStock() {
             <span className="ars-seg" role="radiogroup" aria-label="Show">
               {(
                 [
-                  ["counted", `Counted (${counted.length})`],
-                  ["uncounted", `Not counted (${all.length - counted.length})`],
-                  ["all", `Everything (${all.length})`],
+                  ["all", `Everything (${pool.length})`],
+                  ["counted", `Counted (${pool.filter((r) => r.v.track_stock).length})`],
+                  ["uncounted", `Not counted (${pool.filter((r) => !r.v.track_stock).length})`],
+                  ["low", `Low (${pool.filter(isLow).length})`],
+                  ["out", `Out (${pool.filter(isOut).length})`],
                 ] as const
               ).map(([id, label]) => (
                 <button key={id} type="button" role="radio" aria-checked={show === id} className={show === id ? "is-on" : ""} onClick={() => setShow(id)}>
@@ -314,6 +343,15 @@ export default function AroniumStock() {
               <b className="is-pos" title="In stock">{counts.pos}</b>
             </span>
           </div>
+          {focus && (
+            <p className="ars-focus">
+              Showing one product{pool[0] ? `: ${pool[0].p.name}` : ""}.{" "}
+              <button type="button" onClick={() => router.replace(`/admin/inventory/stock${demoQ ? `?${demoQ}` : ""}`)}>
+                Show all
+              </button>
+            </p>
+          )}
+          <CountAll n={all.length - counted.length} onDone={() => void load()} className="ars-countall" btnClass="ars-rowbtn" />
           <div className="arp-search">
             {MODES.map((x) => (
               <button key={x.id} type="button" className={mode === x.id ? "is-on" : ""} aria-pressed={mode === x.id} aria-label={x.label} title={x.label} onClick={() => setMode(x.id)}>
@@ -332,7 +370,7 @@ export default function AroniumStock() {
             keyOf={(r) => r.v.id}
             sel={sel}
             onSel={setSel}
-            onOpen={(r) => (r.v.track_stock ? setCounting(r) : setManaging(r.p))}
+            onOpen={setManaging}
             menu={menu}
           />
           <footer className="ars-foot">
@@ -358,17 +396,26 @@ export default function AroniumStock() {
         </section>
       </div>
 
-      {show === "counted" && products && !counted.length && <p className="arf-note ars-pad">No option counts stock yet. Switch counting on for an option under Not counted, or post a purchase bill.</p>}
-      <Dialog open={!!managing} onClose={() => setManaging(null)} wide>
-        {managing && (
+      {products && !shown.length && (
+        <p className="arf-note ars-pad">
+          {show === "counted" && !counted.length ? "No option counts stock yet. Add stock to one, or use Count them all." : focus && !pool.length ? "That product isn't in the list. " : "Nothing matches. Try Everything, or clear the search."}{" "}
+          {(show !== "all" || focus) && (
+            <button type="button" className="ars-rowbtn" onClick={() => (setShow("all"), focus && router.replace(`/admin/inventory/stock${demoQ ? `?${demoQ}` : ""}`))}>
+              Show everything
+            </button>
+          )}
+        </p>
+      )}
+      <Dialog open={!!man} onClose={() => setManaging(null)} wide>
+        {man && (
           <div className="inv-manage">
             <div className="prd-card-head">
-              <h2>{managing.name}</h2>
+              <h2>{name(man)}</h2>
               <button type="button" className="adm-btn" onClick={() => setManaging(null)}>
                 Done
               </button>
             </div>
-            <ProductStock product={managing} rules={{ rate: managing.gst_rate ?? shopRate }} onChanged={() => void load()} />
+            <ProductStock key={man.v.id} product={man.p} focus={man.v.id} rules={{ rate: man.p.gst_rate ?? shopRate }} onChanged={() => void load()} />
           </div>
         )}
       </Dialog>

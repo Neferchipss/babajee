@@ -23,6 +23,9 @@ function SupportPageOriginal() {
   const [rows, setRows] = useState<Msg[] | null>(null);
   const [err, setErr] = useState("");
   const [tab, setTab] = useState<Tab>("open");
+  // staff notes as typed, so Mark replied / Close keep what was just typed
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const noteOf = (m: Msg) => (drafts[m.id] ?? m.note).trim();
   const load = async () => {
     const sb = getSupabase();
     if (!sb) return;
@@ -36,11 +39,16 @@ function SupportPageOriginal() {
     void load();
   }, []);
 
-  async function mark(m: Msg, status: Msg["status"], note = m.note, said?: string) {
+  async function mark(m: Msg, status: Msg["status"], note = noteOf(m), said?: string) {
     try {
       const { error } = await getSupabase()!.from("support_messages").update({ status, note }).eq("id", m.id);
       if (error) throw error;
       setRows((r) => (r ?? []).map((x) => (x.id === m.id ? { ...x, status, note } : x)));
+      setDrafts((d) => {
+        const next = { ...d };
+        delete next[m.id];
+        return next;
+      });
       toast(said ?? (status === "open" ? "Back to open" : status === "replied" ? "Marked replied" : "Closed"));
     } catch (e) {
       toastError(errText(e));
@@ -59,7 +67,7 @@ function SupportPageOriginal() {
     <div>
       <header className="adm-pagehead">
         <h1>Messages</h1>
-        <p>From the Contact page. Reply by email or WhatsApp, then mark it replied or closed. The site never sends anything itself.</p>
+        <p>From the Contact page. Reply by email or WhatsApp: that marks it replied. Close it when it&apos;s done. The site never sends anything itself.</p>
       </header>
       {err && <p className="adm-err">{err}</p>}
       <div className="adm-chips" role="tablist" style={{ marginBottom: 12 }}>
@@ -97,28 +105,31 @@ function SupportPageOriginal() {
               </div>
               {/* staff only: what was said back, what's pending */}
               <input
-                key={`${m.id}-${m.note}`}
                 className="adm-input sup-note"
-                defaultValue={m.note}
+                value={drafts[m.id] ?? m.note}
+                onChange={(e) => setDrafts((d) => ({ ...d, [m.id]: e.target.value }))}
                 maxLength={500}
                 placeholder="Staff note (only staff see it): what you replied, what's pending"
                 aria-label="Staff note"
                 onBlur={(e) => {
+                  // a button press saves the note itself (with its status)
+                  if ((e.relatedTarget as HTMLElement | null)?.closest?.(".sup-msg .adm-actions")) return;
                   const v = e.target.value.trim();
                   if (v !== m.note) void mark(m, m.status, v, "Note saved");
                 }}
               />
               <div className="adm-actions">
-                <a className="adm-btn" href={`mailto:${m.email}?subject=${encodeURIComponent("Your message to Babajee")}`}>
+                {/* replying marks it replied (Reopen if it wasn't sent) */}
+                <a className="adm-btn pri" href={`mailto:${m.email}?subject=${encodeURIComponent("Your message to Babajee")}`} onClick={() => m.status === "open" && void mark(m, "replied", noteOf(m), "Marked replied. Reopen it if you didn't send the reply.")}>
                   Reply by email
                 </a>
                 {wa(m) && (
-                  <a className="adm-btn" href={wa(m)!} target="_blank" rel="noreferrer">
+                  <a className="adm-btn" href={wa(m)!} target="_blank" rel="noreferrer" onClick={() => m.status === "open" && void mark(m, "replied", noteOf(m), "Marked replied. Reopen it if you didn't send the reply.")}>
                     WhatsApp
                   </a>
                 )}
                 {m.status !== "replied" && (
-                  <button type="button" className="adm-btn pri" onClick={() => mark(m, "replied")}>
+                  <button type="button" className="adm-btn" onClick={() => mark(m, "replied")}>
                     Mark replied
                   </button>
                 )}

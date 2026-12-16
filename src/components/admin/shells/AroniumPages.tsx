@@ -1,5 +1,6 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { when } from "@/components/admin/ui";
@@ -8,6 +9,7 @@ import { errText } from "@/lib/orders-db";
 import { ArEmpty, ArGrid, ArScreen, ArSection, ArSwitch, ArToolbar, stdMenu, Tick, useArKeys, type ArCol } from "./aronium-kit";
 import { ArField, ArHelp, ArInfo, ArPanel } from "./aronium-help";
 import { ArConfirm, ArSubTabs } from "./aronium-d-kit";
+import { useLeaveGuard } from "../kit";
 
 // Storefront • Pages, blog and FAQs, as Aronium lists: Pages | Blog | FAQs |
 // Search listings as tabs under the toolbar, each its own grid. A page or a
@@ -24,8 +26,24 @@ const TABS: [Tab, string][] = [
   ["seo", "Search listings"],
 ];
 
+const tabOf = (t: string | null | undefined): Tab => (TABS.some(([id]) => id === t) ? (t as Tab) : "page");
+
 export default function AroniumPages() {
-  const [tab, setTab] = useState<Tab>("page");
+  // the tab is in the address (?tab=faqs), so the menu and links can open it
+  const asked = useSearchParams().get("tab");
+  const [tab, setTabState] = useState<Tab>(() => tabOf(asked));
+  const setTab = (t: Tab) => {
+    setTabState(t);
+    const u = new URLSearchParams(window.location.search);
+    if (t === "page") u.delete("tab");
+    else u.set("tab", t);
+    window.history.replaceState(null, "", `${window.location.pathname}${u.size ? `?${u}` : ""}`);
+  };
+  useEffect(() => {
+    const go = (e: Event) => setTabState(tabOf((e as CustomEvent<{ tab: string }>).detail.tab));
+    window.addEventListener("adm-nav", go);
+    return () => window.removeEventListener("adm-nav", go);
+  }, []);
   const [help, setHelp] = useState(false);
   const sub = <ArSubTabs label="Pages, blog and FAQs" on={tab} onPick={setTab} tabs={TABS} />;
   return (
@@ -33,7 +51,7 @@ export default function AroniumPages() {
       {tab === "page" || tab === "post" ? <Writing key={tab} kind={tab} sub={sub} onHelp={() => setHelp(true)} /> : tab === "faqs" ? <Faqs sub={sub} onHelp={() => setHelp(true)} /> : <Seo sub={sub} onHelp={() => setHelp(true)} />}
       <ArHelp open={help} onClose={() => setHelp(false)} title="Pages, blog and FAQs">
         <p>Write the shop&apos;s own pages (About us, policies) and blog posts, answer common questions, and set how the shop&apos;s built-in pages show up in Google.</p>
-        <p>New pages, posts and questions start off the shop. Put on the shop when they&apos;re ready. In the words, a blank line starts a new paragraph; ## at the start of a line makes a heading, - a list, **words** bold, and [words](/shop/) a link.</p>
+        <p>New pages and posts start off the shop: put them on when they&apos;re ready. A new question opens empty; Save and show puts it on the FAQ page, first in the list. Click a question to change it. In the words, a blank line starts a new paragraph; ## at the start of a line makes a heading, - a list, **words** bold, and [words](/shop/) a link.</p>
         <p>FAQs show on {BASE}/faq, grouped by topic, in this order.</p>
       </ArHelp>
     </ArScreen>
@@ -130,10 +148,10 @@ function Writing({ kind, sub, onHelp }: { kind: "page" | "post"; sub: React.Reac
         tools={[
           { icon: "refresh", label: "Refresh", onClick: () => void load() },
           { icon: "add", label: kind === "post" ? "Write a post" : "New page", onClick: () => void add() },
-          { icon: "edit", label: "Edit", disabled: !picked, onClick: () => picked && setEdit(picked) },
-          { icon: "del", label: "Delete", disabled: !picked, onClick: () => picked && setDel(picked) },
-          { icon: "paid", label: picked?.is_visible ? "Take off" : "Put on shop", disabled: !picked, onClick: () => picked && live(picked, !picked.is_visible) },
-          { icon: "open", label: "Open", disabled: !picked?.is_visible, onClick: () => picked && window.open(urlOf(picked), "_blank", "noreferrer") },
+          { icon: "edit", label: "Edit", disabled: !picked, reason: "Pick a row in the list first", onClick: () => picked && setEdit(picked) },
+          { icon: "del", label: "Delete", disabled: !picked, reason: "Pick a row in the list first", onClick: () => picked && setDel(picked) },
+          { icon: "paid", label: picked?.is_visible ? "Take off" : "Put on shop", disabled: !picked, reason: "Pick a row in the list first", onClick: () => picked && live(picked, !picked.is_visible) },
+          { icon: "open", label: "Open", disabled: !picked?.is_visible, reason: picked ? "Not on the shop yet: put it on first" : "Pick a row in the list first", onClick: () => picked && window.open(urlOf(picked), "_blank", "noreferrer") },
           { icon: "help", label: "Help", onClick: onHelp },
         ]}
       />
@@ -161,6 +179,7 @@ function PagePanel({ p, taken, url, onClose, onSaved }: { p: SitePage; taken: st
   const [tab, setTab] = useState(p.kind === "post" ? "Post" : "Page");
   const set = (x: Partial<SitePage>) => setD({ ...d, ...x });
   const dirty = JSON.stringify(d) !== JSON.stringify(p);
+  useLeaveGuard(dirty);
 
   async function save(x: Partial<SitePage> = {}) {
     const next = { ...d, ...x, slug: slugify(d.slug || d.title) };
@@ -263,9 +282,10 @@ function Faqs({ sub, onHelp }: { sub: React.ReactNode; onHelp: () => void }) {
   const load = () =>
     listRows("faqs").then(
       (l) => {
-        setList(l);
+        const sorted = l.slice().sort((a, b) => a.position - b.position);
+        setList(sorted);
         setErr("");
-        return l;
+        return sorted;
       },
       (e) => {
         setErr(errText(e));
@@ -280,15 +300,9 @@ function Faqs({ sub, onHelp }: { sub: React.ReactNode; onHelp: () => void }) {
   const i = rows.findIndex((f) => f.id === sel);
   const picked = i >= 0 ? rows[i] : null;
 
-  async function add() {
-    try {
-      const id = await saveRow("faqs", { topic: topics[0] ?? "General", question: "New question?", answer: "", position: rows.length, is_visible: false });
-      const fresh = await load();
-      setSel(id);
-      setEdit(fresh.find((f) => f.id === id) ?? null);
-    } catch (e) {
-      toastError(errText(e));
-    }
+  // a new question: the panel opens empty; nothing is saved until Save
+  function add() {
+    setEdit({ id: "", topic: topics[0] ?? "General", question: "", answer: "", position: Math.min(0, ...rows.map((f) => f.position)) - 1, is_visible: true } as Faq);
   }
   async function move(k: number, d: number) {
     if (k + d < 0 || k + d >= rows.length) return;
@@ -347,26 +361,39 @@ function Faqs({ sub, onHelp }: { sub: React.ReactNode; onHelp: () => void }) {
         tools={[
           { icon: "refresh", label: "Refresh", onClick: () => void load() },
           { icon: "add", label: "New question", onClick: () => void add() },
-          { icon: "edit", label: "Edit", disabled: !picked, onClick: () => picked && setEdit(picked) },
-          { icon: "del", label: "Delete", disabled: !picked, onClick: () => picked && setDel(picked) },
-          { icon: "export", label: "Move up", disabled: !picked || i === 0, onClick: () => move(i, -1) },
-          { icon: "import", label: "Move down", disabled: !picked || i === rows.length - 1, onClick: () => move(i, 1) },
-          { icon: "preview", label: picked?.is_visible ? "Hide" : "Show", disabled: !picked, onClick: () => picked && show(picked, !picked.is_visible) },
+          { icon: "edit", label: "Edit", disabled: !picked, reason: "Pick a row in the list first", onClick: () => picked && setEdit(picked) },
+          { icon: "del", label: "Delete", disabled: !picked, reason: "Pick a row in the list first", onClick: () => picked && setDel(picked) },
+          { icon: "export", label: "Move up", disabled: !picked || i === 0, reason: !picked ? "Pick a row in the list first" : "Already first", onClick: () => move(i, -1) },
+          { icon: "import", label: "Move down", disabled: !picked || i === rows.length - 1, reason: !picked ? "Pick a row in the list first" : "Already last", onClick: () => move(i, 1) },
+          { icon: "preview", label: picked?.is_visible ? "Hide" : "Show", disabled: !picked, reason: "Pick a row in the list first", onClick: () => picked && show(picked, !picked.is_visible) },
           { icon: "help", label: "Help", onClick: onHelp },
         ]}
       />
       {sub}
       {err && <p className="adm-err">{err}</p>}
       <ArSection title="Questions" n={rows.length} />
-      <p className="ard4-note">Shown on the shop&apos;s FAQ page at {BASE}/faq, grouped by topic.</p>
+      <p className="ard4-note">Shown on the shop&apos;s FAQ page at {BASE}/faq, grouped by topic. Click a question to change it.</p>
       {list === null && !err ? (
         <p className="ard4-loading">Loading…</p>
       ) : !rows.length ? (
         <ArEmpty title="No questions yet" action="Add a question" onAction={() => void add()} />
       ) : (
-        <ArGrid cols={cols} rows={rows} keyOf={(f) => f.id} sel={sel} onSel={setSel} onOpen={setEdit} menu={menu} className="ars-grid" />
+        // one click opens a question to change it (no double-click needed)
+        <ArGrid
+          cols={cols}
+          rows={rows}
+          keyOf={(f) => f.id}
+          sel={sel}
+          onSel={(k) => {
+            setSel(k);
+            setEdit(rows.find((f) => f.id === k) ?? null);
+          }}
+          onOpen={setEdit}
+          menu={menu}
+          className="ars-grid"
+        />
       )}
-      {edit && <FaqPanel key={edit.id} f={edit} topics={topics} onClose={() => setEdit(null)} onSaved={load} />}
+      {edit && <FaqPanel key={edit.id || "new"} f={edit} topics={topics} onClose={() => setEdit(null)} onSaved={load} />}
       <ArConfirm open={!!del} title="Delete this question?" onYes={() => del && remove(del)} onClose={() => setDel(null)}>
         <p>{del?.question}</p>
       </ArConfirm>
@@ -375,12 +402,21 @@ function Faqs({ sub, onHelp }: { sub: React.ReactNode; onHelp: () => void }) {
 }
 
 function FaqPanel({ f, topics, onClose, onSaved }: { f: Faq; topics: string[]; onClose: () => void; onSaved: () => Promise<unknown> }) {
+  const fresh = !f.id;
   const [d, setD] = useState(f);
-  const dirty = JSON.stringify(d) !== JSON.stringify(f);
+  const dirty = fresh ? !!(d.question.trim() || d.answer.trim()) : JSON.stringify(d) !== JSON.stringify(f);
+  useLeaveGuard(dirty);
   async function save() {
     try {
-      await saveRow("faqs", d);
-      toast("Saved");
+      if (fresh) {
+        const { id: _id, ...row } = d;
+        void _id;
+        await saveRow("faqs", { ...row, question: d.question.trim() });
+        toast(d.is_visible ? "Question added and shown on the FAQ page" : "Question saved, hidden until you show it");
+      } else {
+        await saveRow("faqs", d);
+        toast("Saved");
+      }
       await onSaved();
       onClose();
     } catch (e) {
@@ -388,7 +424,16 @@ function FaqPanel({ f, topics, onClose, onSaved }: { f: Faq; topics: string[]; o
     }
   }
   return (
-    <ArPanel open title={f.question} width="mid" canSave={dirty && !!d.question.trim()} onSave={save} onClose={onClose}>
+    <ArPanel
+      open
+      title={fresh ? "New question" : f.question}
+      width="mid"
+      canSave={dirty && !!d.question.trim()}
+      saveReason={!d.question.trim() ? "Type the question first" : "Nothing changed yet"}
+      saveLabel={fresh ? (d.is_visible ? "Save and show" : "Save hidden") : "Save"}
+      onSave={save}
+      onClose={onClose}
+    >
       <datalist id="ar-faq-topics">
         {topics.map((t) => (
           <option key={t} value={t} />
@@ -397,14 +442,14 @@ function FaqPanel({ f, topics, onClose, onSaved }: { f: Faq; topics: string[]; o
       <ArField label="Topic" size="mid">
         <input className="adm-input" list="ar-faq-topics" maxLength={60} value={d.topic} onChange={(e) => setD({ ...d, topic: e.target.value })} />
       </ArField>
-      <ArField label="Question" invalid={!d.question.trim()}>
-        <input className="adm-input" maxLength={300} value={d.question} onChange={(e) => setD({ ...d, question: e.target.value })} />
+      <ArField label="Question" invalid={!fresh && !d.question.trim()}>
+        <input className="adm-input" maxLength={300} autoFocus={fresh} value={d.question} placeholder="Do you deliver across India?" onChange={(e) => setD({ ...d, question: e.target.value })} />
       </ArField>
-      <ArField label="Answer">
+      <ArField label="Answer" hint="Plain words; a blank line starts a new paragraph.">
         <textarea className="adm-input" rows={6} maxLength={4000} value={d.answer} onChange={(e) => setD({ ...d, answer: e.target.value })} />
       </ArField>
       <div className="ara-toggles">
-        <ArSwitch on={d.is_visible} label="Shown" onChange={(on) => setD({ ...d, is_visible: on })} />
+        <ArSwitch on={d.is_visible} label={d.is_visible ? "Shown on the FAQ page" : "Hidden from the FAQ page"} onChange={(on) => setD({ ...d, is_visible: on })} />
       </div>
     </ArPanel>
   );
@@ -454,7 +499,7 @@ function Seo({ sub, onHelp }: { sub: React.ReactNode; onHelp: () => void }) {
       <ArToolbar
         tools={[
           { icon: "refresh", label: "Refresh", onClick: () => void load() },
-          { icon: "edit", label: "Edit", disabled: !picked, onClick: () => picked && setEdit(picked) },
+          { icon: "edit", label: "Edit", disabled: !picked, reason: "Pick a row in the list first", onClick: () => picked && setEdit(picked) },
           { icon: "help", label: "Help", onClick: onHelp },
         ]}
       />
@@ -472,6 +517,7 @@ function SeoPanel({ r, onClose, onSaved }: { r: SeoRow; onClose: () => void; onS
   const { name, ...have } = r;
   const [d, setD] = useState<PageSeo>(have);
   const dirty = JSON.stringify(d) !== JSON.stringify(have);
+  useLeaveGuard(dirty);
   return (
     <ArPanel
       open

@@ -74,17 +74,18 @@ function CollectionsOriginal() {
     }
   }
 
-  async function add(e: React.FormEvent | null, name = newName) {
+  async function add(e: React.FormEvent | null, name = newName, show = false) {
     e?.preventDefault();
     if (!name.trim()) return;
     setBusy(true);
     try {
       const id = await createCollection(name, list?.length ?? 0);
+      if (show) await updateCollection(id, { is_visible: true });
       const fresh = await listCollections();
       setList(fresh);
       setOpenId(id);
       setNewName("");
-      toast("Collection added. It's off the shop until you switch it on.");
+      toast(show ? `${name.trim()} added and on the shop. Add its products here, or from a product's page.` : `${name.trim()} added, off the shop until you switch it on (or use Add and show).`);
     } catch (x) {
       toastError(errText(x));
     }
@@ -151,8 +152,11 @@ function CollectionsOriginal() {
               placeholder="New collection, e.g. Staff picks"
               maxLength={60}
             />
-            <button className="adm-btn pri" disabled={busy || !newName.trim()}>
+            <button className="adm-btn" disabled={busy || !newName.trim()} title={newName.trim() ? "Added off the shop, to fill first" : "Type a name first"}>
               Add
+            </button>
+            <button type="button" className="adm-btn pri" disabled={busy || !newName.trim()} title={newName.trim() ? "Added and shown on the shop straight away" : "Type a name first"} onClick={() => void add(null, newName, true)}>
+              Add and show
             </button>
           </form>
         </aside>

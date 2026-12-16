@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { lineName, lineTotals, priceEntered, type Line } from "@/components/admin/stock/LineEditor";
@@ -15,7 +15,8 @@ import { listProducts } from "@/lib/admin-data";
 import { formatPrice } from "@/lib/currency";
 import { GST_BRACKETS } from "@/lib/gst";
 import { errText, getSettings } from "@/lib/orders-db";
-import { getReceipt, listReceipts, listSuppliers, postReceipt, saveSupplier, stockCatalogue, trackAllStock, uncounted, type Receipt, type ReceiptKind, type ReceiptRow, type Supplier } from "@/lib/stock-in/db";
+import { isAdminDemo } from "@/lib/admin-api";
+import { getReceipt, getReceiptFlags, listReceipts, listSuppliers, postReceipt, saveSupplier, setReceiptFlags, stockCatalogue, trackAllStock, uncounted, voidReceipt, type Receipt, type ReceiptKind, type ReceiptRow, type Supplier } from "@/lib/stock-in/db";
 import type { Candidate } from "@/lib/stock-in/match";
 import { paisa, priceOf, priceTyping } from "@/lib/stock-in/price";
 import { ArIcon, ArSection, ArToolbar, stdMenu, useArKeys, useArMenu, menuOf } from "./aronium-kit";
@@ -23,26 +24,48 @@ import { Band, DocFooter, DocHead, DocNotes, DocStrip, DocTabs, DocTotals, dmy, 
 
 // Purchases in the Aronium-style design, as Aronium's Management • Documents
 // with the Document type set to Purchase: the toolbar (Add, Print, Print
-// preview, Save as PDF, Edit, Delete), the filter panel, "Documents (n)" and
-// under it the selected document's items. Add asks "Select document type"
-// (Expenses: 100 - Purchase; Inventory: Opening stock, or a purchase filled
-// from a supplier's sheet) and opens the Purchase document editor in its own
-// tab, exactly as Aronium's: header, Document items with the product picker
-// on the left, totals, notes, Save. Babajee's extras: Opening stock and Upload
-// a sheet on the toolbar, the GSTIN and track-all-stock notes, the duplicate
-// bill check. Same data and posting as the ordinary Purchases page.
+// preview, Save as PDF, Open, Delete), the filter panel, "Documents (n)" and
+// under it the selected document's items. The process is Legacy's: Add opens
+// a new purchase bill straight away (Opening stock and Upload a sheet have
+// their own buttons), in Aronium's Purchase document editor: header,
+// Document items with the product picker on the left, totals, notes, Post.
+// ?new=bill|opening|sheet opens that form (Stock › Stock in), ?fix=<id>
+// opens a posted bill again to correct it (it's voided and posted afresh).
+// Babajee's extras: the GSTIN and track-all-stock notes, the duplicate bill
+// check, "Paid already". Same data and posting as the ordinary Purchases page.
 const money = (n: number) => formatPrice(n, { paise: true });
 const today = () => new Date().toLocaleDateString("en-CA");
 const NEW_SUPPLIER = "__new";
-type Draft = { kind: ReceiptKind; sheet?: boolean } | null;
+// fix: a posted bill opened again to correct it
+type Draft = { kind: ReceiptKind; sheet?: boolean; fix?: Receipt } | null;
 const KIND: Record<ReceiptKind, string> = { bill: "100 - Purchase", opening: "Opening stock", quick: "Stock added (no bill)" };
 const titleOf = (b: { kind: ReceiptKind; bill_no: string }) => (b.kind === "opening" ? "Opening stock" : b.kind === "quick" ? "Stock added (no bill)" : b.bill_no || "(no number)");
 
 export default function AroniumPurchases() {
   const router = useRouter();
-  const [draft, setDraft] = useState<Draft>(null);
-  const [choosing, setChoosing] = useState(false);
-  const [docType, setDocType] = useState<NonNullable<Draft>>({ kind: "bill" });
+  const params = useSearchParams();
+  const asked = params.get("new");
+  // Stock › Stock in (?new=bill) opens a new bill at once, no "Select document type"
+  const [draft, setDraftState] = useState<Draft>(asked === "opening" ? { kind: "opening" } : asked === "sheet" ? { kind: "bill", sheet: true } : asked === "bill" ? { kind: "bill" } : null);
+  const demoQ = isAdminDemo() ? "?demo=1" : "";
+  // closing the form also drops ?new= / ?fix= from the address
+  const setDraft = (d: Draft) => {
+    setDraftState(d);
+    if (!d && (params.get("new") || params.get("fix"))) router.replace(`/admin/inventory/purchases${demoQ}`);
+  };
+  // ?fix=<id>: the bill's lines, ready to correct
+  const fixId = params.get("fix");
+  useEffect(() => {
+    if (!fixId) return;
+    let live = true;
+    getReceipt(fixId).then(
+      (r) => live && r && r.status === "posted" && r.kind !== "quick" && setDraftState({ kind: r.kind, fix: r }),
+      (e) => live && toastError(e),
+    );
+    return () => {
+      live = false;
+    };
+  }, [fixId]);
   const [loaded, setLoaded] = useState<{ key: string; rows: ReceiptRow[] } | null>(null);
   const [suppliers, setSuppliers] = useState<Supplier[] | null>(null);
   const [err, setErr] = useState("");
@@ -137,7 +160,7 @@ export default function AroniumPurchases() {
   const clear = () => (setSupplier(""), setType(""), setStatus(""), setNumber(""));
 
   useArKeys({
-    add: () => !draft && setChoosing(true),
+    add: () => !draft && setDraft({ kind: "bill" }),
     refresh: () => loadBills(),
     edit: () => !draft && sel && open(sel),
     del: () => !draft && picked && picked.status === "posted" && router.push(`/admin/inventory/purchases/bill?id=${picked.id}&void=1`),
@@ -146,9 +169,11 @@ export default function AroniumPurchases() {
   if (draft)
     return (
       <div className="arx">
-        <DocStrip tab={draft.kind === "opening" ? "Opening stock" : `${new Date().getFullYear() % 100}-100-??????`} onClose={() => setDraft(null)} onList={() => setDraft(null)} />
+        <DocStrip tab={draft.fix ? `Correcting ${titleOf(draft.fix)}` : draft.kind === "opening" ? "Opening stock" : `${new Date().getFullYear() % 100}-100-??????`} onClose={() => setDraft(null)} onList={() => setDraft(null)} />
         <PurchaseDoc
+          key={draft.fix?.id ?? draft.kind}
           kind={draft.kind}
+          fix={draft.fix}
           startWithSheet={!!draft.sheet}
           suppliers={(suppliers ?? []).filter((s) => s.active)}
           onSupplier={loadSuppliers}
@@ -163,7 +188,7 @@ export default function AroniumPurchases() {
 
   const docMenu = (b: ReceiptRow | null) =>
     stdMenu({
-      add: () => setChoosing(true),
+      add: () => setDraft({ kind: "bill" }),
       edit: () => b && open(b.id),
       del: () => b && b.status === "posted" && router.push(`/admin/inventory/purchases/bill?id=${b.id}&void=1`),
       refresh: loadBills,
@@ -181,11 +206,11 @@ export default function AroniumPurchases() {
       <DocStrip />
       <ArToolbar
         tools={[
-          { icon: "add", label: "Add", onClick: () => setChoosing(true) },
+          { icon: "add", label: "Add", onClick: () => setDraft({ kind: "bill" }), title: "A new purchase bill" },
           { icon: "print", label: "Print", disabled: !picked && !ticked.size, onClick: () => printBills(picked), title: "The ticked bills, or the selected one, as A4 purchase documents" },
           { icon: "preview", label: "Print preview", disabled: !picked && !ticked.size, onClick: () => previewBills(picked) },
           { icon: "pdf", label: "Save as PDF", disabled: !picked && !ticked.size, onClick: () => printBills(picked), title: "Pick “Save as PDF” as the printer" },
-          { icon: "edit", label: "Edit", disabled: !picked, onClick: () => picked && open(picked.id) },
+          { icon: "edit", label: "Open", disabled: !picked, onClick: () => picked && open(picked.id), title: picked ? "Open the bill. A posted bill is corrected with Correct bill on it." : "Click a bill first" },
           { icon: "del", label: "Delete", disabled: !picked || picked.status !== "posted", title: "Void the bill: its stock is taken back out", onClick: () => picked && router.push(`/admin/inventory/purchases/bill?id=${picked.id}&void=1`) },
           { icon: "box", label: "Opening stock", onClick: () => setDraft({ kind: "opening" }) },
           { icon: "excel", label: "Upload a sheet", onClick: () => setDraft({ kind: "bill", sheet: true }) },
@@ -209,24 +234,6 @@ export default function AroniumPurchases() {
           loadBills();
         }}
       >
-        <label>
-          <span>Product</span>
-          <select className="adm-input" disabled title="Babajee lists purchases by bill">
-            <option>All products</option>
-          </select>
-        </label>
-        <label>
-          <span>User</span>
-          <select className="adm-input" disabled title="Babajee doesn't keep who posted a bill">
-            <option>All users</option>
-          </select>
-        </label>
-        <label>
-          <span>Cash register</span>
-          <select className="adm-input" disabled title="Babajee has no cash registers">
-            <option>All cash registers</option>
-          </select>
-        </label>
         <label>
           <span>Supplier</span>
           <select className="adm-input" value={supplier} onChange={(e) => setSupplier(e.target.value)}>
@@ -258,10 +265,6 @@ export default function AroniumPurchases() {
         <label>
           <span>Document number</span>
           <input className="adm-input" value={number} onChange={(e) => setNumber(e.target.value)} placeholder="Bill no." />
-        </label>
-        <label>
-          <span>External document</span>
-          <input className="adm-input" disabled title="The bill number is the document number" />
         </label>
         <label className="arx-rangecell">
           <span>Period</span>
@@ -306,8 +309,7 @@ export default function AroniumPurchases() {
                 />
               </th>
               <th>ID</th>
-              <th>Number</th>
-              <th>External document</th>
+              <th>Bill no.</th>
               <th>Document type</th>
               <th>Status</th>
               <th>Supplier</th>
@@ -343,7 +345,6 @@ export default function AroniumPurchases() {
                 </td>
                 <td>{n + 1}</td>
                 <td>{b.kind === "bill" ? b.bill_no || "(no number)" : ""}</td>
-                <td />
                 <td>{KIND[b.kind]}</td>
                 <td>{b.status === "void" ? "Voided" : "Posted"}</td>
                 <td>{b.supplier || ""}</td>
@@ -376,8 +377,7 @@ export default function AroniumPurchases() {
               <th className="r">Price before tax</th>
               <th className="r">Tax</th>
               <th className="r">Price</th>
-              <th className="r">Total before discount</th>
-              <th className="r">Discount</th>
+              <th className="r">Total before tax</th>
               <th className="r">Total</th>
             </tr>
           </thead>
@@ -396,7 +396,6 @@ export default function AroniumPurchases() {
                 <td className="r">{l.gst_rate}%</td>
                 <td className="r">{money(paisa(l.unit_price * (1 + l.gst_rate / 100)))}</td>
                 <td className="r">{money(l.qty * l.unit_price)}</td>
-                <td className="r">0.00</td>
                 <td className="r">{money(paisa(l.qty * l.unit_price + Number(l.gst)))}</td>
               </tr>
             ))}
@@ -404,97 +403,30 @@ export default function AroniumPurchases() {
         </table>
       </div>
 
-      <Band
-        open={choosing}
-        title="Select document type"
-        onCancel={() => setChoosing(false)}
-        onOk={() => {
-          setChoosing(false);
-          setDraft(docType);
-        }}
-      >
-        <TypePicker
-          value={docType}
-          onChange={setDocType}
-          onOpen={(d) => {
-            setChoosing(false);
-            setDraft(d);
-          }}
-        />
-      </Band>
-    </div>
-  );
-}
-
-// "Select document type": categories on the left, their types on the right
-function TypePicker({ value, onChange, onOpen }: { value: NonNullable<Draft>; onChange: (d: NonNullable<Draft>) => void; onOpen: (d: NonNullable<Draft>) => void }) {
-  const [cat, setCat] = useState<"expenses" | "inventory">(value.kind === "opening" ? "inventory" : "expenses");
-  const same = (d: NonNullable<Draft>) => d.kind === value.kind && !!d.sheet === !!value.sheet;
-  const item = (d: NonNullable<Draft>, label: string, hint: string) => (
-    <li>
-      <button type="button" className={same(d) ? "is-on" : ""} onClick={() => onChange(d)} onDoubleClick={() => onOpen(d)}>
-        {label}
-        <small>{hint}</small>
-      </button>
-    </li>
-  );
-  const off = (label: string, hint: string) => (
-    <li>
-      <button type="button" disabled title={hint}>
-        {label}
-        <small>{hint}</small>
-      </button>
-    </li>
-  );
-  return (
-    <div className="arx-types">
-      <ul>
-        <li>
-          <button type="button" className={cat === "expenses" ? "is-on" : ""} onClick={() => (setCat("expenses"), onChange({ kind: "bill" }))}>
-            Expenses
-          </button>
-        </li>
-        <li>
-          <button type="button" className={cat === "inventory" ? "is-on" : ""} onClick={() => (setCat("inventory"), onChange({ kind: "opening" }))}>
-            Inventory
-          </button>
-        </li>
-        {off("Sales", "Sales are taken on Orders › New order")}
-      </ul>
-      <ul>
-        {cat === "expenses" ? (
-          <>
-            {item({ kind: "bill" }, "100 - Purchase", "A bill from a supplier: adds its products to stock and records the GST paid.")}
-            {item({ kind: "bill", sheet: true }, "100 - Purchase, from a sheet", "Upload the supplier's .xlsx, .xls or .csv and match its rows to your products.")}
-            {off("120 - Stock return", "Babajee doesn't keep stock returns to a supplier.")}
-          </>
-        ) : (
-          <>
-            {item({ kind: "opening" }, "Opening stock", "What you already have on the shelf, with what you paid. No supplier or bill number.")}
-            {off("300 - Inventory count", "Counts are made on Stock › Quick inventory.")}
-          </>
-        )}
-      </ul>
     </div>
   );
 }
 
 // ---------------------------------------------------------------- the editor
-function PurchaseDoc({ kind, startWithSheet, suppliers, onSupplier, onCancel, onPosted }: { kind: ReceiptKind; startWithSheet: boolean; suppliers: Supplier[]; onSupplier: () => void; onCancel: () => void; onPosted: () => void }) {
+function PurchaseDoc({ kind, fix, startWithSheet, suppliers, onSupplier, onCancel, onPosted }: { kind: ReceiptKind; fix?: Receipt; startWithSheet: boolean; suppliers: Supplier[]; onSupplier: () => void; onCancel: () => void; onPosted: () => void }) {
   const opening = kind === "opening";
-  const [supplier, setSupplier] = useState("");
+  const [supplier, setSupplier] = useState(fix?.supplier_id ?? "");
   const [newName, setNewName] = useState("");
-  const [billNo, setBillNo] = useState("");
-  const [date, setDate] = useState(today());
-  const [notes, setNotes] = useState("");
-  const [lines, setLines] = useState<Line[]>([]);
+  const [billNo, setBillNo] = useState(fix?.bill_no ?? "");
+  const [date, setDate] = useState(fix?.bill_date ?? today());
+  const [notes, setNotes] = useState(fix?.notes ?? "");
+  const [lines, setLines] = useState<Line[]>(() => (fix ? fix.lines.map((l) => ({ variant_id: l.variant_id, qty: l.qty, unit_price: Number(l.unit_price), gst_rate: Number(l.gst_rate) })) : []));
+  // paid to the supplier already: the day goes on the bill when it's posted
+  const [paid, setPaid] = useState(false);
+  // a correction voids the old bill once, then posts this one
+  const [voided, setVoided] = useState(false);
   const [busy, setBusy] = useState(false);
   const [catalogue, setCatalogue] = useState<Candidate[] | null>(null);
   const [rates, setRates] = useState<Map<string, number>>(new Map());
   const [counted, setCounted] = useState<Map<string, number>>(new Map());
   const [shopRate, setShopRate] = useState(18);
   const [err, setErr] = useState("");
-  const [tab, setTab] = useState<"items" | "payments" | "sheet">(startWithSheet ? "sheet" : "items");
+  const [tab, setTab] = useState<"items" | "sheet">(startWithSheet ? "sheet" : "items");
   const [dup, setDup] = useState(false);
   const [sel, setSel] = useState<string | null>(null);
   const [now] = useState(() => new Date().toISOString());
@@ -561,7 +493,7 @@ function PurchaseDoc({ kind, startWithSheet, suppliers, onSupplier, onCancel, on
       if (!opening && !confirmed && supplier !== NEW_SUPPLIER) {
         const known = await listReceipts(null, null);
         const no = billNo.trim().toLowerCase();
-        if (known.some((b) => b.kind === "bill" && b.status === "posted" && b.supplier_id === supplier && b.bill_no.trim().toLowerCase() === no)) {
+        if (known.some((b) => b.kind === "bill" && b.status === "posted" && b.id !== fix?.id && b.supplier_id === supplier && b.bill_no.trim().toLowerCase() === no)) {
           setDup(true);
           setBusy(false);
           return;
@@ -574,8 +506,16 @@ function PurchaseDoc({ kind, startWithSheet, suppliers, onSupplier, onCancel, on
         setNewName("");
         onSupplier();
       }
-      await postReceipt({ kind, supplier_id: supplierId, bill_no: opening ? "" : billNo.trim(), bill_date: date || undefined, notes: notes.trim(), lines });
-      toast(opening ? "Opening stock posted" : `Bill ${billNo.trim()} posted`);
+      if (fix && !voided) {
+        await voidReceipt(fix.id);
+        setVoided(true);
+      }
+      const rid = await postReceipt({ kind, supplier_id: supplierId, bill_no: opening ? "" : billNo.trim(), bill_date: date || undefined, notes: notes.trim(), lines });
+      if (paid && !opening) {
+        const f = await getReceiptFlags(rid);
+        await setReceiptFlags(rid, { ...f, paid_on: today() });
+      }
+      toast(fix ? `${titleOf(fix)} corrected: the old one is voided, this one posted` : opening ? "Opening stock posted" : `Bill ${billNo.trim()} posted${paid ? ", marked paid" : ""}`);
       onPosted();
     } catch (x) {
       toastError(x);
@@ -625,15 +565,14 @@ function PurchaseDoc({ kind, startWithSheet, suppliers, onSupplier, onCancel, on
         <HF label="Date">
           <input className="adm-input" type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} />
         </HF>
-        <HF label="Due date">
-          <HV muted>Not kept</HV>
-        </HF>
         <HF label="Stock date">
           <HV>{dmyTime(now)}</HV>
         </HF>
-        <div className="arx-hcell">
-          <PaidSwitch on={false} disabled title="Once posted, set the date it was paid on the bill (Payments)" />
-        </div>
+        {!opening && (
+          <div className="arx-hcell">
+            <PaidSwitch on={paid} label="Paid already" onClick={() => setPaid(!paid)} title={paid ? "It's marked paid today when it's posted" : "Paid the supplier already? Switch on to mark it paid when it's posted"} />
+          </div>
+        )}
         {!opening && supplier !== "" && !supplierGstin && (
           <div className="arx-hcell">
             <span className="arx-sub" style={{ whiteSpace: "normal", maxWidth: 360 }}>
@@ -642,6 +581,13 @@ function PurchaseDoc({ kind, startWithSheet, suppliers, onSupplier, onCancel, on
           </div>
         )}
       </DocHead>
+      {fix && (
+        <div className="arx-info is-warn">
+          <p>
+            Correcting {titleOf(fix)}: change what&apos;s wrong and post. The old one is voided (its stock taken back out) and this one posted in its place. Cancel leaves the old one as it is.
+          </p>
+        </div>
+      )}
       {opening && (
         <div className="arx-info">
           <p>What you already have on the shelf, with what you paid for it. No supplier or bill number needed. GST isn&apos;t claimed on opening stock.</p>
@@ -651,7 +597,6 @@ function PurchaseDoc({ kind, startWithSheet, suppliers, onSupplier, onCancel, on
       <DocTabs
         tabs={[
           ["items", "Document items"],
-          ["payments", "Payments"],
           ["sheet", "Upload a sheet"],
         ]}
         on={tab}
@@ -686,7 +631,6 @@ function PurchaseDoc({ kind, startWithSheet, suppliers, onSupplier, onCancel, on
                     <th className="r">Price before tax</th>
                     <th className="r">Tax</th>
                     <th className="r">Price</th>
-                    <th className="r">Discount</th>
                     <th className="r">Total before tax</th>
                     <th className="r">Total</th>
                   </tr>
@@ -739,7 +683,6 @@ function PurchaseDoc({ kind, startWithSheet, suppliers, onSupplier, onCancel, on
                           </select>
                         </td>
                         <td className="r">{pe ? money(paisa(l.unit_price * (1 + l.gst_rate / 100))) : ""}</td>
-                        <td className="r">0.00</td>
                         <td className="r">{money(before)}</td>
                         <td className="r">{money(paisa(before + paisa((before * l.gst_rate) / 100)))}</td>
                       </tr>
@@ -754,22 +697,6 @@ function PurchaseDoc({ kind, startWithSheet, suppliers, onSupplier, onCancel, on
               {lines.some((l) => !priceEntered(l)) && <span className="arx-red">Type a price for every line.</span>}
               {lines.length > 0 && <span>Check this against the paper bill.</span>}
             </DocTotals>
-          </div>
-        </div>
-      )}
-
-      {tab === "payments" && (
-        <div className="arx-body is-one">
-          <div className="arx-pane">
-            <MiniBar
-              tools={[
-                { icon: "add", label: "New", bordered: true, disabled: true, title: "Post the bill first; then set the date it was paid on it" },
-                { icon: "edit", label: "Edit", disabled: true },
-                { icon: "clear", label: "Delete", disabled: true },
-              ]}
-            />
-            <p className="aro-none">Babajee records the day a bill was paid to the supplier (for the 180-day ITC rule). Post the bill, then set it under Payments on the bill.</p>
-            <DocTotals rows={[["Document total:", money(t.total)]]} totalLabel="Payments total:" total={money(0)} />
           </div>
         </div>
       )}
@@ -797,7 +724,7 @@ function PurchaseDoc({ kind, startWithSheet, suppliers, onSupplier, onCancel, on
         pdf={{ disabled: true }}
         preview={{ disabled: true }}
         print={{ disabled: true }}
-        save={{ label: busy ? "Posting" : opening ? "Post opening count" : "Post bill", disabled: !valid || busy || dup, onClick: () => void post(), title: problem || `Post · ${money(t.total)}` }}
+        save={{ label: busy ? "Posting" : fix ? "Post correction" : opening ? "Post opening count" : "Post bill", disabled: !valid || busy || dup, onClick: () => void post(), title: problem || `Post · ${money(t.total)}` }}
         saveMenu={menuOf([{ label: `Post ${opening ? "opening count" : "bill"}${lines.length ? ` · ${money(t.total)}` : ""}`, disabled: !valid || busy || dup, onClick: () => void post() }], [{ label: "Cancel", onClick: onCancel, disabled: busy }])}
       >
         {problem && lines.length > 0 && <span className="arx-sub">{problem}</span>}

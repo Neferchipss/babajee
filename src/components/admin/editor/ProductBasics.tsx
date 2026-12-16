@@ -13,11 +13,65 @@ export function needsOf(p: AdminProduct) {
     hidden: p.status === "draft",
   };
 }
+// The one set of words for a product's status, in both admin designs:
+// Draft, On the shop, Archived; the action that shows one is "Put on the shop".
 export const STATUSES: [ProductStatus, string, string][] = [
   ["draft", "Draft", "Being prepared: not on the shop yet"],
   ["published", "On the shop", "Customers can see and buy it"],
   ["archived", "Archived", "Retired: off the shop and out of the everyday list, kept with its orders"],
 ];
+export const STATUS_WORD: Record<ProductStatus, string> = { draft: "Draft", published: "On the shop", archived: "Archived" };
+export const STATUS_DONE: Record<ProductStatus, string> = { draft: "made drafts", published: "put on the shop", archived: "archived" };
+
+// The one publish rule, on every route (full page, panels, cards, table, bulk,
+// import): a name and a selling price are needed to go on the shop; a photo
+// and an HSN code are recommended (warned about, never blocking). The HSN
+// code is printed on invoices, so a product without one says so plainly.
+export type PublishFacts = { name: string; prices: number[]; photos: number; hsn: string };
+export const factsOf = (p: AdminProduct): PublishFacts => ({
+  name: p.name,
+  prices: p.variants.filter((v) => !v.unit_variant_id).map((v) => v.price),
+  photos: p.images.length + photosFor(p.slug).length,
+  hsn: p.hsn,
+});
+export function publishCheck(f: PublishFacts) {
+  const missing = [!f.name.trim() && "a name", !f.prices.some((x) => x > 0) && "a selling price"].filter(Boolean) as string[];
+  const recommended = [!f.photos && "a photo", !f.hsn.trim() && "an HSN code"].filter(Boolean) as string[];
+  return { ok: missing.length === 0, missing, recommended, noHsn: !f.hsn.trim() };
+}
+const and = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+// "To put it on the shop it still needs a selling price."
+export const blockedText = (missing: string[], name?: string) => `To put ${name ?? "it"} on the shop, it still needs ${and(missing)}.`;
+// "It has no photo or HSN code yet. Invoices need the HSN code: add it under Tax."
+export const warnText = (recommended: string[], where = "under Tax") =>
+  recommended.length
+    ? `It has no ${recommended.map((x) => x.replace(/^an? /, "")).join(" or ")} yet.${recommended.includes("an HSN code") ? ` Invoices need the HSN code: add it ${where}.` : ""}`
+    : "";
+
+// Several products to one status. Putting them on the shop follows the
+// publish rule: any without a name or price are skipped and named; the rest
+// go. Returns what to tell the person.
+export async function setStatusMany(api: Api, list: AdminProduct[], status: ProductStatus): Promise<{ done: number; message: string; skipped: string[] }> {
+  const skipped: string[] = [];
+  let done = 0;
+  let noHsn = 0;
+  for (const p of list) {
+    if (status === "published") {
+      const c = publishCheck(factsOf(p));
+      if (!c.ok) {
+        skipped.push(p.name);
+        continue;
+      }
+      if (c.noHsn) noHsn++;
+    }
+    if (p.status !== status) await api.setProductStatus(p, status);
+    done++;
+  }
+  const parts = [`${done} product${done === 1 ? "" : "s"} ${STATUS_DONE[status]}.`];
+  if (skipped.length) parts.push(`${skipped.length} skipped: no selling price yet (${skipped.slice(0, 3).join(", ")}${skipped.length > 3 ? "…" : ""}).`);
+  if (noHsn) parts.push(`${noHsn} ha${noHsn === 1 ? "s" : "ve"} no HSN code yet; invoices need it.`);
+  return { done, message: parts.join(" "), skipped };
+}
 export const needsWork = (p: AdminProduct) => Object.values(needsOf(p)).some(Boolean);
 // A product's main price: the one its options share (the most common; a price
 // over none). Options follow it unless one is given a price of its own.

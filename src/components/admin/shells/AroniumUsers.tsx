@@ -10,21 +10,18 @@ import { can, ROLES, roleLabel, setStaff, useStaff, type Area, type StaffMember,
 import { getSupabase } from "@/lib/supabase";
 import { ArGrid, ArScreen, ArSwitch, ArToolbar, Tick, useArKeys, type ArCol, type ArMenuItem } from "./aronium-kit";
 import { ArField, ArPanel } from "./aronium-help";
-import { InfoBox, NotKept, Stepper } from "./aronium-b-kit";
+import { InfoBox } from "./aronium-b-kit";
 import "./aronium-screens-b.css";
 
 // Users & security in the Aronium-style design, as Aronium's two tabs.
-// Users: the staff who can open the admin, with Aronium's access level as a
-// number (each Babajee role has one: front-end UI 1 … owner 9). Add user and
-// Edit slide Aronium's user panel in; access is given to a shop account by
-// email, so the password fields stay greyed. Security (?tab=security): which
+// Users: the staff who can open the admin, each with a named role (as the
+// Legacy Team page). Add user and Edit slide Aronium's user panel in; access
+// is given to a shop account by email, and the panel says so first. Security (?tab=security): which
 // access level each screen and operation needs, read from the staff roles
 // (lib/staff) and shown in Aronium's blue sections, read only. Babajee's
 // extra: "Keep out of visits and analytics" per member (0046/0079), a
 // column and a switch in the panel.
 export const LEVEL: Record<StaffRole, number> = { frontend: 1, storefront: 3, accounts: 5, admin: 8, owner: 9 };
-const BY_LEVEL = (Object.entries(LEVEL) as [StaffRole, number][]).sort((a, b) => a[1] - b[1]);
-const roleAt = (n: number) => [...BY_LEVEL].reverse().find(([, l]) => l <= n)?.[0] ?? "frontend";
 
 export default function AroniumUsers() {
   const security = useSearchParams().get("tab") === "security";
@@ -90,9 +87,8 @@ function Users() {
     { k: "first", label: "First name", render: (m) => split(m).first, sort: (m) => split(m).first },
     { k: "last", label: "Last name", render: (m) => split(m).last, sort: (m) => split(m).last },
     { k: "email", label: "Email", render: (m) => m.email, sort: (m) => m.email },
-    { k: "level", label: "Access level", right: true, render: (m) => LEVEL[m.role], sort: (m) => LEVEL[m.role] },
+    { k: "role", label: "Role", render: (m) => roleLabel(m.role) + (m.me ? " (you)" : ""), sort: (m) => LEVEL[m.role] },
     { k: "active", label: "Active", center: true, render: () => <Tick on /> },
-    { k: "role", label: "Role", render: (m) => roleLabel(m.role) + (m.me ? " (you)" : "") },
     { k: "hidden", label: "Kept out of analytics", center: true, render: (m) => <Tick on={hidden.has(m.id)} /> },
   ];
 
@@ -101,7 +97,7 @@ function Users() {
   const del = (m: StaffMember | null) => m && mayChange(m) && setRemoving(m);
   useArKeys({ add, refresh: () => void load(), edit: () => edit(picked), del: () => del(picked) });
   const menu = (m: StaffMember | null): ArMenuItem[] => [
-    { label: "Add user", key: "Ctrl+N", disabled: !manage, onClick: add },
+    { label: "Add user", key: "Ctrl+N", disabled: !manage, reason: "Only an owner or admin adds staff", onClick: add },
     "-",
     { label: "Edit", disabled: !m, onClick: () => edit(m) },
     { label: "Reset password", disabled: true },
@@ -128,9 +124,9 @@ function Users() {
       <ArToolbar
         tools={[
           { icon: "refresh", label: "Refresh", onClick: () => void load() },
-          { icon: "add", label: "Add user", disabled: !manage, onClick: add },
-          { icon: "edit", label: "Edit", disabled: !picked, onClick: () => edit(picked) },
-          { icon: "del", label: "Delete", disabled: !picked || !mayChange(picked), onClick: () => del(picked) },
+          { icon: "add", label: "Add user", disabled: !manage, reason: "Only an owner or admin adds staff", onClick: add },
+          { icon: "edit", label: "Edit", disabled: !picked, reason: "Pick a row in the list first", onClick: () => edit(picked) },
+          { icon: "del", label: "Delete", disabled: !picked || !mayChange(picked), reason: !picked ? "Pick a person in the list first" : "You can't remove yourself, or someone with a role above yours", onClick: () => del(picked) },
           { icon: "list", label: "Reset password", disabled: true, title: "Staff reset their own password from the sign-in page" },
         ]}
       >
@@ -202,10 +198,9 @@ function UserPanel({
   onSave: (email: string, role: StaffRole | null, done: string) => Promise<void>;
 }) {
   const [email, setEmail] = useState(m?.email ?? "");
-  const [level, setLevel] = useState(m ? LEVEL[m.role] : LEVEL.accounts);
+  const [role, setRole] = useState<StaffRole>(m?.role ?? "accounts");
   const [active, setActive] = useState(true);
-  const role = roleAt(level);
-  const ok = editable && !!email.trim() && mayGive(role);
+  const ok = editable && !!email.trim() && mayGive(role) && (!m || role !== m.role || !active);
   const names = m ? split(m) : { first: "", last: "" };
   return (
     <ArPanel
@@ -213,33 +208,36 @@ function UserPanel({
       title={m ? names.first || m.email : "Add user"}
       onClose={onClose}
       canSave={ok}
+      saveReason={!editable ? "Your role can't change this user" : !email.trim() ? "Type their email first" : !mayGive(role) ? "Only an owner can give this role" : "Nothing changed yet"}
+      saveLabel={m ? "Save" : "Add user"}
       onSave={() => void (active ? onSave(email.trim(), role, `${email.trim()} is now ${roleLabel(role)}`) : onSave(email.trim(), null, `${email.trim()} can no longer open the admin`))}
     >
       <div className="arb-fields">
-        <ArField label="First name">
-          <input className="adm-input" value={names.first} disabled />
-        </ArField>
-        <ArField label="Last name">
-          <input className="adm-input" value={names.last} disabled />
-        </ArField>
-        <ArField label="Email">
-          <input className={`adm-input ${email.trim() ? "" : "is-required"}`} type="email" autoFocus={!m} readOnly={!!m} value={email} onChange={(e) => setEmail(e.target.value)} />
-        </ArField>
-        {!m && (
+        {!m && <InfoBox>They need a shop account first: ask them to sign up on the shop with their email, then type that email here. Their name and password come from that account.</InfoBox>}
+        {m && (
           <>
-            <ArField label="Password">
-              <input className="adm-input" type="password" disabled />
+            <ArField label="First name">
+              <input className="adm-input" value={names.first} disabled />
             </ArField>
-            <ArField label="Confirm password">
-              <input className="adm-input" type="password" disabled />
+            <ArField label="Last name">
+              <input className="adm-input" value={names.last} disabled />
             </ArField>
-            <NotKept why="Staff sign in with their own shop account: they make it on the shop first, then you add its email here. Their name comes from that account." />
           </>
         )}
-        <ArField label="Access level">
-          <Stepper value={level} min={1} max={9} disabled={!editable} onChange={setLevel} label="access level" after={roleLabel(role)} />
+        <ArField label="Email">
+          <input className="adm-input" type="email" autoFocus={!m} readOnly={!!m} value={email} placeholder="name@example.com" onChange={(e) => setEmail(e.target.value)} />
+        </ArField>
+        <ArField label="Role">
+          <select className="adm-input" value={role} disabled={!editable} onChange={(e) => setRole(e.target.value as StaffRole)}>
+            {ROLES.map((r) => (
+              <option key={r.id} value={r.id} disabled={!mayGive(r.id)}>
+                {r.label}
+                {mayGive(r.id) ? "" : " (owner only)"}
+              </option>
+            ))}
+          </select>
           <small className="arb-notkept">{ROLES.find((r) => r.id === role)?.about}</small>
-          {!mayGive(role) && <small className="arb-bad">Only an owner can give this level.</small>}
+          {!mayGive(role) && <small className="arb-bad">Only an owner can give this role.</small>}
         </ArField>
         <div className="arb-toggles">
           <ArSwitch on={active} onChange={(v) => editable && !m?.me && setActive(v)} label="Active" />
@@ -311,7 +309,8 @@ const SECTIONS: { name: string; rows: [string, Area, string?][] }[] = [
     ],
   },
 ];
-const needs = (a: Area) => BY_LEVEL.find(([r]) => can(r, a))?.[1] ?? 9;
+// the roles that can do it, by name
+const whoCan = (a: Area) => ROLES.filter((r) => can(r.id, a)).map((r) => r.label).join(", ");
 
 function Security() {
   const [tick, setTick] = useState(0);
@@ -324,11 +323,8 @@ function Security() {
         ]}
       />
       <div className="arb-sec ars-pad" key={tick}>
-        <h2 className="arb-h">Set access level for predefined operations</h2>
-        <p className="arf-note">Select access level for each action in order to set required user permissions. In Babajee these follow the staff roles, so they are shown here and changed by giving people a role on the Users tab.</p>
-        <p className="arf-note">
-          Levels: {BY_LEVEL.map(([r, l]) => `${l} ${roleLabel(r)}`).join(" · ")}
-        </p>
+        <h2 className="arb-h">What each role can do</h2>
+        <p className="arf-note">Who can do what. It follows each person&apos;s role: change what someone can do by giving them another role on the Users tab.</p>
         {SECTIONS.map((s) => (
           <section key={s.name} className="arb-secbox">
             <h3>{s.name}</h3>
@@ -343,7 +339,7 @@ function Security() {
                       </i>
                     )}
                   </span>
-                  <Stepper value={needs(area)} disabled label={label} />
+                  <span className="arb-who">{whoCan(area)}</span>
                 </div>
               ))}
             </div>

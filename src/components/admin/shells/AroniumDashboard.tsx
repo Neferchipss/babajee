@@ -1,11 +1,14 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import FitText from "./FitText";
-import { analytics, listOrders, salesByCategory, type Analytics, type CategorySales, type Order } from "@/lib/orders-db";
+import { hello, homeTasks, needsLine } from "../home-tasks";
+import { analytics, homeCounts, listOrders, salesByCategory, type Analytics, type CategorySales, type HomeCounts, type Order } from "@/lib/orders-db";
 import { isoDay } from "@/lib/dates";
 
-// The admin home in the Aronium-style design: Aronium's Management •
+// The admin home in the Aronium-style design: what needs the shop today (the
+// same jobs, with links, as the Legacy home), then Aronium's Management •
 // Dashboard, card for card. Monthly sales for a year (one coloured bar a
 // month, year back and forward), the year's total with its best month, then
 // "Periodic Reports" for a date range (today to start): top products, sales
@@ -40,6 +43,10 @@ export default function AroniumDashboard() {
   const [topN, setTopN] = useState(5);
   const [hourBy, setHourBy] = useState<"count" | "amount">("count");
   const [err, setErr] = useState("");
+  const [counts, setCounts] = useState<HomeCounts | null>(null);
+  useEffect(() => {
+    homeCounts().then(setCounts, () => {});
+  }, [tick]);
 
   useEffect(() => {
     analytics(`${year}-01-01`, `${year}-12-31`).then(setYearData, (e) => setErr(String(e?.message ?? e)));
@@ -75,10 +82,33 @@ export default function AroniumDashboard() {
   }
   const customers = [...byCustomer].sort((a, b) => b[1] - a[1]).slice(0, 5);
   const products = (range?.top_products ?? []).slice(0, topN);
+  const tasks = homeTasks(counts).filter((t) => t.n);
+  // nothing sold in the range: one short line instead of four empty tiles
+  const quiet = !products.length && !hours.some((h) => h > 0) && !groups.length && !customers.length && !(range?.gross ?? 0);
 
   return (
     <div className="ard">
       {err && <p className="adm-err">{err}</p>}
+      <section className="ard-card ard-todo" aria-label="What needs you today">
+        <header className="ard-head">
+          <div>
+            <h2>{hello()}</h2>
+            <p>{needsLine(counts)}</p>
+          </div>
+        </header>
+        {tasks.length > 0 && (
+          <ul className="ard-tasks">
+            {tasks.map((t) => (
+              <li key={t.href}>
+                <Link href={t.href}>
+                  <b>{t.n}</b>
+                  <span>{t.text}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
       <div className="ard-row ard-top">
         <section className="ard-card ard-monthly">
           <header className="ard-head">
@@ -100,7 +130,7 @@ export default function AroniumDashboard() {
                   <path d="M12.5 4 6.5 10l6 6" />
                 </svg>
               </button>
-              <button type="button" onClick={() => setYear(year + 1)} aria-label="Next year" disabled={year >= thisYear}>
+              <button type="button" onClick={() => setYear(year + 1)} aria-label="Next year" disabled={year >= thisYear} title={year >= thisYear ? "This is the current year" : undefined}>
                 <svg viewBox="0 0 20 20" aria-hidden="true">
                   <path d="m7.5 4 6 6-6 6" />
                 </svg>
@@ -135,6 +165,10 @@ export default function AroniumDashboard() {
         )}
       </div>
 
+      {quiet ? (
+        <p className="ard-quiet">No sales from {dmy(from)} to {dmy(to)}. Pick other dates with the calendar to look back.</p>
+      ) : (
+        <>
       <div className="ard-row ard-three">
         <section className="ard-card">
           <header className="ard-head">
@@ -208,6 +242,8 @@ export default function AroniumDashboard() {
           {customers.length ? <Ranked rows={customers} colors={HOUR_COLORS} /> : <Empty />}
         </section>
       </div>
+        </>
+      )}
     </div>
   );
 }

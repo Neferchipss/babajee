@@ -2,12 +2,12 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { Dialog, money } from "@/components/admin/ui";
 import { STATES } from "@/lib/addresses";
 import { customersCsv, download } from "@/lib/orders-csv";
-import { addCustomer, customerAccount, deleteSegment, errText, listCustomers, listSegments, saveSegment, updateCustomer, type Customer, type CustomerAccount, type Segment } from "@/lib/orders-db";
+import { addCustomerWithBusiness, customerAccount, deleteSegment, errText, listCustomers, listSegments, samePhone, saveSegment, updateCustomer, type Customer, type CustomerAccount, type Segment } from "@/lib/orders-db";
 import { GroupBuilder, SEGMENTS } from "@/components/admin/customer/groups";
 import { useAuth } from "@/lib/auth";
 import { blankRule, describe, meetsAll, type Rule } from "@/lib/customer-groups";
@@ -18,15 +18,15 @@ import { InfoBox, NotKept, PanelTabs, SecTitle, Stepper } from "./aronium-b-kit"
 import "./aronium-screens-b.css";
 
 // Customers & suppliers in the Aronium-style design, as Aronium's: one grid
-// of everyone the shop sells to or buys from, a search box with its field
-// picker, and a toolbar. Add and Edit slide Aronium's "customer / supplier"
+// of everyone the shop sells to or buys from, one search box (name, phone,
+// email, city or tag, like Legacy's), and a toolbar. A click on a customer
+// opens their page; a supplier opens in the panel on a double-click. Add and Edit slide Aronium's "customer / supplier"
 // panel in from the right with its four tabs (General, Discounts, Loyalty
 // cards, Payment terms); what Babajee keeps is editable, the rest is shown
 // greyed with why. Babajee's extras: the customer groups down the left (the
 // ready-made ones and the shop's own, built from rules, like Products' group
 // tree), a Tags column with tag search, and Orders and Spent.
 type Row = { key: string; kind: "customer" | "supplier"; c?: Customer; s?: Supplier };
-type Field = "name" | "phone" | "email" | "place" | "tag";
 type Tab = "general" | "discounts" | "loyalty" | "terms";
 const TABS = [
   ["general", "General"],
@@ -41,7 +41,6 @@ export default function AroniumCustomers() {
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [err, setErr] = useState("");
   const [q, setQ] = useState("");
-  const [field, setField] = useState<Field>("name");
   const [sel, setSel] = useState<string | null>(null);
   const [panel, setPanel] = useState<{ row: Row | null } | null>(null);
   const [removing, setRemoving] = useState<Supplier | null>(null);
@@ -80,15 +79,17 @@ export default function AroniumCustomers() {
     return (SEGMENTS.find((x) => x.id === seg) ?? SEGMENTS[0]).match(r.c);
   };
   const countOf = (m: (c: Customer) => boolean) => (customers ?? []).filter(m).length;
+  // one box over everything, as in Legacy: name, email, city, state, tag, and phone by its digits
   const words = q.trim().toLowerCase();
-  const hay = (r: Row) => {
-    if (field === "name") return r.c ? r.c.full_name : r.s!.name;
-    if (field === "phone") return r.c ? r.c.phone : r.s!.phone;
-    if (field === "email") return r.c?.email ?? "";
-    if (field === "tag") return r.c ? r.c.tags.join(" ") : "";
-    return r.c ? `${r.c.city} ${r.c.state}` : "";
+  const digits = words.replace(/\D/g, "");
+  const hit = (r: Row) => {
+    if (!words) return true;
+    const text = r.c ? [r.c.full_name, r.c.email, r.c.city, r.c.state, ...r.c.tags] : [r.s!.name, r.s!.gstin ?? ""];
+    if (text.some((x) => (x ?? "").toLowerCase().includes(words))) return true;
+    const phone = (r.c ? r.c.phone : r.s!.phone) ?? "";
+    return digits.length > 2 && phone.replace(/\D/g, "").includes(digits);
   };
-  const shown = rows.filter((r) => inGroup(r) && (!words || hay(r).toLowerCase().includes(words)));
+  const shown = rows.filter((r) => inGroup(r) && hit(r));
   const picked = shown.find((r) => r.key === sel) ?? null;
 
   const nameOf = (r: Row) => (r.c ? r.c.full_name || r.c.email : r.s!.name);
@@ -110,7 +111,11 @@ export default function AroniumCustomers() {
   ];
 
   const add = () => setPanel({ row: null });
-  const edit = (r: Row | null) => r && setPanel({ row: r });
+  // a customer opens on their own page (everything is edited there); a supplier in the panel
+  const page = (id: string) => router.push(`/admin/customers/view?id=${id}`);
+  const edit = (r: Row | null) => (r?.c ? page(r.c.id) : r && setPanel({ row: r }));
+  // one click on a customer's row opens their page (the row is selected first by the grid)
+  const clicked = useRef<string | null>(null);
   const del = (r: Row | null) => r?.s && r.s.active && setRemoving(r.s);
   useArKeys({ add, refresh: () => void load(), edit: () => edit(picked), del: () => del(picked) });
   // Aronium: Add | Edit | Delete | Refresh, each its own group
@@ -222,20 +227,35 @@ export default function AroniumCustomers() {
       </nav>
       <section className="arp-list">
       <div className="arp-search ars-cs-search">
-        <select className="ars-field-pick" value={field} onChange={(e) => setField(e.target.value as Field)} aria-label="Search in">
-          <option value="name">Name</option>
-          <option value="phone">Phone number</option>
-          <option value="email">Email</option>
-          <option value="place">City / state</option>
-          <option value="tag">Tag</option>
-        </select>
-        <input type="search" placeholder="Search customers & suppliers" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search customers and suppliers" />
+        <input type="search" placeholder="Search by name, phone, email, city or tag" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search customers and suppliers" />
         <ArIcon name="search" size={20} />
         <span className="arp-count">
           Count: <b>{customers ? shown.length : "…"}</b>
         </span>
       </div>
-      <ArGrid cols={cols} rows={shown} keyOf={(r) => r.key} sel={sel} onSel={setSel} onOpen={edit} menu={menu} />
+      <div
+        onClick={(e) => {
+          const k = clicked.current;
+          clicked.current = null;
+          const t = e.target as HTMLElement;
+          if (!k || !t.closest("tbody tr") || t.closest("a, button, input, select")) return;
+          const r = shown.find((x) => x.key === k);
+          if (r?.c) page(r.c.id);
+        }}
+      >
+        <ArGrid
+          cols={cols}
+          rows={shown}
+          keyOf={(r) => r.key}
+          sel={sel}
+          onSel={(k) => {
+            clicked.current = k;
+            setSel(k);
+          }}
+          onOpen={edit}
+          menu={menu}
+        />
+      </div>
       </section>
       </div>
 
@@ -288,12 +308,15 @@ export default function AroniumCustomers() {
         <PartyPanel
           key={panel.row?.key ?? "new"}
           row={panel.row}
-          onOpenPage={(id) => router.push(`/admin/customers/view?id=${id}`)}
+          customers={customers ?? []}
+          onOpenPage={page}
           onClose={() => setPanel(null)}
-          onSaved={(msg) => {
+          onSaved={(msg, newId) => {
             setPanel(null);
             toast(msg);
-            void load();
+            // a new customer: straight to their page, as in Legacy
+            if (newId) page(newId);
+            else void load();
           }}
         />
       )}
@@ -333,7 +356,7 @@ export default function AroniumCustomers() {
 // Aronium's "New customer / supplier" panel; Edit opens the same with the
 // row's details. A customer's account (name, GSTIN, active) is saved here;
 // their addresses, phone and email are on the customer's own page.
-function PartyPanel({ row, onClose, onSaved, onOpenPage }: { row: Row | null; onClose: () => void; onSaved: (msg: string) => void; onOpenPage: (id: string) => void }) {
+function PartyPanel({ row, customers, onClose, onSaved, onOpenPage }: { row: Row | null; customers: Customer[]; onClose: () => void; onSaved: (msg: string, newId?: string) => void; onOpenPage: (id: string) => void }) {
   const isNew = !row;
   const [tab, setTab] = useState<Tab>("general");
   const [isCustomer, setIsCustomer] = useState(row ? row.kind === "customer" : true);
@@ -343,6 +366,7 @@ function PartyPanel({ row, onClose, onSaved, onOpenPage }: { row: Row | null; on
   const [d, setD] = useState({
     name: c?.full_name ?? s?.name ?? "",
     gstin: s?.gstin ?? "",
+    business: "",
     phone: c?.phone ?? s?.phone ?? "",
     email: c?.email ?? "",
     street: "",
@@ -365,6 +389,9 @@ function PartyPanel({ row, onClose, onSaved, onOpenPage }: { row: Row | null; on
   const set = <K extends keyof typeof d>(k: K, v: (typeof d)[K]) => setD({ ...d, [k]: v });
   const editingCustomer = !!c;
   const lockKind = !isNew;
+  // adding a customer whose phone number is already a customer's: open theirs instead
+  const same = isNew && isCustomer ? samePhone(customers, d.phone) : null;
+  const gstBad = isNew && isCustomer && d.gstin.trim() !== "" && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(d.gstin.trim().toUpperCase());
 
   async function save() {
     if (!d.name.trim()) return;
@@ -372,8 +399,11 @@ function PartyPanel({ row, onClose, onSaved, onOpenPage }: { row: Row | null; on
     setErr("");
     try {
       if (isNew && isCustomer) {
-        await addCustomer({ name: d.name.trim(), phone: d.phone.trim(), email: d.email.trim(), address: d.city || d.state || d.street ? { line1: d.street.trim(), line2: "", city: d.city.trim(), state: d.state, pincode: d.pincode.trim() } : null, tags: [] });
-        onSaved(`${d.name.trim()} added`);
+        const id = await addCustomerWithBusiness(
+          { name: d.name.trim(), phone: d.phone.trim(), email: d.email.trim(), address: d.city.trim() || d.state || d.street.trim() || d.pincode.trim() ? { line1: d.street.trim(), line2: "", city: d.city.trim(), state: d.state, pincode: d.pincode.trim() } : null, tags: [] },
+          d.gstin.trim() || d.business.trim() ? { name: d.business.trim() || d.name.trim(), gstin: d.gstin } : null,
+        );
+        onSaved(`${d.name.trim()} added`, id);
       } else if (isNew || s) {
         await saveSupplier({ ...(s ? { id: s.id } : {}), name: d.name.trim(), phone: d.phone.trim(), gstin: d.gstin.trim().toUpperCase(), notes: d.notes, active: d.active });
         onSaved(`${d.name.trim()} saved`);
@@ -390,7 +420,7 @@ function PartyPanel({ row, onClose, onSaved, onOpenPage }: { row: Row | null; on
 
   const title = isNew ? "New customer / supplier" : `Edit "${c?.full_name || c?.email || s?.name}"`;
   return (
-    <ArPanel open title={title} onClose={onClose} onSave={() => void save()} canSave={!busy && !!d.name.trim()}>
+    <ArPanel open title={title} onClose={onClose} onSave={() => void save()} canSave={!busy && !!d.name.trim() && !same && !gstBad}>
       <PanelTabs tabs={TABS} on={tab} onPick={setTab} />
       {c?.is_test && <InfoBox tone="bad">This is a test account used to try the shop. We strongly suggest you do not modify it.</InfoBox>}
       {tab === "general" && (
@@ -402,8 +432,14 @@ function PartyPanel({ row, onClose, onSaved, onOpenPage }: { row: Row | null; on
           <ArField label="Code">
             <input className="adm-input is-short" value={c ? c.id.slice(0, 6).toUpperCase() : ""} readOnly disabled />
           </ArField>
-          <ArField label="Tax number">
-            <input className="adm-input is-mid" value={d.gstin} onChange={(e) => set("gstin", e.target.value)} disabled={isNew && isCustomer} />
+          {isNew && isCustomer && (
+            <ArField label="Business name">
+              <input className="adm-input" value={d.business} placeholder="For a business customer" onChange={(e) => set("business", e.target.value)} />
+            </ArField>
+          )}
+          <ArField label="Tax number (GSTIN)" invalid={gstBad}>
+            <input className="adm-input is-mid" value={d.gstin} maxLength={15} placeholder={isCustomer ? "A business customer's GSTIN" : undefined} onChange={(e) => set("gstin", e.target.value.toUpperCase().replace(/\s/g, ""))} />
+            {gstBad && <small>A GSTIN is 15 characters, like 27ABCDE1234F1Z5.</small>}
           </ArField>
           <ArField label="Street name">
             <input className="adm-input" value={d.street} onChange={(e) => set("street", e.target.value)} disabled={!isNew || !isCustomer} />
@@ -444,6 +480,14 @@ function PartyPanel({ row, onClose, onSaved, onOpenPage }: { row: Row | null; on
           </ArField>
           <ArField label="Phone number">
             <input className="adm-input is-mid" type="tel" value={d.phone} onChange={(e) => set("phone", e.target.value)} disabled={editingCustomer} />
+            {same && (
+              <small>
+                {same.full_name || "Someone"} already has this number.{" "}
+                <button type="button" className="arb-link" onClick={() => onOpenPage(same.id)}>
+                  Open {same.full_name || "their page"}
+                </button>
+              </small>
+            )}
           </ArField>
           <ArField label="Email">
             <input className="adm-input is-mid" type="email" value={d.email} onChange={(e) => set("email", e.target.value)} disabled={editingCustomer || !isCustomer} />

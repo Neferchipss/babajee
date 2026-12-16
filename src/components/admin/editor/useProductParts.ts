@@ -109,8 +109,12 @@ export function usePhotoManager(product: AdminProduct, api: Api, run: Run, onAdd
 // ---------------------------------------------------------------- boxes (0061, 0065)
 export function useBoxes(product: AdminProduct, categories: AdminCategory[], api: Api, run: Run) {
   const many = product.variants.filter((v) => !v.unit_variant_id).length > 1;
-  const boxMode = !!categories.find((c) => c.id === product.category_id)?.sold_in_boxes || product.variants.some((v) => v.unit_variant_id);
+  // box sizes can be added to any product: the category's "Comes in boxes"
+  // only opens them by default; "Sell in boxes" (enable) opens them here
+  const [asked, setAsked] = useState(false);
   const [sizes, setSizes] = useState<BoxSize[]>([]);
+  const catBoxes = !!categories.find((c) => c.id === product.category_id)?.sold_in_boxes;
+  const boxMode = catBoxes || asked || sizes.length > 0 || product.variants.some((v) => v.unit_variant_id);
   const [presets, setPresets] = useState<BoxPreset[]>([]);
   const loadBoxes = useCallback(
     () =>
@@ -123,16 +127,17 @@ export function useBoxes(product: AdminProduct, categories: AdminCategory[], api
     [api, product.id],
   );
   useEffect(() => {
-    if (boxMode) void loadBoxes();
-  }, [boxMode, loadBoxes]);
-  // this option comes in this box: its box, off the shop until ticked, priced
-  // as the product's size says, else the pieces' price x the pieces
+    if (product.id) void loadBoxes();
+  }, [loadBoxes, product.id]);
+  // this option comes in this box: its box, sold to customers (that's why it
+  // was added; one tap stops it), priced as the product's size says, else the
+  // pieces' price x the pieces
   const addBox = (unit: AdminVariant, size: BoxSize) =>
     run(() =>
       api.upsertVariant(product.id, {
         label: many ? `${unit.label} · ${boxLabel(size.pieces)}` : boxLabel(size.pieces),
         price: size.price ?? Math.round(unit.price * size.pieces * 100) / 100,
-        is_visible: false,
+        is_visible: true,
         sort_order: product.variants.length,
         unit_variant_id: unit.id,
         pack_of: size.pieces,
@@ -142,7 +147,17 @@ export function useBoxes(product: AdminProduct, categories: AdminCategory[], api
     sizes,
     presets,
     sheet: sheetBoxSize(product.slug),
-    onSize: (pieces, price) => run(() => api.saveBoxSize(product.id, { pieces, price, sort_order: sizes.find((x) => x.pieces === pieces)?.sort_order ?? sizes.length })).then(loadBoxes),
+    // a new size on a product with one option makes that option's box straight away
+    onSize: (pieces, price) =>
+      run(async () => {
+        const isNew = !sizes.some((x) => x.pieces === pieces);
+        await api.saveBoxSize(product.id, { pieces, price, sort_order: sizes.find((x) => x.pieces === pieces)?.sort_order ?? sizes.length });
+        const units = product.variants.filter((v) => !v.unit_variant_id);
+        if (isNew && units.length === 1 && !product.variants.some((v) => v.unit_variant_id === units[0].id && v.pack_of === pieces)) {
+          const unit = units[0];
+          await api.upsertVariant(product.id, { label: boxLabel(pieces), price: price ?? Math.round(unit.price * pieces * 100) / 100, is_visible: true, sort_order: product.variants.length, unit_variant_id: unit.id, pack_of: pieces });
+        }
+      }).then(loadBoxes),
     // a size gone: the options' boxes of that size go too (one that has been
     // ordered can't: hide it instead)
     onRemove: (pieces) =>
@@ -156,5 +171,5 @@ export function useBoxes(product: AdminProduct, categories: AdminCategory[], api
     onDeletePreset: (id) => api.deleteBoxPreset(id).then(loadBoxes),
     categoryName: categories.find((c) => c.id === product.category_id)?.name ?? "",
   };
-  return { boxMode, setup, addBox, sizes };
+  return { boxMode, setup, addBox, sizes, enable: () => setAsked(true) };
 }

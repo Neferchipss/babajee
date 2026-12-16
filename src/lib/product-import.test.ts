@@ -114,3 +114,20 @@ test("a big made-up sheet plans quickly", () => {
   assert.equal(p.problems.length, 0);
   assert.equal(p.newProducts.reduce((n, x) => n + x.options.length, 0), 3000);
 });
+
+test("missing categories can be made, and a count starts an uncounted option counting", () => {
+  const rows = [
+    ["Product", "Category", "Option", "Price", "Stock"],
+    ["Thing", "Lighters", "", "10", "3"],
+    ["Metal Grinder", "", "50mm", "400", "9"],
+  ];
+  const off = planImport(rows, products, cats);
+  assert.deepEqual(off.missingCategories, ["Lighters"]);
+  assert.equal(off.newProducts.length, 0);
+  const on = planImport(rows, products, cats, { makeCategories: true });
+  assert.equal(on.newProducts.length, 1);
+  assert.equal(on.newProducts[0].categoryId.startsWith("new:"), true);
+  const u = on.updates.find((x) => x.variantId === "v-gr-50");
+  assert.equal(u?.startCounting, true);
+  assert.equal(u?.stock, 9);
+});

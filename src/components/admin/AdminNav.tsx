@@ -14,6 +14,27 @@ export default function AdminNav() {
   // phone: the open section's pages, the current one scrolled into view
   const here = SECTIONS.find(sectionOn);
   const sub = useRef<HTMLDivElement>(null);
+  const strip = useRef<HTMLElement>(null);
+  // a phone's strips scroll sideways with no scrollbar: a fade at the edge
+  // that has more says there's more to see
+  useEffect(() => {
+    const els = [strip.current, sub.current].filter(Boolean) as HTMLElement[];
+    const mark = (el: HTMLElement) => {
+      el.dataset.moreLeft = String(el.scrollLeft > 4);
+      el.dataset.moreRight = String(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+    };
+    const on = (e: Event) => mark(e.currentTarget as HTMLElement);
+    const all = () => els.forEach(mark);
+    els.forEach((el) => {
+      mark(el);
+      el.addEventListener("scroll", on, { passive: true });
+    });
+    window.addEventListener("resize", all);
+    return () => {
+      els.forEach((el) => el.removeEventListener("scroll", on));
+      window.removeEventListener("resize", all);
+    };
+  }, [path, params]);
   useEffect(() => {
     const row = sub.current;
     const on = row?.querySelector<HTMLElement>('[aria-current="page"]');
@@ -22,7 +43,7 @@ export default function AdminNav() {
 
   return (
     <>
-    <nav className="adm-nav" aria-label="Admin sections">
+    <nav className="adm-nav" aria-label="Admin sections" ref={strip}>
       {SECTIONS.map((s) => {
         const on = sectionOn(s);
         const total = sectionCount(s);
@@ -55,10 +76,6 @@ export default function AdminNav() {
       <Link href="/shop" className="adm-sec-link adm-shop">
         <span className="adm-ico">{I("M7 4.5H4.5v11h11V13M10.5 3.5h6v6M16.5 3.5 9 11")}</span>
         View shop
-      </Link>
-      <Link href="/admin/settings/design" className="adm-sec-link adm-shop">
-        <span className="adm-ico">{I("M3.5 3.5h13v13h-13zM3.5 8h13M8 8v8.5")}</span>
-        Admin design
       </Link>
       <Link
         href={path.startsWith("/admin/help") ? "/admin/help" : `/admin/help?from=${encodeURIComponent(path)}`}

@@ -56,10 +56,13 @@ export function ArIcon({ name, size = 30 }: { name: keyof typeof P | string; siz
   );
 }
 
-type Tool = { icon: string; label: string; onClick?: () => void; href?: string; disabled?: boolean; target?: string; title?: string };
+// reason: why a disabled button can't be used ("Pick a product first"): its
+// tooltip, and written at the end of the band, since a phone has no tooltips
+type Tool = { icon: string; label: string; onClick?: () => void; href?: string; disabled?: boolean; reason?: string; target?: string; title?: string };
 
 // the band of big buttons across the top of a screen
 export function ArToolbar({ tools, children }: { tools: (Tool | null | false)[]; children?: React.ReactNode }) {
+  const why = [...new Set((tools.filter(Boolean) as Tool[]).filter((x) => x.disabled && x.reason).map((x) => x.reason as string))];
   return (
     <div className="art-bar" role="toolbar">
       {tools.filter(Boolean).map((t) => {
@@ -75,11 +78,12 @@ export function ArToolbar({ tools, children }: { tools: (Tool | null | false)[];
             {inner}
           </Link>
         ) : (
-          <button key={x.label} type="button" className="art-btn" disabled={x.disabled} onClick={x.onClick} title={x.title}>
+          <button key={x.label} type="button" className="art-btn" disabled={x.disabled} onClick={x.onClick} title={x.disabled && x.reason ? x.reason : x.title}>
             {inner}
           </button>
         );
       })}
+      {why.length > 0 && <span className="art-why">{why.join(" ")}</span>}
       {children}
     </div>
   );
@@ -187,7 +191,7 @@ export function ArGrid<T>({ cols, rows, keyOf, sel, onSel, onOpen, menu, classNa
                 }}
               >
                 {cols.map((c) => (
-                  <td key={c.k} className={c.right ? "r" : c.center ? "c" : ""}>
+                  <td key={c.k} className={c.right ? "r" : c.center ? "c" : ""} data-label={c.label}>
                     {c.render(r)}
                   </td>
                 ))}
@@ -212,7 +216,7 @@ export function ArScreen({ children, className = "" }: { children: React.ReactNo
 // the right, greyed out when it can't apply. What it offers depends on where
 // you right-click (a row, the empty grid, a group), so each screen passes the
 // items for that spot. Escape, a click outside or scrolling closes it.
-export type ArMenuItem = { label: string; key?: string; onClick?: () => void; disabled?: boolean } | "-";
+export type ArMenuItem = { label: string; key?: string; onClick?: () => void; disabled?: boolean; reason?: string } | "-";
 
 export function useArMenu() {
   const [at, setAt] = React.useState<{ x: number; y: number; items: ArMenuItem[] } | null>(null);
@@ -254,6 +258,7 @@ export function useArMenu() {
               type="button"
               role="menuitem"
               disabled={it.disabled}
+              title={it.disabled ? it.reason : undefined}
               autoFocus={i === 0}
               onClick={() => {
                 setAt(null);

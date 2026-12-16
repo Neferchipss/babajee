@@ -62,6 +62,7 @@ export function ArPanel({
   onClose,
   onSave,
   canSave = true,
+  saveReason,
   saveLabel = "Save",
   cancelDanger,
   width = "mid",
@@ -76,6 +77,8 @@ export function ArPanel({
   onClose: () => void;
   onSave?: () => void;
   canSave?: boolean;
+  // why Save can't be used yet ("Type the question first"), shown on the button
+  saveReason?: string;
   saveLabel?: string;
   // Promotions draws its Cancel in red
   cancelDanger?: boolean;
@@ -127,7 +130,7 @@ export function ArPanel({
       </div>
       <footer>
         {onSave && (
-          <button className="ara-panel-btn" disabled={!canSave}>
+          <button className="ara-panel-btn" disabled={!canSave} title={!canSave ? (saveReason ?? "Nothing to save yet") : undefined}>
             <span aria-hidden="true">✓</span> {saveLabel}
           </button>
         )}

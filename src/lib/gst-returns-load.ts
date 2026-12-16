@@ -2,7 +2,7 @@ import { strToU8, zipSync } from "fflate";
 import { creditNoteOf } from "./credit-note";
 import { gstr1, gstr3b, purchaseRegister, salesRegister, toCsv, type PurchaseDoc, type SaleDoc, type Table, type Tax3 } from "./gst-returns";
 import { invoiceOf, stateCode } from "./invoice";
-import { creditNotesIn, getOrders, getSettings, invoicedOrders, uninvoicedPaid, type Order } from "./orders-db";
+import { creditNotesIn, getOrders, getSettings, invoicedOrders, uninvoicedPaidIn, type Order } from "./orders-db";
 import { getReceipt, listReceipts, type Receipt } from "./stock-in/db";
 import { getSupabase } from "./supabase";
 import { round2 as r2 } from "./currency.ts";
@@ -14,7 +14,9 @@ import { round2 as r2 } from "./currency.ts";
 // later cancelled are listed as cancelled.
 const ist = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 
-type ReturnData = { sales: SaleDoc[]; cancelled: string[]; bills: PurchaseDoc[]; itcBills: PurchaseDoc[]; reversal: Tax3; reclaim: Tax3; warnings: string[] };
+// a "check before filing" line, with where to fix it when there is a place
+export type ReturnCheck = { text: string; fix?: { href: string; label: string } };
+export type ReturnData = { sales: SaleDoc[]; cancelled: string[]; bills: PurchaseDoc[]; itcBills: PurchaseDoc[]; reversal: Tax3; reclaim: Tax3; warnings: string[]; checks: ReturnCheck[] };
 
 async function receipts(ids: string[]): Promise<Receipt[]> {
   const out: Receipt[] = [];
@@ -23,10 +25,16 @@ async function receipts(ids: string[]): Promise<Receipt[]> {
 }
 
 export async function loadReturns(from: string, to: string): Promise<ReturnData> {
-  const [shop, invoiced, notes, missing] = await Promise.all([getSettings(), invoicedOrders(from, to), creditNotesIn(from, to), uninvoicedPaid(from, to)]);
+  const [shop, invoiced, notes, missingIds] = await Promise.all([getSettings(), invoicedOrders(from, to), creditNotesIn(from, to), uninvoicedPaidIn(from, to)]);
+  const missing = missingIds.length;
   const warnings: string[] = [];
-  if (!shop.gstin || !shop.store_state) warnings.push("The shop's GSTIN or state isn't set in Settings, so GST can't be split into CGST/SGST/IGST. Set them before filing.");
-  if (missing) warnings.push(`${missing} paid order${missing === 1 ? "" : "s"} up to this range's end ${missing === 1 ? "has" : "have"} no invoice yet (paid before invoices were automatic). Open their invoices from Orders to issue them.`);
+  const checks: ReturnCheck[] = [];
+  const warn = (text: string, fix?: ReturnCheck["fix"]) => {
+    warnings.push(text);
+    checks.push({ text, fix });
+  };
+  if (!shop.gstin || !shop.store_state) warn("The shop's GSTIN or state isn't set in Settings, so GST can't be split into CGST/SGST/IGST. Set them before filing.", { href: "/admin/settings?t=business", label: "Open Settings" });
+  if (missing) warn(`${missing} paid order${missing === 1 ? "" : "s"} placed in this range ${missing === 1 ? "has" : "have"} no invoice yet (paid before invoices were automatic).`, { href: "/admin/finance/invoices", label: "Issue them in Invoices" });
 
   const posOf = (state: string) => {
     const code = stateCode(state);
@@ -66,9 +74,9 @@ export async function loadReturns(from: string, to: string): Promise<ReturnData>
       lines: inv.lines.map((l) => ({ hsn: l.hsn, name: l.name, qty: l.qty, pieces: l.pieces, rate: l.rate, taxable: l.taxable, cgst: l.cgst, sgst: l.sgst, igst: l.igst, gst: l.gst, cess: l.cess })),
     });
   }
-  if (tests) warnings.push(`${tests} test order${tests === 1 ? " was" : "s were"} left out.`);
-  if (cancelled.length) warnings.push(`${cancelled.length} invoice${cancelled.length === 1 ? " was" : "s were"} cancelled after issue and ${cancelled.length === 1 ? "is" : "are"} counted as cancelled in the document summary.`);
-  if (noHsn.size) warnings.push(`${noHsn.size} product${noHsn.size === 1 ? " has" : "s have"} no HSN code on its invoice (set them in Finance › GST & HSN; new orders pick them up).`);
+  if (tests) warn(`${tests} test order${tests === 1 ? " was" : "s were"} left out.`);
+  if (cancelled.length) warn(`${cancelled.length} invoice${cancelled.length === 1 ? " was" : "s were"} cancelled after issue and ${cancelled.length === 1 ? "is" : "are"} counted as cancelled in the document summary.`);
+  if (noHsn.size) warn(`${noHsn.size} product${noHsn.size === 1 ? " has" : "s have"} no HSN code on its invoice (${[...noHsn].slice(0, 3).join(", ")}${noHsn.size > 3 ? "…" : ""}). New orders pick the code up once it's set.`, { href: "/admin/finance/gst", label: "Set HSN codes" });
 
   // credit notes may correct invoices from an earlier period
   const noteOrders = new Map<string, Order>((await getOrders([...new Set(notes.map((n) => n.order_id))])).map((o) => [o.id, o]));
@@ -90,7 +98,7 @@ export async function loadReturns(from: string, to: string): Promise<ReturnData>
       lines: cn.lines.map((l) => ({ hsn: l.hsn, name: l.name, qty: l.qty, pieces: l.pieces, rate: l.rate, taxable: l.taxable, cgst: l.cgst, sgst: l.sgst, igst: l.igst, gst: l.gst, cess: l.cess })),
     });
   }
-  if (badPos.size) warnings.push(`Unrecognised state on some orders (${[...badPos].join(", ")}): their place of supply shows as "--". Fix before filing.`);
+  if (badPos.size) warn(`Unrecognised state on some orders (${[...badPos].join(", ")}): their place of supply shows as "--". Fix before filing.`, { href: "/admin/orders", label: "Open Orders" });
 
   const toDoc = (b: Receipt, in2b: boolean): PurchaseDoc => ({
     date: b.bill_date,
@@ -111,7 +119,7 @@ export async function loadReturns(from: string, to: string): Promise<ReturnData>
   }
   const bills = (await receipts(rows.map((r) => r.id))).map((b) => toDoc(b, flagOf.get(b.id) ?? false));
   const waiting = bills.filter((b) => !b.in2b && b.lines.some((l) => l.claimable)).length;
-  if (waiting) warnings.push(`${waiting} supplier bill${waiting === 1 ? " dated in this range isn't" : "s dated in this range aren't"} ticked as in GSTR-2B yet; ${waiting === 1 ? "its" : "their"} ITC counts in the month ${waiting === 1 ? "it's" : "they're"} ticked for.`);
+  if (waiting) warn(`${waiting} supplier bill${waiting === 1 ? " dated in this range isn't" : "s dated in this range aren't"} ticked as in GSTR-2B yet; ${waiting === 1 ? "its" : "their"} ITC counts in the month ${waiting === 1 ? "it's" : "they're"} ticked for.`, { href: "/admin/inventory/purchases", label: "Open purchase bills" });
 
   // ITC: bills in GSTR-2B for a month in the range, whatever their date
   let itcBills: PurchaseDoc[] = [];
@@ -145,9 +153,9 @@ export async function loadReturns(from: string, to: string): Promise<ReturnData>
     for (const b of await receipts(back.map((x) => x.id))) add(reclaim, b);
     nRev = rev.length;
   }
-  if (nRev) warnings.push(`${nRev} bill${nRev === 1 ? " passed" : "s passed"} 180 days unpaid in this range: the ITC on ${nRev === 1 ? "it" : "them"} is in 4(B)(2) to reverse. It's reclaimed in the month it's paid.`);
+  if (nRev) warn(`${nRev} bill${nRev === 1 ? " passed" : "s passed"} 180 days unpaid in this range: the ITC on ${nRev === 1 ? "it" : "them"} is in 4(B)(2) to reverse. It's reclaimed in the month it's paid.`);
 
-  return { sales, cancelled, bills, itcBills, reversal, reclaim, warnings };
+  return { sales, cancelled, bills, itcBills, reversal, reclaim, warnings, checks };
 }
 
 function zipOf(tables: Table[], readme: string) {

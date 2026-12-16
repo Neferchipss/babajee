@@ -80,12 +80,15 @@ export function StepForm({
   busy,
   onCancel,
   onConfirm,
+  onRefund,
 }: {
   order: Order;
   to: OrderStatus;
   busy: boolean;
   onCancel: () => void;
   onConfirm: (opts: { note?: string; carrier?: string; tracking?: string }) => void;
+  // an invoiced order can't go back to unpaid: offered instead (a full refund)
+  onRefund?: () => void;
 }) {
   const [carrier, setCarrier] = useState("");
   const [tracking, setTracking] = useState("");
@@ -101,7 +104,10 @@ export function StepForm({
     if (from === 4 && at === 3) undone.push("The delivery date is cleared.");
     if (to === "pending") undone.push("The payment is cleared, so the order shows as unpaid again.");
   }
-  const blocked = back && to === "pending" && refunded;
+  // paying issued the invoice (0051): the database won't make it unpaid again
+  const invoiced = back && to === "pending" && !!o.invoice_number;
+  const blocked = back && to === "pending" && (refunded || invoiced);
+  const [warned, setWarned] = useState(false);
 
   return (
     <form
@@ -109,6 +115,8 @@ export function StepForm({
       onSubmit={(e) => {
         e.preventDefault();
         if (blocked) return;
+        // shipping without a tracking number: say so once, then go ahead
+        if (!back && to === "shipped" && !tracking.trim() && !warned) return setWarned(true);
         if (!back) rememberCourier(carrier);
         onConfirm(back ? { note } : { carrier, tracking });
       }}
@@ -119,7 +127,9 @@ export function StepForm({
             Move {o.order_number} back to {STEP_LABEL[to].toLowerCase()}?
           </h2>
           <p className="adm-muted" style={{ margin: 0 }}>
-            {blocked
+            {invoiced
+              ? `Invoice ${o.invoice_number} was issued when it was paid, so it can't go back to unpaid. To call the sale off, refund it in full: that issues a credit note and puts the items back in stock.`
+              : blocked
               ? "This order has a refund on it, so it can't go back to unpaid. Undo the refund first if it was a mistake."
               : [`It goes from ${STEP_LABEL[o.status].toLowerCase()} back to ${STEP_LABEL[to].toLowerCase()}.`, ...undone, "Stock doesn't change."].join(" ")}
           </p>
@@ -143,14 +153,24 @@ export function StepForm({
           </label>
           <label className="adm-label">
             Tracking number
-            <input className="adm-input" value={tracking} onChange={(e) => setTracking(e.target.value)} />
+            <input className="adm-input" value={tracking} onChange={(e) => (setTracking(e.target.value), setWarned(false))} />
           </label>
+          {warned && (
+            <p className="ofm-diff owe" role="status" style={{ margin: 0 }}>
+              No tracking number: the customer&apos;s email won&apos;t have one. Add it later with Edit tracking, or press Mark as shipped again to go ahead.
+            </p>
+          )}
         </>
       )}
       <div className="adm-actions" style={{ justifyContent: "flex-end" }}>
         <button type="button" className="adm-btn" onClick={onCancel}>
           {blocked ? "Close" : "Back"}
         </button>
+        {invoiced && onRefund && (
+          <button type="button" className="adm-btn bad" onClick={onRefund}>
+            Cancel and refund
+          </button>
+        )}
         {!blocked && (
           <button className={`adm-btn ${back ? "bad" : "pri"}`} disabled={busy}>
             {busy ? "Saving" : back ? `Move back to ${STEP_LABEL[to].toLowerCase()}` : to === "delivered" ? "Mark as delivered" : "Mark as shipped"}

@@ -4,7 +4,7 @@ import CustomerCredit from "@/components/admin/counter/CustomerCredit";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import AddressMap from "@/components/admin/AddressMap";
+import { AddressEditor, ContactEditor } from "@/components/admin/customer/contact";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { money, when } from "@/components/admin/ui";
 import { ageOf, dobLabel } from "@/lib/age";
@@ -291,16 +291,7 @@ export default function AroniumCustomerView() {
           />
           <p className="arc-note">For grouping customers: wholesale, regular, café owner. Only staff see them.</p>
           <ArSection title="Contact" />
-          <div className="arc-form">
-            <div className="arc-row">
-              <span>Phone number</span>
-              <span>{c.phone ? <a href={`tel:${c.phone.replace(/\s/g, "")}`}>{c.phone}</a> : <span className="arc-grey">(none)</span>}</span>
-            </div>
-            <div className="arc-row">
-              <span>Email</span>
-              <span>{c.email ? <a href={`mailto:${c.email}`}>{c.email}</a> : <span className="arc-grey">(none)</span>}</span>
-            </div>
-          </div>
+          <ContactEditor key={c.phone + c.email} c={c} aronium onSaved={load} />
         </div>
       )}
 
@@ -333,28 +324,12 @@ export default function AroniumCustomerView() {
       )}
       {tab === "notes" && (
         <div className="arc-pane">
-          <ArSupport customerId={c.id} userId={user?.id} notes={d?.notes ?? []} orders={orders} onChange={load} />
+          <ArSupport customerId={c.id} email={c.email} userId={user?.id} notes={d?.notes ?? []} orders={orders} onChange={load} />
         </div>
       )}
       {tab === "addresses" && (
         <div className="arc-pane">
-          {!d?.addresses.length ? (
-            <ArEmpty title="No addresses saved" />
-          ) : (
-            d.addresses.map((a) => (
-              <div key={a.id} className="arc-addr">
-                <b>
-                  {a.label}
-                  {a.is_default && <span className="arc-grey"> · default</span>}
-                </b>
-                <span className="arc-grey">
-                  {a.recipient_name}, {a.line1}
-                  {a.line2 && `, ${a.line2}`}, {a.city}, {a.state} {a.pincode}
-                </span>
-                <AddressMap lat={a.latitude} lng={a.longitude} label={`${a.label}, ${a.line1}`} />
-              </div>
-            ))
-          )}
+          <AddressEditor c={c} addresses={d?.addresses ?? []} aronium onChanged={load} />
         </div>
       )}
       {tab === "logins" && (
@@ -377,7 +352,7 @@ export default function AroniumCustomerView() {
 
       <ArHelp open={help} onClose={() => setHelp(false)} title="Customer">
         <p>One customer: what they have spent, their orders, and everything the shop knows about them.</p>
-        <p>General holds their account (names, individual or business with its GSTIN, and status), their tags and contact. Change it and press Save. Blocked customers can&apos;t order for themselves; the shop still can, from New order.</p>
+        <p>General holds their account (names, individual or business with its GSTIN, and status), their tags, and their phone and email (Save contact). Change the account and press Save. Addresses: add, edit or remove; a city or pin code alone is kept. Blocked customers can&apos;t order for themselves; the shop still can, from New order.</p>
         <p>The other tabs: their orders (double-click to open one), activity on the shop, staff notes and support, saved addresses with a map, their latest sign-ins, and their wishlist.</p>
       </ArHelp>
       {dirty && (

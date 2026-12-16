@@ -36,7 +36,10 @@ html[data-adm-shell="aronium"] .sx-announce {
 /* =================================================================== Aronium-style */
 /* The colours are read off Aronium's own back office (Management): a
    #252525 charcoal, #333 bands and fields, #484e55 under the pointer, and
-   one blue, #1ba1e2, for what's open. Everything square. */
+   one blue for what's open. Aronium's own #1ba1e2 is too light for white
+   words (2.9:1), so fills and rules use a deeper #0f78b5 (4.8:1 under white)
+   and blue words on charcoal use a lighter #4cb6ec (6.7:1). Everything
+   square. */
 .adm-frame[data-adm-style="aronium"] {
   --color-char: #333333;
   --color-iron: #252525;
@@ -46,15 +49,20 @@ html[data-adm-shell="aronium"] .sx-announce {
   --color-muted: #a9a9a9;
   --color-ink: #ffffff;
   --color-plate: #2c2c2c;
-  --color-rasta-gold: #1ba1e2;
+  --color-rasta-gold: #0f78b5;
   --color-green-soft: #52d468;
   --color-red-soft: #ef5350;
   --adm-chart: #1ba1e2;
-  --adm-meter: #1ba1e2;
+  --adm-meter: #0f78b5;
   --ar-bg: #252525;
   --ar-band: #333333;
   --ar-hover: #484e55;
-  --ar-blue: #1ba1e2;
+  --ar-blue: #0f78b5;
+  --ar-blue-hover: #0c689e;
+  --ar-link: #4cb6ec;
+  /* words in the accent read on charcoal (admin.css) */
+  --adm-gold-text: #4cb6ec;
+  --adm-info-text: #7cc0ff;
   --ar-edge: #595e57;
   color-scheme: dark;
   font-family: "Segoe UI", "Segoe UI Variable Text", system-ui, -apple-system, sans-serif;
@@ -71,6 +79,8 @@ html[data-adm-shell="aronium"] .sx-announce {
   .ar {
     zoom: 0.8;
     --ar-vh: calc(100dvh / 0.8);
+    /* the smallest target, in the zoomed units: 40 here is 32 on screen */
+    --tap: 40px;
   }
 }
 .ar {
@@ -427,7 +437,7 @@ html[data-adm-shell="aronium"] .sx-announce {
   border-radius: 0;
 }
 [data-adm-style="aronium"] .ar-page a:not(.adm-btn, .row-link, .art-btn, [class*="card"]) {
-  color: var(--ar-blue);
+  color: var(--ar-link);
 }
 /* a link drawn as the open tab or item sits on solid blue: its words go white */
 [data-adm-style="aronium"] .ar-page a:is(.is-on, [aria-current="page"]):not(.adm-btn, .row-link, .art-btn) {
@@ -479,14 +489,19 @@ html[data-adm-shell="aronium"] .sx-announce {
   color: #fff;
 }
 [data-adm-style="aronium"] .adm-btn.pri:hover {
-  background: #3fb3ec;
-  border-color: #3fb3ec;
+  background: var(--ar-blue-hover);
+  border-color: var(--ar-blue-hover);
 }
 [data-adm-style="aronium"] .adm-btn.bad {
   color: #ef5350;
 }
-[data-adm-style="aronium"] .adm-btn:disabled {
-  opacity: 0.4;
+/* a button that can't be used: grey words that still read (5.4:1), no fill */
+[data-adm-style="aronium"] .adm-btn:disabled,
+[data-adm-style="aronium"] .adm-btn.pri:disabled {
+  opacity: 1;
+  background: transparent;
+  border-color: #474a46;
+  color: #a9a9a9;
 }
 [data-adm-style="aronium"] .adm-input {
   min-height: 32px;
@@ -805,8 +820,8 @@ html[data-adm-shell="aronium"] .sx-announce {
   font: inherit;
 }
 .ard-select:focus-visible {
-  outline: 1px solid #1ba1e2;
-  border-color: #1ba1e2;
+  outline: 1px solid var(--ar-blue);
+  border-color: var(--ar-blue);
 }
 .ard-table {
   width: 100%;
@@ -818,7 +833,7 @@ html[data-adm-shell="aronium"] .sx-announce {
   text-align: left;
   font-weight: 400;
   padding: 6px 8px;
-  border-bottom: 2px solid #1ba1e2;
+  border-bottom: 2px solid var(--ar-blue);
 }
 .ard-table td {
   padding: 7px 8px;
@@ -937,7 +952,7 @@ html[data-adm-shell="aronium"] .sx-announce {
   background: #484e55;
 }
 .art-btn:disabled {
-  color: #8a8a8a;
+  color: #a9a9a9;
   cursor: default;
 }
 .art-btn svg {
@@ -1070,11 +1085,11 @@ html[data-adm-shell="aronium"] .sx-announce {
   cursor: default;
 }
 .aro-table tbody tr:focus-visible {
-  outline: 1px solid #1ba1e2;
+  outline: 1px solid var(--ar-blue);
   outline-offset: -1px;
 }
 #site .adm-frame[data-adm-style="aronium"] .aro-table tbody tr.is-sel td {
-  background: #1ba1e2;
+  background: var(--ar-blue);
   color: #fff;
 }
 .aro-table tr.is-sel .adm-pill {
@@ -1133,7 +1148,7 @@ html[data-adm-shell="aronium"] .sx-announce {
   .aro-grid {
     max-height: none;
   }
-  /* the grid keeps its columns and scrolls sideways, like Aronium */
+  /* a tablet keeps the grid's columns and scrolls sideways, like Aronium */
   #site .adm-frame[data-adm-style="aronium"] .aro-table thead {
     display: table-header-group;
   }
@@ -1145,6 +1160,63 @@ html[data-adm-shell="aronium"] .sx-announce {
     display: table-cell;
     padding: 7px 8px;
     border-bottom: 1px solid #333;
+  }
+}
+/* a phone: each row a card, every cell on its own line with its column's
+   name (data-label, set by ArGrid), empty cells left out; no sideways scroll */
+@media (max-width: 720px) {
+  #site .adm-frame[data-adm-style="aronium"] .aro-table {
+    display: block;
+    min-width: 0 !important;
+    width: 100% !important;
+  }
+  #site .adm-frame[data-adm-style="aronium"] .aro-table :is(thead, colgroup) {
+    display: none;
+  }
+  #site .adm-frame[data-adm-style="aronium"] .aro-table tbody {
+    display: block;
+  }
+  #site .adm-frame[data-adm-style="aronium"] .aro-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+    padding: 10px 12px;
+    border-bottom: 1px solid #3a3a3a;
+  }
+  #site .adm-frame[data-adm-style="aronium"] .ar .aro-table td {
+    display: flex;
+    gap: 10px;
+    justify-content: space-between;
+    align-items: center;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: right;
+    font-size: 15px;
+  }
+  #site .adm-frame[data-adm-style="aronium"] .ar .aro-table td:first-child {
+    font-weight: 600;
+    text-align: left;
+  }
+  #site .adm-frame[data-adm-style="aronium"] .aro-table td[data-label]::before {
+    content: attr(data-label);
+    flex: none;
+    color: #a9a9a9;
+    font-weight: 400;
+    text-align: left;
+  }
+  #site .adm-frame[data-adm-style="aronium"] .aro-table td:empty,
+  #site .adm-frame[data-adm-style="aronium"] .aro-table td[data-label=""]::before {
+    display: none;
+  }
+  #site .adm-frame[data-adm-style="aronium"] .ar .aro-table :is(th, td) + :is(th, td) {
+    border-left: 0;
+  }
+  .aro-grid {
+    overflow: visible;
+    max-height: none;
   }
 }
 
@@ -1219,7 +1291,7 @@ html[data-adm-shell="aronium"] .sx-announce {
   background: #484e55;
 }
 .arp-tree button.is-on {
-  background: #1ba1e2;
+  background: var(--ar-blue);
 }
 .arp-tree button.is-on small {
   color: #fff;
@@ -1257,7 +1329,7 @@ html[data-adm-shell="aronium"] .sx-announce {
   background: #484e55;
 }
 .arp-search button.is-on {
-  background: #1ba1e2;
+  background: var(--ar-blue);
 }
 .arp-search input {
   flex: 0 1 300px;
@@ -1272,7 +1344,7 @@ html[data-adm-shell="aronium"] .sx-announce {
   outline: none;
 }
 .arp-search input:focus-visible {
-  box-shadow: inset 0 -2px 0 #1ba1e2;
+  box-shadow: inset 0 -2px 0 var(--ar-blue);
 }
 .arp-search > svg {
   flex: none;
@@ -1308,7 +1380,7 @@ html[data-adm-shell="aronium"] .sx-announce {
 .arp-empty button {
   border: 0;
   background: none;
-  color: #1ba1e2;
+  color: var(--ar-link);
   font: inherit;
   font-size: 15px;
   cursor: pointer;
@@ -1329,7 +1401,7 @@ html[data-adm-shell="aronium"] .sx-announce {
   border-radius: 0;
 }
 #site .adm-frame[data-adm-style="aronium"] .ape--sheet .ape-bar {
-  border-bottom: 2px solid #1ba1e2;
+  border-bottom: 2px solid var(--ar-blue);
   padding: 14px 20px;
 }
 #site .adm-frame[data-adm-style="aronium"] .ape--sheet :is(input, select, textarea):not([type="checkbox"], [type="radio"]) {
@@ -1386,7 +1458,7 @@ html[data-adm-shell="aronium"] .sx-announce {
   margin: 10px 18px 2px;
   padding-top: 8px;
   border-top: 1px solid #333;
-  color: #8a8a8a;
+  color: #a9a9a9;
   font-size: 12px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -1447,7 +1519,7 @@ html[data-adm-shell="aronium"] .sx-announce {
 .art-empty :is(a, button) {
   border: 0;
   background: none;
-  color: #1ba1e2;
+  color: var(--ar-link);
   font: inherit;
   font-size: 15px;
   cursor: pointer;
@@ -1534,7 +1606,7 @@ html[data-adm-shell="aronium"] .sx-announce {
   outline: none;
 }
 .art-menu button:disabled {
-  color: #8a8a8a;
+  color: #a9a9a9;
   cursor: default;
 }
 .art-menu kbd {
@@ -1561,4 +1633,89 @@ html[data-adm-shell="aronium"] .sx-announce {
 /* Aronium's grids rule every column as well as every row */
 #site .adm-frame[data-adm-style="aronium"] .ar .aro-table :is(th, td) + :is(th, td) {
   border-left: 1px solid #3a3a3a;
+}
+
+/* A chosen option shows as chosen: segment buttons (each / total, Exclusive /
+   Inclusive) and any pressed toggle get the solid blue, the others stay
+   plain. Written on the page root too, for dialogs drawn outside the frame. */
+html[data-adm-shell="aronium"] :is(.stk-seg button, [role="group"] > button)[aria-pressed="true"],
+html[data-adm-shell="aronium"] .stk-seg button.is-on {
+  background: #0f78b5;
+  color: #fff;
+  box-shadow: inset 0 0 0 1px #0f78b5;
+}
+html[data-adm-shell="aronium"] :is(.stk-seg button, [role="group"] > button)[aria-pressed="false"] {
+  background: transparent;
+  color: #d6d6d6;
+}
+html[data-adm-shell="aronium"] button[aria-pressed="true"]:not(.stk-seg button, [role="group"] > button) {
+  box-shadow: inset 0 -3px 0 #4cb6ec;
+}
+/* Aronium's switch: the word beside it says On or Off as well as the colour */
+.art-switch button:not(.is-on) {
+  background: #5a5b5d;
+  box-shadow: inset 0 0 0 1px #8a8a8a;
+}
+
+/* the home's to-do list: what needs the shop today, each a link */
+.ard-todo {
+  margin-bottom: 8px;
+}
+.ard-tasks {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 2px;
+}
+.ard-tasks a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 6px 12px;
+  background: #333;
+  color: #fff !important;
+  text-decoration: none;
+  font-size: 16px;
+}
+.ard-tasks a:hover {
+  background: var(--ar-hover);
+}
+.ard-tasks b {
+  min-width: 34px;
+  padding: 2px 6px;
+  background: var(--ar-blue);
+  color: #fff;
+  font-size: 18px;
+  font-weight: 600;
+  text-align: center;
+}
+.ard-quiet {
+  margin: 8px 0;
+  padding: 14px 12px;
+  background: #252525;
+  border: 1px solid #3c3c3c;
+  color: #d6d6d6;
+  font-size: 15px;
+}
+.ard .ard-empty {
+  min-height: 90px;
+  font-size: 15px;
+}
+
+/* the search in the title bar */
+.ar-bar .ar-search {
+  margin-left: 12px;
+}
+.ar-bar .ar-search + .ar-help {
+  margin-left: 0;
+}
+/* a reason a toolbar button can't be used, written at the end of the band */
+.art-why {
+  align-self: center;
+  margin-left: 8px;
+  color: #d6d6d6;
+  font-size: 13px;
 }

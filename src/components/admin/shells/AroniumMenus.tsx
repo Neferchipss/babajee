@@ -7,13 +7,17 @@ import { errText } from "@/lib/orders-db";
 import { ArEmpty, ArGrid, ArScreen, ArSection, ArSwitch, ArToolbar, stdMenu, Tick, useArKeys, type ArCol } from "./aronium-kit";
 import { ArField, ArHelp, ArInfo, ArPanel } from "./aronium-help";
 import { ArConfirm, ArSubTabs } from "./aronium-d-kit";
+import { useLeaveGuard } from "../kit";
+import { PagePicker, usePageLinks, type PageLink } from "../page-links";
 
 // Storefront • Menus as an Aronium list: the extra links in the shop's
 // header and footer (beside the shop's own: Shop, categories, account),
 // Header and Footer as tabs, a row a link in order. New link / Edit /
 // Delete / Move up / Move down / Show from the toolbar and right-click;
-// Edit slides in the words and where it goes. Showing saves at once (with
-// Undo); words and links wait for Save.
+// Edit slides in the words and where it goes (picked from the shop's pages,
+// or typed). New link opens the same panel empty: nothing is saved until
+// Save, the link goes first in its menu and is shown unless Shown is
+// switched off. Showing saves at once (with Undo); words and links wait for Save.
 type Loc = MenuLink["location"];
 const PLACES: [Loc, string, string][] = [
   ["header", "Header", "Along the top, after the shop's own links. Keep it to two or three."],
@@ -28,10 +32,11 @@ export default function AroniumMenus() {
   const [edit, setEdit] = useState<MenuLink | null>(null);
   const [del, setDel] = useState<MenuLink | null>(null);
   const [help, setHelp] = useState(false);
+  const links = usePageLinks();
   const load = () =>
     listRows("site_menus").then(
       (l) => {
-        setList(l);
+        setList(l.slice().sort((a, b) => a.position - b.position));
         setErr("");
       },
       (e) => setErr(errText(e)),
@@ -44,16 +49,9 @@ export default function AroniumMenus() {
   const i = mine.findIndex((m) => m.id === sel);
   const picked = i >= 0 ? mine[i] : null;
 
-  async function add() {
-    try {
-      const id = await saveRow("site_menus", { location: loc, label: "New link", href: "/", position: mine.length, is_visible: false });
-      const fresh = await listRows("site_menus");
-      setList(fresh);
-      setSel(id);
-      setEdit(fresh.find((m) => m.id === id) ?? null);
-    } catch (e) {
-      toastError(errText(e));
-    }
+  // a new link: the panel opens empty and nothing is saved until Save
+  function add() {
+    setEdit({ id: "", location: loc, label: "", href: "", position: Math.min(0, ...mine.map((m) => m.position)) - 1, is_visible: true } as MenuLink);
   }
   async function move(k: number, d: number) {
     if (k + d < 0 || k + d >= mine.length) return;
@@ -113,11 +111,11 @@ export default function AroniumMenus() {
         tools={[
           { icon: "refresh", label: "Refresh", onClick: () => void load() },
           { icon: "add", label: "New link", onClick: () => void add() },
-          { icon: "edit", label: "Edit", disabled: !picked, onClick: () => picked && setEdit(picked) },
-          { icon: "del", label: "Delete", disabled: !picked, onClick: () => picked && setDel(picked) },
-          { icon: "export", label: "Move up", disabled: !picked || i === 0, onClick: () => move(i, -1) },
-          { icon: "import", label: "Move down", disabled: !picked || i === mine.length - 1, onClick: () => move(i, 1) },
-          { icon: "preview", label: picked?.is_visible ? "Hide" : "Show", disabled: !picked, onClick: () => picked && show(picked, !picked.is_visible) },
+          { icon: "edit", label: "Edit", disabled: !picked, reason: "Pick a row in the list first", onClick: () => picked && setEdit(picked) },
+          { icon: "del", label: "Delete", disabled: !picked, reason: "Pick a row in the list first", onClick: () => picked && setDel(picked) },
+          { icon: "export", label: "Move up", disabled: !picked || i === 0, reason: !picked ? "Pick a row in the list first" : "Already first", onClick: () => move(i, -1) },
+          { icon: "import", label: "Move down", disabled: !picked || i === mine.length - 1, reason: !picked ? "Pick a row in the list first" : "Already last", onClick: () => move(i, 1) },
+          { icon: "preview", label: picked?.is_visible ? "Hide" : "Show", disabled: !picked, reason: "Pick a row in the list first", onClick: () => picked && show(picked, !picked.is_visible) },
           { icon: "help", label: "Help", onClick: () => setHelp(true) },
         ]}
       />
@@ -133,7 +131,7 @@ export default function AroniumMenus() {
         <ArGrid cols={cols} rows={mine} keyOf={(m) => m.id} sel={sel} onSel={setSel} onOpen={setEdit} menu={menu} className="ars-grid" />
       )}
 
-      {edit && <LinkPanel key={edit.id} m={edit} onClose={() => setEdit(null)} onShow={(on) => show(edit, on)} onSaved={load} />}
+      {edit && <LinkPanel key={edit.id || "new"} m={edit} links={links} onClose={() => setEdit(null)} onShow={(on) => show(edit, on)} onSaved={load} />}
 
       <ArConfirm open={!!del} title={`Delete ${del?.label ?? "this link"}?`} onYes={() => del && remove(del)} onClose={() => setDel(null)}>
         <p>It comes out of the shop&apos;s {loc}. The page it points to stays.</p>
@@ -141,46 +139,59 @@ export default function AroniumMenus() {
 
       <ArHelp open={help} onClose={() => setHelp(false)} title="Menus">
         <p>Links to your pages, blog posts, collections or anywhere else, in the shop&apos;s header and footer, after the shop&apos;s own links.</p>
-        <p>A new link starts hidden. Show and Hide save at once, with Undo; the words and the address wait for Save. A link starts with / (a page on the shop) or https://.</p>
+        <p>New link: type the words, pick the page it goes to (or type an address starting with / or https://), then Save. It goes first in the menu and shows on the shop, unless you switch Shown off first. Show and Hide save at once, with Undo; changed words and addresses wait for Save.</p>
       </ArHelp>
     </ArScreen>
   );
 }
 
-function LinkPanel({ m, onClose, onShow, onSaved }: { m: MenuLink; onClose: () => void; onShow: (on: boolean) => Promise<void>; onSaved: () => Promise<void> | void }) {
+function LinkPanel({ m, links, onClose, onShow, onSaved }: { m: MenuLink; links: PageLink[]; onClose: () => void; onShow: (on: boolean) => Promise<void>; onSaved: () => Promise<void> | void }) {
+  const fresh = !m.id;
   const [d, setD] = useState(m);
-  const dirty = d.label !== m.label || d.href !== m.href;
+  const dirty = fresh ? !!(d.label.trim() || d.href.trim()) : d.label !== m.label || d.href !== m.href;
+  useLeaveGuard(dirty);
   const bad = !/^(https:\/\/|\/)/.test(d.href);
   async function save() {
     if (bad) {
-      toastError("A link starts with / (a page on the shop) or https://");
+      toastError("Pick a page, or type an address starting with / (a page on the shop) or https://");
       return;
     }
     try {
-      await saveRow("site_menus", { ...d, is_visible: m.is_visible });
-      toast("Saved");
+      if (fresh) {
+        const { id: _id, ...row } = d;
+        void _id;
+        await saveRow("site_menus", { ...row, label: d.label.trim() });
+        toast(d.is_visible ? `${d.label.trim()} added to the ${d.location}` : `${d.label.trim()} saved, hidden until you show it`);
+      } else {
+        await saveRow("site_menus", { ...d, is_visible: m.is_visible });
+        toast("Saved");
+      }
       await onSaved();
       onClose();
     } catch (e) {
       toastError(errText(e));
     }
   }
+  const why = !d.label.trim() ? "Type the link's words first" : !d.href.trim() ? "Pick the page it goes to first" : "Nothing changed yet";
   return (
-    <ArPanel open title={m.label} width="narrow" canSave={dirty && !!d.label.trim()} onSave={save} onClose={onClose}>
-      <ArField label="Words" invalid={!d.label.trim()}>
-        <input className="adm-input" maxLength={40} value={d.label} onChange={(e) => setD({ ...d, label: e.target.value })} />
+    <ArPanel open title={fresh ? "New link" : m.label} width="narrow" canSave={dirty && !!d.label.trim() && !!d.href.trim()} saveReason={why} saveLabel={fresh ? (d.is_visible ? "Save and show" : "Save hidden") : "Save"} onSave={save} onClose={onClose}>
+      <ArField label="Words" invalid={!fresh && !d.label.trim()}>
+        <input className="adm-input" maxLength={40} autoFocus={fresh} value={d.label} placeholder="About us" onChange={(e) => setD({ ...d, label: e.target.value })} />
       </ArField>
-      <ArField label="Goes to" invalid={bad}>
-        <input className="adm-input" maxLength={300} value={d.href} placeholder="/pages/view/?slug=about-us" onChange={(e) => setD({ ...d, href: e.target.value })} />
+      <ArField label="Page">
+        <PagePicker links={links} value={d.href} onPick={(l) => setD({ ...d, href: l.href, label: d.label.trim() ? d.label : l.label })} />
       </ArField>
-      {bad && <ArInfo tone="warn">A link starts with / (a page on the shop) or https://</ArInfo>}
+      <ArField label="Or an address" invalid={!!d.href && bad}>
+        <input className="adm-input" maxLength={300} value={d.href} placeholder="/pages/view/?slug=about-us or https://…" onChange={(e) => setD({ ...d, href: e.target.value })} />
+      </ArField>
+      {!!d.href && bad && <ArInfo tone="warn">A link starts with / (a page on the shop) or https://</ArInfo>}
       <div className="ara-toggles">
         <ArSwitch
           on={d.is_visible}
-          label="Shown"
+          label={d.is_visible ? "Shown on the shop" : "Hidden from the shop"}
           onChange={(on) => {
             setD((x) => ({ ...x, is_visible: on }));
-            void onShow(on);
+            if (!fresh) void onShow(on);
           }}
         />
       </div>

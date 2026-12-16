@@ -46,6 +46,8 @@ export default function AroniumCollections() {
   const [edit, setEdit] = useState<Collection | null>(null);
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState("");
+  // a new collection: on the shop straight away, or kept off it to fill first
+  const [showNew, setShowNew] = useState(false);
   const [busy, setBusy] = useState(false);
   const [del, setDel] = useState<Collection | null>(null);
   const [find, setFind] = useState("");
@@ -99,11 +101,12 @@ export default function AroniumCollections() {
     setBusy(true);
     try {
       const id = await createCollection(name, rows.length);
+      if (showNew) await updateCollection(id, { is_visible: true });
       setList(await listCollections());
       setSel(id);
       setNewName("");
       setAdding(false);
-      toast("Collection added. It's off the shop until you switch it on.");
+      toast(showNew ? `${name.trim()} added and on the shop. Add its products here, or from a product's Sub-categories & tags tab.` : `${name.trim()} added, off the shop until you switch it on.`);
     } catch (x) {
       toastError(errText(x));
     }
@@ -277,9 +280,10 @@ export default function AroniumCollections() {
         onSave={() => void add()}
         onClose={() => setAdding(false)}
       >
-        <ArField label="Name" invalid={!newName.trim()}>
+        <ArField label="Name">
           <input className="adm-input" value={newName} maxLength={60} placeholder="e.g. Staff picks" onChange={(e) => setNewName(e.target.value)} autoFocus />
         </ArField>
+        <ArSwitch on={showNew} label={showNew ? "Show on the shop now" : "Off the shop until switched on (to fill it first)"} onChange={setShowNew} />
         {!rows.length && (
           <>
             <ArInfo>Start with one of these, or name your own.</ArInfo>

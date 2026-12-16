@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { Chips, Confirm, Empty, Failed, Loading, PageHead, Toggle } from "@/components/admin/kit";
 import BuyingPrice from "@/components/admin/stock/BuyingPrice";
+import CountAll from "@/components/admin/stock/CountAll";
 import ProductStock from "@/components/admin/stock/ProductStock";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { Dialog } from "@/components/admin/ui";
@@ -27,8 +28,18 @@ type Row = { p: AdminProduct; v: AdminVariant; boxes: AdminVariant[] };
 
 // The Aronium-style design shows Aronium's Stock screen instead.
 export default function StockPage() {
+  return (
+    <Suspense>
+      <StockByStyle />
+    </Suspense>
+  );
+}
+// a new ?show= or ?product= (the low-stock alert, a product's page) starts the list afresh
+function StockByStyle() {
   const style = useAdminStyle();
-  return <Suspense>{style === "aronium" ? <AroniumStock /> : <Stock />}</Suspense>;
+  const params = useSearchParams();
+  const key = `${params.get("show") ?? ""}|${params.get("product") ?? ""}`;
+  return style === "aronium" ? <AroniumStock key={key} /> : <Stock key={key} />;
 }
 
 function Stock() {
@@ -42,7 +53,16 @@ function Stock() {
   const [shopRate, setShopRate] = useState(18);
   const [err, setErr] = useState("");
   const asked = params.get("show") as Filter | null;
-  const [filter, setFilter] = useState<Filter>(params.get("product") ? "all" : asked && ["counted", "low", "out", "uncounted", "all"].includes(asked) ? asked : "counted");
+  const [filter, setFilter] = useState<Filter>(params.get("product") ? "all" : asked && ["counted", "low", "out", "uncounted", "all"].includes(asked) ? asked : "all");
+  // the menu's Inventory › Low stock while already here: switch in place
+  useEffect(() => {
+    const go = (e: Event) => {
+      const v = (e as CustomEvent<{ show?: string }>).detail.show as Filter;
+      setFilter(["counted", "low", "out", "uncounted", "all"].includes(v) ? v : "all");
+    };
+    window.addEventListener("adm-nav", go);
+    return () => window.removeEventListener("adm-nav", go);
+  }, []);
   const [cat, setCat] = useState("");
   const [q, setQ] = useState("");
   const [busyId, setBusyId] = useState("");
@@ -50,6 +70,8 @@ function Stock() {
   const [pricing, setPricing] = useState<Row | null>(null);
   const focus = params.get("product") ?? "";
   const managing = products?.find((p) => p.id === params.get("manage")) ?? null;
+  // the option whose row was opened (boxes are added from it)
+  const opt = params.get("opt") ?? undefined;
 
   const load = useCallback(async () => {
     try {
@@ -114,7 +136,8 @@ function Stock() {
   const value = counted.reduce((n, r) => n + Math.max(0, r.v.stock_qty) * (costs.get(r.v.id)?.purchase ?? 0), 0);
   const money = (n: number) => formatPrice(n, { paise: true });
   const demoQ = isAdminDemo() ? "&demo=1" : "";
-  const manage = (p: AdminProduct | null) => router.replace(p ? `/admin/inventory/stock?manage=${p.id}${focus ? `&product=${focus}` : ""}${demoQ}` : `/admin/inventory/stock?${focus ? `product=${focus}` : ""}${demoQ}`, { scroll: false });
+  const manage = (p: AdminProduct | null, v?: AdminVariant) =>
+    router.replace(p ? `/admin/inventory/stock?manage=${p.id}${v ? `&opt=${v.id}` : ""}${focus ? `&product=${focus}` : ""}${demoQ}` : `/admin/inventory/stock?${focus ? `product=${focus}` : ""}${demoQ}`, { scroll: false });
 
   async function counting(r: Row, on: boolean, note = "") {
     setBusyId(r.v.id);
@@ -183,6 +206,7 @@ function Stock() {
               </button>
             </p>
           )}
+          <CountAll n={rows.length - counted.length} onDone={() => void load()} />
           <div className="inv-tools">
             <input className="adm-input" type="search" value={q} placeholder="Search by name, option, SKU or barcode" aria-label="Search stock" onChange={(e) => setQ(e.target.value)} />
             <select className="adm-input" value={cat} aria-label="Type" onChange={(e) => setCat(e.target.value)}>
@@ -199,11 +223,11 @@ function Stock() {
             onChange={setFilter}
             label="Show"
             options={[
+              { id: "all", label: "Everything", count: rows.length },
               { id: "counted", label: "Counted", count: counted.length },
+              { id: "uncounted", label: "Not counted", count: rows.length - counted.length },
               { id: "low", label: "Low", count: rows.filter(isLow).length },
               { id: "out", label: "Out", count: rows.filter(isOut).length },
-              { id: "uncounted", label: "Not counted", count: rows.length - counted.length },
-              { id: "all", label: "Everything", count: rows.length },
             ]}
           />
           {!shown.length ? (
@@ -257,7 +281,7 @@ function Stock() {
                         </td>
                         <td>
                           <span className="inv-actions">
-                            <button type="button" className="adm-btn" onClick={() => manage(r.p)}>
+                            <button type="button" className="adm-btn" onClick={() => manage(r.p, r.v)}>
                               Add or adjust
                             </button>
                             <button type="button" className="adm-btn" onClick={() => setPricing(r)}>
@@ -284,7 +308,7 @@ function Stock() {
                 Done
               </button>
             </div>
-            <ProductStock product={managing} rules={{ rate: managing.gst_rate ?? shopRate }} onChanged={() => void load()} />
+            <ProductStock key={`${managing.id}-${opt ?? ""}`} product={managing} focus={opt} rules={{ rate: managing.gst_rate ?? shopRate }} onChanged={() => void load()} />
           </div>
         )}
       </Dialog>

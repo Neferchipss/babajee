@@ -22,6 +22,8 @@ function TeamPageOriginal() {
   const [role, setRole] = useState<StaffRole>("accounts");
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState("");
+  // a role picked on a row, waiting for "Change role" (it changes what they can open at once)
+  const [changing, setChanging] = useState<{ id: string; role: StaffRole } | null>(null);
   // accounts kept out of visits and analytics (0046), switched here (0079)
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const manage = can(me?.role ?? null, "team");
@@ -145,10 +147,10 @@ function TeamPageOriginal() {
                   <select
                     className="adm-input"
                     style={{ width: "auto" }}
-                    value={m.role}
+                    value={changing?.id === m.id ? changing.role : m.role}
                     disabled={busy}
                     aria-label={`Role for ${m.name || m.email}`}
-                    onChange={(e) => change(m.email, e.target.value as StaffRole, `${m.name || m.email} is now ${roleLabel(e.target.value)}`)}
+                    onChange={(e) => setChanging(e.target.value === m.role ? null : { id: m.id, role: e.target.value as StaffRole })}
                   >
                     {giveable.map((r) => (
                       <option key={r.id} value={r.id}>
@@ -156,7 +158,25 @@ function TeamPageOriginal() {
                       </option>
                     ))}
                   </select>
-                  {removing === m.id ? (
+                  {changing?.id === m.id ? (
+                    <>
+                      <button
+                        type="button"
+                        className="adm-btn pri"
+                        disabled={busy}
+                        onClick={() => {
+                          const r = changing.role;
+                          setChanging(null);
+                          void change(m.email, r, `${m.name || m.email} is now ${roleLabel(r)}`);
+                        }}
+                      >
+                        Make {roleLabel(changing.role)}
+                      </button>
+                      <button type="button" className="adm-btn" onClick={() => setChanging(null)}>
+                        Keep {roleLabel(m.role)}
+                      </button>
+                    </>
+                  ) : removing === m.id ? (
                     <>
                       <button type="button" className="adm-btn bad" disabled={busy} onClick={() => change(m.email, null, `${m.name || m.email} is off the team`)}>
                         Remove

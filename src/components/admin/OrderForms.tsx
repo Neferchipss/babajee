@@ -62,7 +62,10 @@ export function RefundForm({
   );
   const [ship, setShip] = useState(preset?.everything && !preset.keepDelivery && shipLeft > 0 ? String(shipLeft) : "");
   const [typed, setTyped] = useState<string | null>(null);
-  const [restock, setRestock] = useState(preset?.restock ?? mode === "return");
+  // goods still at the shop (paid or packed, not yet shipped) or coming back
+  // go back on the shelf unless unticked; a refund on goods the customer
+  // keeps doesn't touch stock
+  const [restock, setRestock] = useState(preset?.restock ?? (mode === "return" || o.status === "paid" || o.status === "packed"));
   const [reason, setReason] = useState(preset?.note ?? "");
 
   const itemsValue = items.reduce((n, i) => n + (qty[i.id] ?? 0) * i.unit_price, 0);
@@ -227,30 +230,36 @@ export function RefundForm({
 // ---------------------------------------------------------------- product picker
 
 // gst: the product's own GST bracket, null for the shop's default
-export type Pick = { variant: string; name: string; label: string; price: number; stock: number | null; gst: number | null; cess: number };
+// draft: not published in the shop yet (it can still be sold by hand)
+export type Pick = { variant: string; name: string; label: string; price: number; stock: number | null; gst: number | null; cess: number; draft?: boolean };
 
-let catalogue: Promise<AdminProduct[]> | null = null;
-
-// Type a name, pick an option. The catalogue loads once, on first typing.
-// Unpriced options are offered only when the caller can take a typed price.
-export function ProductPicker({ onPick, unpriced = false, placeholder = "Add a product: type its name" }: { onPick: (p: Pick) => void; unpriced?: boolean; placeholder?: string }) {
+// Type a name, code or barcode, pick an option. The catalogue loads when the
+// form opens (fresh each time, so a product added a minute ago is there);
+// archived products are left out, drafts are marked. Unpriced options are
+// offered only when the caller can take a typed price.
+export function ProductPicker({ onPick, unpriced = false, placeholder = "Add a product: type its name or code" }: { onPick: (p: Pick) => void; unpriced?: boolean; placeholder?: string }) {
   const [find, setFind] = useState("");
   const [products, setProducts] = useState<AdminProduct[] | null>(null);
 
   useEffect(() => {
-    if (!find || products) return;
-    catalogue ??= listProducts();
-    catalogue.then(setProducts).catch(() => (catalogue = null));
-  }, [find, products]);
+    let live = true;
+    listProducts()
+      .then((ps) => live && setProducts(ps.filter((p) => p.status !== "archived")))
+      .catch(() => live && setProducts([]));
+    return () => {
+      live = false;
+    };
+  }, []);
 
   const options = useMemo(() => {
     const w = find.trim().toLowerCase();
     if (!w || !products) return [];
     const out: Pick[] = [];
     for (const p of products) {
-      if (!p.name.toLowerCase().includes(w)) continue;
+      const named = p.name.toLowerCase().includes(w);
       for (const v of p.variants)
-        if (v.price > 0 || unpriced) out.push({ variant: v.id, name: p.name, label: v.label === "Default" ? "" : v.label, price: v.price, stock: v.track_stock ? v.stock_qty : null, gst: p.gst_rate, cess: p.cess_rate ?? 0 });
+        if ((named || `${v.label} ${v.sku ?? ""} ${v.barcode ?? ""}`.toLowerCase().includes(w)) && (v.price > 0 || unpriced))
+          out.push({ variant: v.id, name: p.name, label: v.label === "Default" ? "" : v.label, price: v.price, stock: v.track_stock ? v.stock_qty : null, gst: p.gst_rate, cess: p.cess_rate ?? 0, draft: p.status === "draft" });
       if (out.length >= 8) break;
     }
     return out.slice(0, 8);
@@ -282,6 +291,7 @@ export function ProductPicker({ onPick, unpriced = false, placeholder = "Add a p
                   <span className="adm-muted adm-small">
                     {x.price > 0 ? money(x.price) : "No price"}
                     {x.stock != null && ` · ${x.stock} in stock`}
+                    {x.draft && " · draft, not in the shop"}
                   </span>
                 </button>
               </li>

@@ -9,7 +9,9 @@ import { dealFor } from "@/lib/deal";
 import { errText } from "@/lib/orders-db";
 import { can, useStaff } from "@/lib/staff";
 import { ArEmpty, ArGrid, ArIcon, ArScreen, ArSwitch, ArToolbar, stdMenu, Tick, useArKeys, type ArCol } from "./aronium-kit";
-import { ArHelp, ArInfo } from "./aronium-help";
+import { ArHelp, ArInfo, ArPanel } from "./aronium-help";
+import SaleTool from "@/components/admin/pricing/SaleTool";
+import { endSaleOf } from "@/lib/percent-sale";
 
 // Management • Promotions, as Aronium has it: the offers running in the shop,
 // and a full-screen editor (name, active, start and end, days of the week,
@@ -18,8 +20,11 @@ import { ArHelp, ArInfo } from "./aronium-help";
 // (compare_at, 0028) is above what it sells for shows struck through on the
 // shop with the saving. So the editor's items are options with their MRP;
 // saving sets those MRPs, and taking an item out (or Delete) clears its MRP.
-// The price itself never changes here. Babajee's offers have no name or
-// dates (they run until ended), so those fields show but can't be set.
+// "% off sale" is the one-step way: pick products or a category, type the
+// percentage, and the price drops with the regular price struck through;
+// End sale puts the regular price back. The editor below sets MRPs by hand
+// and never changes the price. Babajee's offers have no name or dates (they
+// run until ended), so those fields show but can't be set.
 type Row = { p: AdminProduct; v: AdminVariant };
 const key = (r: Row) => r.v.id;
 const loose = (p: AdminProduct) => p.variants.filter((v) => !v.unit_variant_id);
@@ -35,6 +40,7 @@ export default function AroniumPromotions() {
   const [editing, setEditing] = useState<{ start: Row[] } | null>(null);
   const [del, setDel] = useState<Row | null>(null);
   const [help, setHelp] = useState(false);
+  const [selling, setSelling] = useState(false);
 
   const load = () =>
     Promise.all([api.listProducts(), api.listCategories()]).then(
@@ -62,11 +68,12 @@ export default function AroniumPromotions() {
   const delSel = may && picked ? () => setDel(picked) : undefined;
   useArKeys({ add, edit: editSel, del: delSel, refresh: () => void load() });
 
-  async function end(r: Row) {
+  // back: the regular price again (undoes a % off sale); keep: the price stays, only the MRP goes
+  async function end(r: Row, back: boolean) {
     try {
-      await api.upsertVariant(r.p.id, { ...r.v, compare_at: null });
+      await api.upsertVariant(r.p.id, { ...r.v, ...(back ? endSaleOf(r.v) : { compare_at: null }) });
       await load();
-      toast(`${label(r)}: offer ended`);
+      toast(back ? `${label(r)}: sale ended, back to ${money(r.v.compare_at ?? r.v.price)}` : `${label(r)}: offer ended, still ${money(r.v.price)}`);
     } catch (e) {
       toastError(e);
     }
@@ -96,15 +103,16 @@ export default function AroniumPromotions() {
       <ArToolbar
         tools={[
           { icon: "refresh", label: "Refresh", onClick: () => void load() },
+          { icon: "percent", label: "% off sale", disabled: !may || !products, onClick: () => setSelling(true), title: may ? "Pick products, type the percentage: the price drops, the regular price shows struck through" : "Only catalogue staff change prices" },
           { icon: "add", label: "Add promotion", disabled: !add, onClick: add },
           { icon: "edit", label: "Edit", disabled: !editSel, onClick: editSel },
-          { icon: "del", label: "Delete", disabled: !delSel, onClick: delSel },
+          { icon: "del", label: "End sale", disabled: !delSel, onClick: delSel },
           { icon: "help", label: "Help", onClick: () => setHelp(true) },
         ]}
       />
       {err && <p className="adm-err">{err}</p>}
       {products && !rows.length ? (
-        <ArEmpty title="No promotions" action={may ? "Create new promotion" : undefined} onAction={add} />
+        <ArEmpty title="No promotions" action={may ? "Start a % off sale" : undefined} onAction={may ? () => setSelling(true) : undefined} />
       ) : (
         <ArGrid cols={cols} rows={rows} keyOf={key} sel={sel} onSel={setSel} onOpen={(r) => may && editRow(r)} menu={menu} />
       )}
@@ -123,6 +131,21 @@ export default function AroniumPromotions() {
         />
       )}
 
+      <ArPanel open={selling} title="% off sale" width="wide" onClose={() => setSelling(false)}>
+        {selling && products && (
+          <SaleTool
+            products={products}
+            cats={cats}
+            aronium
+            onCancel={() => setSelling(false)}
+            onDone={async () => {
+              setSelling(false);
+              await load();
+            }}
+          />
+        )}
+      </ArPanel>
+
       <Dialog open={del !== null} onClose={() => setDel(null)}>
         {del && (
           <form
@@ -132,15 +155,26 @@ export default function AroniumPromotions() {
               e.preventDefault();
               setDel(null);
               setSel(null);
-              void end(del);
+              void end(del, true);
             }}
           >
-            <h2>End this promotion?</h2>
+            <h2>End the sale on {label(del)}?</h2>
             <p className="ara-help">
-              {label(del)} stops showing its MRP of {money(del.v.compare_at ?? 0)} struck through. Its price stays {money(del.v.price)}.
+              End sale puts its regular price of {money(del.v.compare_at ?? 0)} back. Or keep selling at {money(del.v.price)} and only stop showing the MRP struck through.
             </p>
             <div className="ara-btns">
-              <button className="adm-btn bad">Delete</button>
+              <button className="adm-btn bad">End sale: back to {money(del.v.compare_at ?? 0)}</button>
+              <button
+                type="button"
+                className="adm-btn"
+                onClick={() => {
+                  setDel(null);
+                  setSel(null);
+                  void end(del, false);
+                }}
+              >
+                Keep {money(del.v.price)}
+              </button>
               <button type="button" className="adm-btn" onClick={() => setDel(null)}>
                 Cancel
               </button>
@@ -151,7 +185,8 @@ export default function AroniumPromotions() {
 
       <ArHelp open={help} onClose={() => setHelp(false)} title="Promotions">
         <p>An offer in Babajee is a price below the MRP. Give an option a regular price (MRP) above what it sells for, and the shop shows the MRP struck through with the saving.</p>
-        <p>Add promotion opens the editor: pick products on the left, add them with ▶, and type each one&apos;s regular price. Taking an item out, or Delete here, ends its offer. To change what an option sells for, use Price lists.</p>
+        <p>% off sale is the quick way: pick products (or tick a whole category), type the percentage, and Start sale. Each sells for that much less, rounded to the rupee, with its regular price struck through. End sale puts the regular price back.</p>
+        <p>Add promotion opens the editor for setting MRPs by hand: pick products on the left, add them with ▶, and type each one&apos;s regular price; the price itself doesn&apos;t change there.</p>
       </ArHelp>
     </ArScreen>
   );

@@ -8,8 +8,9 @@ import { toast, toastError } from "@/components/admin/Toaster";
 import { Dialog, money, SortTh, StatusPill, useSort, when } from "@/components/admin/ui";
 import { STATUSES } from "@/lib/order-status";
 import { useAuth } from "@/lib/auth";
-import { contactsFor, errText, getSettings, listOrders, updateOrder, type Order, type OrderContact } from "@/lib/orders-db";
-import { BULK, ExportForm, openRequest, TABS, telOf, waiting, waOf, type Step } from "@/components/admin/order/list";
+import { contactsFor, errText, getSettings, LIST_CAP, listOrders, updateOrder, withFound, type Order, type OrderContact } from "@/lib/orders-db";
+import { askedFirst, BULK, ExportForm, openRequest, rememberList, TABS, telOf, useServerSearch, waiting, waOf, type Step } from "@/components/admin/order/list";
+import { bulkSummary, runEach, ShipForm, type BulkResult } from "@/components/admin/order/Ship";
 import AroniumOrders from "@/components/admin/shells/AroniumOrders";
 import { useAdminStyle } from "@/lib/admin-style";
 
@@ -43,10 +44,12 @@ function Orders() {
   const { user } = useAuth();
   // manual payment: the hold time, the methods, and the contacts logged on unpaid orders
   const [hold, setHold] = useState(48);
-  const [methods, setMethods] = useState<string[]>(["UPI", "Bank transfer", "Cash"]);
+  const [methods, setMethods] = useState<string[]>(["UPI", "Card", "Bank transfer", "Cash"]);
   const [contacts, setContacts] = useState<Map<string, OrderContact[]>>(new Map());
   const [paying, setPaying] = useState<Order | null>(null);
   const [logging, setLogging] = useState<Order | null>(null);
+  // shipping from the list: one order's "Ship…", or the ticked ones
+  const [shipping, setShipping] = useState<Order[] | null>(null);
 
   const load = () =>
     listOrders()
@@ -71,19 +74,28 @@ function Orders() {
     if (tab === "all") u.delete("tab");
     else u.set("tab", tab);
     window.history.replaceState(null, "", `${window.location.pathname}${u.size ? `?${u}` : ""}`);
+    rememberList(tab);
   }, [tab]);
 
   const counts = useMemo(() => Object.fromEntries(TABS.map((t) => [t.id, rows?.filter((o) => t.match(o)).length ?? 0])), [rows]);
+  // a search also asks the database, so orders older than the newest 1000 are found
+  const { found, looking } = useServerSearch(q);
+  const all = useMemo(() => withFound(rows, found), [rows, found]);
   const shown = useMemo(() => {
     const t = TABS.find((x) => x.id === tab) ?? TABS[0];
     const s = q.trim().toLowerCase();
-    const list = t.id === "pending" ? [...(rows ?? [])].sort((a, b) => a.created_at.localeCompare(b.created_at)) : (rows ?? []);
+    const list = t.id === "pending" ? [...(all ?? [])].sort((a, b) => a.created_at.localeCompare(b.created_at)) : (all ?? []);
     return list.filter(
       (o) =>
         t.match(o) &&
-        (!s || o.order_number.toLowerCase().includes(s) || o.contact_name.toLowerCase().includes(s) || o.contact_phone.replace(/\D/g, "").includes(s.replace(/\D/g, "") || "§") || o.contact_email.toLowerCase().includes(s)),
+        (!s ||
+          o.order_number.toLowerCase().includes(s) ||
+          o.contact_name.toLowerCase().includes(s) ||
+          o.contact_phone.replace(/\D/g, "").includes(s.replace(/\D/g, "") || "§") ||
+          o.contact_email.toLowerCase().includes(s) ||
+          (o.invoice_number ?? "").toLowerCase().includes(s)),
     );
-  }, [rows, tab, q]);
+  }, [all, tab, q]);
 
   const { sorted, sort, toggle: sortBy } = useSort(shown, {
     order: { get: (o) => Number(o.order_number.replace(/\D/g, "")) || o.order_number },
@@ -99,7 +111,7 @@ function Orders() {
   const [moving, setMoving] = useState("");
   // the row's own next step, without opening the order
   async function step(o: Order, s: Step) {
-    if (s.to === "ship") return router.push(`/admin/orders/view?id=${o.id}&step=shipped`);
+    if (s.to === "ship") return setShipping([o]);
     if (s.to === "open") return router.push(`/admin/orders/view?id=${o.id}`);
     if (s.to === "paid") return setPaying(o);
     setMoving(o.id);
@@ -112,20 +124,33 @@ function Orders() {
     }
     setMoving("");
   }
+  // one at a time; an order with an open customer request is left for its
+  // review, and any that fail are named
+  function report(r: BulkResult, did: string) {
+    const { text, bad } = bulkSummary(r, did);
+    if (bad) {
+      setErr(text);
+      toastError(new Error(text));
+    } else {
+      setErr("");
+      toast(text);
+    }
+  }
   async function bulk() {
     if (!bulkTo) return;
+    const list = (all ?? []).filter((o) => picked.has(o.id));
+    if (bulkTo === "shipped") {
+      const skip = list.filter((o) => askedFirst(o));
+      if (skip.length) toast(`Left alone: ${skip.map((o) => o.order_number).join(", ")} (customer request open)`);
+      const go = list.filter((o) => !askedFirst(o));
+      return go.length ? setShipping(go) : undefined;
+    }
     setBusy(true);
     setErr("");
-    try {
-      const n = picked.size;
-      for (const id of picked) await updateOrder(id, bulkTo);
-      setPicked(new Set());
-      await load();
-      toast(`${n} order${n === 1 ? "" : "s"} marked as ${bulkTo}`);
-    } catch (e) {
-      setErr(errText(e));
-      toastError(e);
-    }
+    const r = await runEach(list, (o) => updateOrder(o.id, bulkTo), askedFirst);
+    setPicked(new Set(r.failed.map((x) => x.o.id)));
+    await load();
+    report(r, `marked as ${bulkTo}`);
     setBusy(false);
   }
 
@@ -148,10 +173,11 @@ function Orders() {
       </header>
       {err && <p className="adm-err">{err}</p>}
 
-      {/* phones: the tabs (a wide screen has them in the sidebar) */}
-      <div className="adm-chips adm-only-narrow" role="tablist" style={{ marginBottom: 12 }}>
+      {/* the tabs: on a wide screen the sidebar has most of them, so only
+          the ones it hasn't (Counter sales, Carts) show here */}
+      <div className="adm-chips" role="tablist" style={{ marginBottom: 12 }}>
         {TABS.map((t) => (
-          <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={`adm-chip ${tab === t.id ? "is-on" : ""}`} onClick={() => (setTab(t.id), setPicked(new Set()))}>
+          <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={`adm-chip ${tab === t.id ? "is-on" : ""} ${t.id === "counter" ? "" : "adm-only-narrow"}`} onClick={() => (setTab(t.id), setPicked(new Set()))}>
             {t.label}
             {t.id !== "all" && counts[t.id] > 0 && <b>{counts[t.id]}</b>}
           </button>
@@ -163,16 +189,19 @@ function Orders() {
       </div>
 
       <div className="adm-toolbar">
-        <input className="adm-input" type="search" placeholder="Search by order number, name, phone or email" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search orders" />
+        <input className="adm-input" type="search" placeholder="Search by order number, name, phone, email or invoice" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search orders" />
         {bulkTo && picked.size > 0 && (
           <button type="button" className="adm-btn pri" disabled={busy} onClick={bulk}>
-            {busy ? "Saving" : `Mark ${picked.size} as ${bulkTo}`}
+            {busy ? "Saving" : bulkTo === "shipped" ? `Ship ${picked.size}…` : `Mark ${picked.size} as ${bulkTo}`}
           </button>
         )}
         {picked.size > 0 && (
           <>
             <Link href={`/admin/orders/print?ids=${[...picked].join(",")}&doc=invoice`} className="adm-btn" target="_blank">
               Invoices ({picked.size})
+            </Link>
+            <Link href={`/admin/orders/print?ids=${[...picked].join(",")}&doc=slip`} className="adm-btn" target="_blank">
+              Packing slips ({picked.size})
             </Link>
           </>
         )}
@@ -199,6 +228,20 @@ function Orders() {
         )}
       </Dialog>
 
+      <Dialog open={shipping !== null} onClose={() => setShipping(null)}>
+        {shipping && (
+          <ShipForm
+            orders={shipping}
+            onCancel={() => setShipping(null)}
+            onDone={(r) => {
+              setShipping(null);
+              setPicked(new Set(r.failed.map((x) => x.o.id)));
+              report(r, "shipped");
+              void load();
+            }}
+          />
+        )}
+      </Dialog>
       <Dialog open={paying !== null} onClose={() => setPaying(null)}>
         {paying && (
           <MarkPaidForm
@@ -230,12 +273,14 @@ function Orders() {
 
       <div className="adm-card adm-tablecard">
         {rows && shown.length === 0 ? (
-          <p className="adm-empty">{rows.length === 0 ? "No orders yet. They appear here the moment a customer checks out." : "No orders match."}</p>
+          <p className="adm-empty">{rows.length === 0 ? "No orders yet. They appear here the moment a customer checks out." : looking ? "Searching all orders…" : "No orders match."}</p>
         ) : (
           <table className="adm-table ord-table">
             <thead>
               <tr>
-                {bulkTo && <th aria-label="Select" />}
+                <th aria-label="Select" data-hide-sm>
+                  <input type="checkbox" aria-label="Tick all" checked={sorted.length > 0 && sorted.every((o) => picked.has(o.id))} onChange={() => setPicked(sorted.every((o) => picked.has(o.id)) ? new Set() : new Set(sorted.map((o) => o.id)))} />
+                </th>
                 <SortTh k="order" label="Order" sort={sort} onSort={sortBy} />
                 <SortTh k="date" label="Date" sort={sort} onSort={sortBy} />
                 <SortTh k="customer" label="Customer" sort={sort} onSort={sortBy} />
@@ -251,11 +296,9 @@ function Orders() {
                 const href = `/admin/orders/view?id=${o.id}`;
                 return (
                   <tr key={o.id} data-href onClick={(e) => !(e.target as HTMLElement).closest("input,a,button") && router.push(href)}>
-                    {bulkTo && (
-                      <td data-hide-sm>
-                        <input type="checkbox" aria-label={`Select ${o.order_number}`} checked={picked.has(o.id)} onChange={() => toggle(o.id)} />
-                      </td>
-                    )}
+                    <td data-hide-sm>
+                      <input type="checkbox" aria-label={`Select ${o.order_number}`} checked={picked.has(o.id)} onChange={() => toggle(o.id)} />
+                    </td>
                     <td className="c-num">
                       <Link href={href} className="row-link">
                         {o.order_number}
@@ -334,6 +377,11 @@ function Orders() {
           </table>
         )}
       </div>
+      {rows && rows.length >= LIST_CAP && !q.trim() && (
+        <p className="adm-muted adm-small" style={{ marginTop: 8 }}>
+          Showing the newest {LIST_CAP} orders. Search finds older ones by number, name, phone, email or invoice.
+        </p>
+      )}
     </div>
   );
 }

@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { when } from "@/components/admin/ui";
 import { formatPrice } from "@/lib/currency";
 import { dayLabel } from "@/lib/dates";
+import { isAdminDemo } from "@/lib/admin-api";
 import { errText } from "@/lib/orders-db";
 import { getReceipt, voidReceipt, type Receipt } from "@/lib/stock-in/db";
 import "@/components/admin/stock/stockin.css";
@@ -24,9 +25,17 @@ export default function BillPage() {
   );
 }
 
-// the Aronium-style design shows the bill as Aronium's Purchase document
+// the Aronium-style design shows the bill as Aronium's Purchase document.
+// No bill id (an old link): the bills list, in either design, not "Bill not found".
 function BillByStyle() {
-  return useAdminStyle() === "aronium" ? <AroniumPurchaseBill /> : <BillOriginal />;
+  const style = useAdminStyle();
+  const id = useSearchParams().get("id");
+  const router = useRouter();
+  useEffect(() => {
+    if (!id) router.replace(`/admin/inventory/purchases${isAdminDemo() ? "?demo=1" : ""}`);
+  }, [id, router]);
+  if (!id) return <p className="adm-muted">Opening Purchases.</p>;
+  return style === "aronium" ? <AroniumPurchaseBill /> : <BillOriginal />;
 }
 
 function BillOriginal() {
@@ -65,7 +74,13 @@ function BillOriginal() {
       ← Purchases
     </Link>
   );
-  if (r === undefined && id) return <div>{back}<p className="adm-muted">Loading.</p></div>;
+  if (r === undefined && id)
+    return (
+      <div>
+        {back}
+        <p className="adm-muted">Loading.</p>
+      </div>
+    );
   if (!r)
     return (
       <div>
@@ -116,7 +131,10 @@ function BillOriginal() {
           <dl style={{ margin: 0, display: "grid", gap: 6 }}>
             <div>
               <dt className="adm-muted adm-small">Supplier</dt>
-              <dd style={{ margin: 0 }}>{r.supplier || "No supplier"}{r.supplier_gstin ? ` · ${r.supplier_gstin}` : ""}</dd>
+              <dd style={{ margin: 0 }}>
+                {r.supplier || "No supplier"}
+                {r.supplier_gstin ? ` · ${r.supplier_gstin}` : ""}
+              </dd>
             </div>
             <div>
               <dt className="adm-muted adm-small">Bill date</dt>
@@ -151,7 +169,8 @@ function BillOriginal() {
                       {l.option ? `, ${l.option}` : ""}
                       {!l.claimable && (
                         <small className="adm-muted" style={{ display: "block" }}>
-                          {r.kind === "opening" ? "Opening stock: " : r.kind === "quick" ? "No supplier bill: " : !r.supplier_gstin ? "Supplier has no GSTIN: " : ""}GST can&apos;t be claimed
+                          {r.kind === "opening" ? "Opening stock: " : r.kind === "quick" ? "No supplier bill: " : !r.supplier_gstin ? "Supplier has no GSTIN: " : ""}
+                          GST can&apos;t be claimed
                         </small>
                       )}
                     </td>
@@ -168,7 +187,9 @@ function BillOriginal() {
 
         <section className={`sti-totals ${void_ ? "sti-struck" : ""}`}>
           <div>
-            <span>Before GST ({items} item{items === 1 ? "" : "s"})</span>
+            <span>
+              Before GST ({items} item{items === 1 ? "" : "s"})
+            </span>
             <b>{money(taxable)}</b>
           </div>
           <div>
@@ -206,7 +227,9 @@ function BillOriginal() {
           (asking ? (
             <div className="sti-confirm" role="alertdialog" aria-label="Void bill">
               <p className="sti-voidnote">Void this bill? Its stock will be reversed.</p>
-              <p className="adm-small">The {items} item{items === 1 ? "" : "s"} on it are taken back out of stock, and its GST stops counting. The bill stays here, marked as voided.</p>
+              <p className="adm-small">
+                The {items} item{items === 1 ? "" : "s"} on it are taken back out of stock, and its GST stops counting. The bill stays here, marked as voided.
+              </p>
               <div className="adm-actions">
                 <button type="button" className="adm-btn bad" disabled={busy} onClick={doVoid}>
                   {busy ? "Voiding" : "Yes, void it"}
@@ -217,11 +240,25 @@ function BillOriginal() {
               </div>
             </div>
           ) : (
-            <div className="adm-actions">
-              <button type="button" className="adm-btn bad" onClick={() => setAsking(true)}>
-                Void bill
-              </button>
-            </div>
+            <>
+              <div className="adm-actions">
+                {r.kind !== "quick" && (
+                  <Link
+                    className="adm-btn"
+                    href={`/admin/inventory/purchases?fix=${r.id}${isAdminDemo() ? "&demo=1" : ""}`}
+                    title="Opens it with the same lines to change; posting voids this one and posts the corrected one"
+                  >
+                    Correct {r.kind === "opening" ? "it" : "bill"}
+                  </Link>
+                )}
+                <button type="button" className="adm-btn bad" onClick={() => setAsking(true)}>
+                  Void bill
+                </button>
+              </div>
+              {r.kind !== "quick" && (
+                <p className="adm-muted adm-small">A posted bill can&apos;t be edited in place. Correct opens it with the same lines; posting it voids this one and posts the corrected one.</p>
+              )}
+            </>
           ))}
       </div>
     </div>
@@ -232,7 +269,11 @@ function BillOriginal() {
 // belongs to that 2B month), and when it was paid (ITC on a bill unpaid 180
 // days after its date is reversed).
 function BillTicks({ id, billDate }: { id: string; billDate: string }) {
-  type F = { in_2b: boolean; in_2b_month: string | null; paid_on: string | null };
+  type F = {
+    in_2b: boolean;
+    in_2b_month: string | null;
+    paid_on: string | null;
+  };
   const [f, setF] = useState<F | null>(null);
   const [paid, setPaid] = useState("");
   const [busy, setBusy] = useState(false);
@@ -267,7 +308,18 @@ function BillTicks({ id, billDate }: { id: string; billDate: string }) {
     <section className="adm-card sti-ticks">
       <h2>For the GST return</h2>
       <label className="sti-tick">
-        <input type="checkbox" checked={f.in_2b} disabled={busy} onChange={(e) => save({ ...f, in_2b: e.target.checked, in_2b_month: e.target.checked ? `${month}-01` : null })} />
+        <input
+          type="checkbox"
+          checked={f.in_2b}
+          disabled={busy}
+          onChange={(e) =>
+            save({
+              ...f,
+              in_2b: e.target.checked,
+              in_2b_month: e.target.checked ? `${month}-01` : null,
+            })
+          }
+        />
         <span>
           Appears in GSTR-2B
           <small>Tick once the supplier&apos;s filing shows this bill. Only ticked bills count as input tax credit.</small>
@@ -282,7 +334,15 @@ function BillTicks({ id, billDate }: { id: string; billDate: string }) {
       )}
       <label className="adm-label">
         Paid to supplier on
-        <input className="adm-input" type="date" min={billDate} value={paid} disabled={busy} onChange={(e) => setPaid(e.target.value)} onBlur={() => paid !== (f.paid_on ?? "") && save({ ...f, paid_on: paid || null })} />
+        <input
+          className="adm-input"
+          type="date"
+          min={billDate}
+          value={paid}
+          disabled={busy}
+          onChange={(e) => setPaid(e.target.value)}
+          onBlur={() => paid !== (f.paid_on ?? "") && save({ ...f, paid_on: paid || null })}
+        />
         <small className="adm-muted adm-small">ITC on a bill still unpaid 180 days after its date has to be reversed.</small>
       </label>
     </section>

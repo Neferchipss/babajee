@@ -1,7 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
-import { useRange } from "@/components/admin/RangePicker";
+import { lastMonth, useReturnData } from "@/lib/gst-returns-check";
 import { isoDay } from "@/lib/dates";
 import { errText } from "@/lib/orders-db";
 import { getReceipt, listReceipts } from "@/lib/stock-in/db";
@@ -43,30 +44,26 @@ function save(blob: Blob, name: string) {
   a.click();
   URL.revokeObjectURL(a.href);
 }
-// the first and last day of last month
-function lastMonth() {
-  const d = new Date();
-  const first = new Date(d.getFullYear(), d.getMonth() - 1, 1);
-  const last = new Date(d.getFullYear(), d.getMonth(), 0);
-  const iso = (x: Date) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
-  return { from: iso(first), to: iso(last) };
-}
+// a fix link in the Aronium design: settings open under My company › Shop settings
+const fixHref = (href: string) => (href.startsWith("/admin/settings?") ? href.replace("?", "?view=shop&") : href);
 
 export default function AroniumTaxReturns() {
-  const [range, setRange] = useRange("month");
+  // the month you file: last month
+  const [range, setRange] = useState<{ id: string; from: string; to: string }>(() => ({ id: "custom", ...lastMonth() }));
   const [kind, setKind] = useState<Kind>("returns");
   const [making, setMaking] = useState<"" | Kind>("");
   const [err, setErr] = useState("");
-  const [warn, setWarn] = useState<string[]>([]);
   const [help, setHelp] = useState(false);
+  const [tick, setTick] = useState(0);
+  // the checks, worked out as soon as the period is picked (before any download)
+  const check = useReturnData(range.from, range.to, tick);
 
   async function returns(which: "returns" | "registers") {
     setMaking(which);
     setErr("");
     try {
       const m = await import("@/lib/gst-returns-load");
-      const d = await m.loadReturns(range.from, range.to);
-      setWarn(d.warnings);
+      const d = check.data ?? (await m.loadReturns(range.from, range.to));
       save(which === "returns" ? m.returnsZip(d, range.from, range.to) : m.registersZip(d, range.from, range.to), `babajee-${which === "returns" ? "gst-returns" : "tally-registers"}-${range.from}-to-${range.to}.zip`);
     } catch (e) {
       setErr(errText(e));
@@ -90,7 +87,8 @@ export default function AroniumTaxReturns() {
   }
   const make = (k: Kind) => (k === "purchases" ? purchases() : returns(k));
   const one = LIST.find((r) => r.id === kind)!;
-  const period = range.id === "month" ? "month" : range.from === lastMonth().from && range.to === lastMonth().to ? "last" : "custom";
+  const thisMonth = range.from === isoDay(0).slice(0, 8) + "01" && range.to === isoDay(0);
+  const period = thisMonth ? "month" : range.from === lastMonth().from && range.to === lastMonth().to ? "last" : "custom";
 
   return (
     <ArScreen className="ars-rep arc">
@@ -103,15 +101,32 @@ export default function AroniumTaxReturns() {
             </button>
           </div>
           {err && <p className="adm-err">{err}</p>}
-          {warn.length > 0 && (
+          {check.checking ? (
+            <ArInfo>Checking {range.from} to {range.to} before filing…</ArInfo>
+          ) : check.err ? (
+            <ArInfo tone="warn">{check.err}</ArInfo>
+          ) : check.data?.checks.length ? (
             <ArInfo tone="warn">
               <b>Check before filing</b>
               <ul>
-                {warn.map((w) => (
-                  <li key={w}>{w}</li>
+                {check.data.checks.map((w) => (
+                  <li key={w.text}>
+                    {w.text}
+                    {w.fix && (
+                      <>
+                        {" "}
+                        <Link href={fixHref(w.fix.href)}>{w.fix.label} →</Link>
+                      </>
+                    )}
+                  </li>
                 ))}
               </ul>
+              <button type="button" className="arc-btn" onClick={() => setTick((t) => t + 1)}>
+                Check again
+              </button>
             </ArInfo>
+          ) : (
+            <ArInfo>Nothing to fix for this period. Ready to download.</ArInfo>
           )}
           {["GST", "Tally", "Purchase"].map((g) => (
             <div key={g} className="ars-rep-group">
@@ -149,8 +164,8 @@ export default function AroniumTaxReturns() {
                 else if (e.target.value === "last") setRange({ id: "custom", ...lastMonth() });
               }}
             >
-              <option value="month">This month</option>
               <option value="last">Last month</option>
+              <option value="month">This month so far</option>
               <option value="custom" disabled={period !== "custom"}>
                 Custom
               </option>
@@ -174,9 +189,9 @@ export default function AroniumTaxReturns() {
       </div>
 
       <ArHelp open={help} onClose={() => setHelp(false)} title="Tax returns">
-        <p>Pick the month, download, and hand it to the CA.</p>
+        <p>It starts on last month, the one you file. Pick another month if you need to, check the list at the top, download, and hand it to the CA.</p>
         <p>GST returns: the GSTR-1 tables and a GSTR-3B summary. Tally registers: the sales and purchase registers, ready to import into Tally. Purchases: one row per line on each posted stock entry, with its GST split and whether the credit can be claimed.</p>
-        <p>If anything needs checking first (a missing HSN code, a bill without a GSTIN), it shows at the top after the download.</p>
+        <p>Anything to check first (a missing HSN code, orders without an invoice, bills not in GSTR-2B) shows at the top as soon as the period is picked, with a link to where it is fixed.</p>
       </ArHelp>
     </ArScreen>
   );

@@ -7,10 +7,11 @@ import { PreviewLayer } from "@/components/admin/print/ArPrintPreview";
 import { invoiceSrc, printFrame } from "@/components/admin/print/printing";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { Dialog, money, SortTh, StatusPill, useSort, when } from "@/components/admin/ui";
-import { BULK, ExportForm, openRequest, TABS, telOf, waiting, waOf, type Step } from "@/components/admin/order/list";
+import { askedFirst, BULK, ExportForm, openRequest, rememberList, TABS, telOf, useServerSearch, waiting, waOf, type Step } from "@/components/admin/order/list";
+import { bulkSummary, runEach, ShipForm, type BulkResult } from "@/components/admin/order/Ship";
 import { useAuth } from "@/lib/auth";
 import { STATUSES } from "@/lib/order-status";
-import { contactsFor, errText, getSettings, listOrders, updateOrder, type Order, type OrderContact } from "@/lib/orders-db";
+import { contactsFor, errText, getSettings, LIST_CAP, listOrders, updateOrder, withFound, type Order, type OrderContact } from "@/lib/orders-db";
 import { ArSection, ArToolbar, menuOf, useArKeys, useArMenu, type ArMenuItem } from "./aronium-kit";
 import "./aronium-screens-a.css";
 
@@ -21,7 +22,9 @@ import "./aronium-screens-a.css";
 // (or Open) to open the order. The kinds of work are the same as the
 // ordinary Orders page's tabs, and the menu's Orders pages switch them here.
 const istDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-const ICON: Record<string, string> = { paid: "paid", packed: "box", ship: "truck", delivered: "paid", open: "open" };
+const ICON: Record<string, string> = { paid: "paid", packed: "box", shipped: "truck", ship: "truck", delivered: "paid", open: "open" };
+// a customer's open cancel or return request comes before the order's next step
+const REVIEW: Step = { label: "Review request", to: "open", done: "" };
 
 export default function AroniumOrders() {
   const params = useSearchParams();
@@ -29,7 +32,7 @@ export default function AroniumOrders() {
   const [rows, setRows] = useState<Order[] | null>(null);
   const [err, setErr] = useState("");
   const [hold, setHold] = useState(48);
-  const [methods, setMethods] = useState<string[]>(["UPI", "Bank transfer", "Cash"]);
+  const [methods, setMethods] = useState<string[]>(["UPI", "Card", "Bank transfer", "Cash"]);
 
   // the filter panel
   const [type, setType] = useState(params.get("tab") ?? "all");
@@ -49,6 +52,8 @@ export default function AroniumOrders() {
   const { user } = useAuth();
   const [contacts, setContacts] = useState<Map<string, OrderContact[]>>(new Map());
   const [logging, setLogging] = useState<Order | null>(null);
+  // shipping over the list: one order's Ship, or the ticked ones
+  const [shipping, setShipping] = useState<Order[] | null>(null);
 
   const load = () =>
     listOrders()
@@ -81,14 +86,19 @@ export default function AroniumOrders() {
     if (type === "all") u.delete("tab");
     else u.set("tab", type);
     window.history.replaceState(null, "", `${window.location.pathname}${u.size ? `?${u}` : ""}`);
+    rememberList(type);
   }, [type]);
 
   const kind = TABS.find((t) => t.id === type) ?? TABS[0];
+  // the customer or number typed is also looked up in the database, so
+  // orders older than the newest 1000 are found
+  const { found } = useServerSearch(number.trim() || customer.trim());
+  const all = useMemo(() => withFound(rows, found), [rows, found]);
   const shown = useMemo(() => {
     const p = product.trim().toLowerCase();
     const c = customer.trim().toLowerCase();
     const n = number.trim().toLowerCase();
-    return (rows ?? []).filter((o) => {
+    return (all ?? []).filter((o) => {
       if (!kind.match(o)) return false;
       if (paid === "paid" && o.paid_total == null) return false;
       if (paid === "unpaid" && o.paid_total != null) return false;
@@ -100,7 +110,7 @@ export default function AroniumOrders() {
       if (to && d > to) return false;
       return true;
     });
-  }, [rows, kind, product, customer, paid, number, from, to]);
+  }, [all, kind, product, customer, paid, number, from, to]);
 
   const { sorted, sort, toggle: sortBy } = useSort(shown, {
     number: { get: (o) => Number(o.order_number.replace(/\D/g, "")) || o.order_number },
@@ -112,15 +122,17 @@ export default function AroniumOrders() {
     total: { get: (o) => o.total },
   });
 
-  const picked = rows?.find((o) => o.id === sel) ?? null;
-  // the step that moves the selected order on: from its kind of work if one
-  // is chosen, otherwise from its own status
-  const stepFor = (o: Order): Step | undefined => (kind.step && kind.match(o) ? kind.step : TABS.find((t) => t.id !== "all" && t.step && t.match(o) && !["requests", "problems"].includes(t.id))?.step);
+  const picked = all?.find((o) => o.id === sel) ?? null;
+  // the step that moves the selected order on: a customer's open request
+  // first (as the ordinary list's Review), then its kind of work if one is
+  // chosen, otherwise its own status
+  const stepFor = (o: Order): Step | undefined =>
+    openRequest(o) ? REVIEW : kind.step && kind.match(o) ? kind.step : TABS.find((t) => t.id !== "all" && t.step && t.match(o) && !["requests", "problems"].includes(t.id))?.step;
   const step = picked ? stepFor(picked) : undefined;
   const bulkTo = BULK[type];
 
   async function move(o: Order, s: Step) {
-    if (s.to === "ship") return router.push(`/admin/orders/view?id=${o.id}&step=shipped`);
+    if (s.to === "ship") return setShipping([o]);
     if (s.to === "open") return router.push(`/admin/orders/view?id=${o.id}`);
     if (s.to === "paid") return setPaying(o);
     setBusy(true);
@@ -133,18 +145,32 @@ export default function AroniumOrders() {
     }
     setBusy(false);
   }
+  // one at a time; an order with an open customer request is left for its
+  // review, and any that fail are named
+  function report(r: BulkResult, did: string) {
+    const { text, bad } = bulkSummary(r, did);
+    if (bad) {
+      setErr(text);
+      toastError(new Error(text));
+    } else {
+      setErr("");
+      toast(text);
+    }
+  }
   async function bulk() {
     if (!bulkTo) return;
-    setBusy(true);
-    try {
-      const n = ticked.size;
-      for (const id of ticked) await updateOrder(id, bulkTo);
-      setTicked(new Set());
-      await load();
-      toast(`${n} order${n === 1 ? "" : "s"} marked as ${bulkTo}`);
-    } catch (e) {
-      toastError(e);
+    const list = (all ?? []).filter((o) => ticked.has(o.id));
+    if (bulkTo === "shipped") {
+      const skip = list.filter((o) => askedFirst(o));
+      if (skip.length) toast(`Left alone: ${skip.map((o) => o.order_number).join(", ")} (customer request open)`);
+      const go = list.filter((o) => !askedFirst(o));
+      return go.length ? setShipping(go) : undefined;
     }
+    setBusy(true);
+    const r = await runEach(list, (o) => updateOrder(o.id, bulkTo), askedFirst);
+    setTicked(new Set(r.failed.map((x) => x.o.id)));
+    await load();
+    report(r, `marked as ${bulkTo}`);
     setBusy(false);
   }
   const clear = () => {
@@ -173,7 +199,7 @@ export default function AroniumOrders() {
   // Print and Save as PDF send the GST invoice straight to the print window;
   // Print preview shows it first, in Aronium's preview
   const [preview, setPreview] = useState<{ title: string; src: string } | null>(null);
-  const printDoc = (ids: string[]) => ids.length && printFrame(invoiceSrc(ids), ".prt-page", (m) => toastError(new Error(m)));
+  const printDoc = (ids: string[], doc: "invoice" | "slip" = "invoice") => ids.length && printFrame(invoiceSrc(ids, doc), ".prt-page", (m) => toastError(new Error(m)));
   // Aronium's Documents menu (Add | Edit | Print, Print preview, Save as PDF |
   // Delete | Refresh), with Babajee's groups in between: the order's next step,
   // reaching an unpaid order's customer (as the ordinary page's Payment
@@ -191,6 +217,7 @@ export default function AroniumOrders() {
         { label: "Print", key: "Ctrl+P", disabled: !o, onClick: () => o && printDoc(ticked.has(o.id) ? [...ticked] : [o.id]) },
         { label: "Print preview", key: "Ctrl+F2", disabled: !o, onClick: () => o && setPreview({ title: o.order_number, src: invoiceSrc([o.id]) }) },
         { label: "Save as PDF", disabled: !o, onClick: () => o && printDoc(ticked.has(o.id) ? [...ticked] : [o.id]) },
+        { label: "Packing slip", disabled: !o, onClick: () => o && printDoc(ticked.has(o.id) ? [...ticked] : [o.id], "slip") },
       ],
       unpaid && o
         ? [
@@ -221,9 +248,10 @@ export default function AroniumOrders() {
           { icon: "add", label: "Add", href: "/admin/orders/new", title: "New order" },
           { icon: "open", label: "Open", disabled: !picked, onClick: () => picked && router.push(`/admin/orders/view?id=${picked.id}`) },
           bulkTo && ticked.size > 0
-            ? { icon: ICON[bulkTo] ?? "paid", label: `Mark ${ticked.size} ${bulkTo}`, disabled: busy, onClick: bulk }
+            ? { icon: ICON[bulkTo] ?? "paid", label: bulkTo === "shipped" ? `Ship ${ticked.size}` : `Mark ${ticked.size} ${bulkTo}`, disabled: busy, onClick: bulk }
             : { icon: step ? (ICON[step.to] ?? "paid") : "paid", label: step?.label.replace("…", "") ?? "Next step", disabled: !picked || !step || busy, onClick: () => picked && step && move(picked, step) },
           { icon: "print", label: "Print", disabled: !printIds.length, onClick: () => printDoc(printIds), title: "Print the GST invoice of the ticked orders, or the selected one" },
+          { icon: "print", label: "Packing slip", disabled: !printIds.length, onClick: () => printDoc(printIds, "slip"), title: "Items, quantities and the ship-to address, no prices: for the ticked orders, or the selected one" },
           { icon: "excel", label: "Excel", disabled: !shown.length, onClick: () => setExporting(true) },
           { icon: "refresh", label: "Refresh", onClick: () => void load() },
           { icon: "list", label: "Carts", href: "/admin/orders/carts", title: "Carts not checked out yet" },
@@ -373,6 +401,9 @@ export default function AroniumOrders() {
         </table>
         {rows && !shown.length && <p className="aro-none">{rows.length ? "No orders match the filter." : "No orders yet."}</p>}
       </div>
+      {rows && rows.length >= LIST_CAP && !number.trim() && !customer.trim() && (
+        <p className="arx-sub">Showing the newest {LIST_CAP} orders. Customer or Order number finds older ones too.</p>
+      )}
 
       <div className="aro-split" aria-hidden="true">
         •••
@@ -420,6 +451,20 @@ export default function AroniumOrders() {
             onDone={() => {
               toast(`Logged on ${logging.order_number}`);
               setLogging(null);
+              void load();
+            }}
+          />
+        )}
+      </Dialog>
+      <Dialog open={shipping !== null} onClose={() => setShipping(null)}>
+        {shipping && (
+          <ShipForm
+            orders={shipping}
+            onCancel={() => setShipping(null)}
+            onDone={(r) => {
+              setShipping(null);
+              setTicked(new Set(r.failed.map((x) => x.o.id)));
+              report(r, "shipped");
               void load();
             }}
           />

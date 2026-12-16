@@ -1,9 +1,12 @@
 "use client";
 
 import AroniumTaxRates from "@/components/admin/shells/AroniumTaxRates";
+import { LegacyTaxRates } from "@/components/admin/pricing/legacy";
+import { useAdminStyle } from "@/lib/admin-style";
 
-// Aronium's Management screen of the same name, made for the Aronium-style
-// design (components/admin/shells/AroniumTaxRates.tsx). It opens in any design.
-export default function TaxRatesPage() {
-  return <AroniumTaxRates />;
+// Aronium's Management screen of the same name in the Aronium-style design
+// (components/admin/shells/AroniumTaxRates.tsx); a Legacy page with the same data
+// and rules in Legacy (components/admin/pricing/legacy.tsx).
+export default function Page() {
+  return useAdminStyle() === "aronium" ? <AroniumTaxRates /> : <LegacyTaxRates />;
 }

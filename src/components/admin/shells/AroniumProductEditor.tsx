@@ -14,7 +14,6 @@
 // tooltip saying why.
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Dialog } from "@/components/admin/ui";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { AddPhotos, PhotoGroup } from "@/components/admin/editor/Photos";
 import { BoxSetup, BoxesBlock } from "@/components/admin/editor/Boxes";
@@ -22,7 +21,9 @@ import { BundleBlock } from "@/components/admin/editor/Bundle";
 import { SHOWN_BRACKETS, type Rules } from "@/components/admin/editor/Pricing";
 import { StockHistory, TYPE_HINTS } from "@/components/admin/editor/Details";
 import { useBoxes, usePhotoManager } from "@/components/admin/editor/useProductParts";
-import type { Api } from "@/components/admin/editor/ProductBasics";
+import { blockedText, publishCheck, warnText, type Api } from "@/components/admin/editor/ProductBasics";
+import CollectionChips from "@/components/admin/product/CollectionChips";
+import { photosFor } from "@/lib/product-photos";
 import { isAdminDemo } from "@/lib/admin-api";
 import type { AdminCategory, AdminProduct, AdminVariant, Spec, SubGroup, Subcategory } from "@/lib/admin-data";
 import { BRAND_NAMES, brandOf } from "@/lib/brand";
@@ -270,8 +271,8 @@ function EditEditor({ product, categories, api, onChanged, onClose, nav, catalog
   return <Body key={product.id} {...{ product, categories, api, onClose, nav, catalogue, tab, setTab, costs, shop, run, reload, photos, boxes }} />;
 }
 
-// New product: only Aronium's five tabs (photos, boxes and the rest need the
-// product to exist); nothing touches the database until Save
+// New product: Aronium's tabs and Options; photos are held here and uploaded
+// once it's made. Nothing touches the database until Add to shop / Save as draft.
 function NewEditor({ product: blank, categories, api, onClose, catalogue = [], create }: Props & { create: NonNullable<Props["create"]> }) {
   // the blank as first given: the parent makes a new one every render
   const [product] = useState(blank);
@@ -313,7 +314,12 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
   const set = (patch: Partial<Draft>) => setD((x) => ({ ...x, ...patch }));
   const setOpt = (key: string, patch: Partial<Opt>) => setD((x) => ({ ...x, options: x.options.map((o) => (o.key === key ? { ...o, ...patch } : o)) }));
   const [busy, setBusy] = useState(false);
-  const [taxing, setTaxing] = useState(false);
+  // a new product's photos, held until it's made
+  const [pending, setPending] = useState<{ file: File; url: string }[]>([]);
+  // the name is only marked once it has been typed in and emptied
+  const [touched, setTouched] = useState(false);
+  const holdFiles = (files: File[]) => setPending((x) => [...x, ...files.filter((f) => f.type.startsWith("image/")).map((file) => ({ file, url: URL.createObjectURL(file) }))]);
+  const addPhotos = (files: File[]) => (photos ? void photos.addFiles(files, null) : holdFiles(files));
   const live = d.options.filter((o) => !o.remove);
   const many = live.length > 1;
   const [optKey, setOptKey] = useState(live[0]?.key ?? "");
@@ -353,10 +359,23 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
     return "";
   }
 
-  async function save() {
+  // the one publish rule: a name and a price to go on the shop; a photo and an HSN code recommended
+  const photoCount = product.images.length + pending.length + photosFor(product.slug).length;
+  const ruleOf = (x: Draft) => publishCheck({ name: x.name, prices: x.options.filter((o) => !o.remove).map((o) => Number(o.price) || 0), photos: photoCount, hsn: x.hsn });
+
+  // Save; a new product's Add to shop / Save as draft pick its status
+  const save = (goLive?: boolean) => saveDraft(goLive === undefined ? d : { ...d, active: goLive });
+  async function saveDraft(d: Draft) {
     const problem = check();
     if (problem) {
+      setTouched(true);
       toastError(problem);
+      return;
+    }
+    const rule = ruleOf(d);
+    const going = d.active && (!base.active || !!create);
+    if (going && !rule.ok) {
+      toastError(`${blockedText(rule.missing)}${create ? " Or save it as a draft." : ""}`);
       return;
     }
     setBusy(true);
@@ -368,8 +387,13 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
       let draft = d;
       if (create) {
         const id = await create.make(d.name.trim(), d.category_id);
-        const made = await api.getProduct(id);
+        let made = await api.getProduct(id);
         if (!made) throw new Error("The new product was made but couldn't be read back. Refresh the list.");
+        // a draft is never on the shop, not even while the rest is saved
+        if (!d.active) {
+          await api.setProductStatus(made, "draft");
+          made = (await api.getProduct(id)) ?? made;
+        }
         target = made;
         was0 = draftOf(made, new Map(), shop);
         // the draft's one option is the new product's "Default"
@@ -443,13 +467,16 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
         const now = (await api.getProduct(target.id)) ?? target;
         await api.setProductStatus(now, draft.active ? "published" : target.status === "archived" ? "archived" : "draft");
       }
+      // a new product's photos, now it exists
+      for (let i = 0; i < pending.length; i++) await api.uploadProductImage(target.id, pending[i].file, i, null);
+      const warn = going && rule.recommended.length ? ` ${warnText(rule.recommended, "on Price & tax")}` : "";
       if (create) {
-        toast(`${draft.name.trim()} added${draft.active ? "" : " as a draft"}`);
+        toast(`${draft.name.trim()} ${draft.active ? "is on the shop" : "saved as a draft, not on the shop yet"}.${warn}`, warn ? { tone: "info" } : {});
         create.done(target.id);
         return;
       }
       await reload();
-      toast(`${draft.name.trim()} saved`);
+      toast(`${draft.name.trim()} saved.${warn}`, warn ? { tone: "info" } : {});
     } catch (e) {
       toastError(errText(e));
     }
@@ -457,7 +484,7 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
   }
 
   const cat = categories.find((c) => c.id === d.category_id);
-  const tabs: Tab[] = !photos || !boxes ? [...AR_TABS] : [...AR_TABS, "Options", ...(photos.many ? (["Photos"] as Tab[]) : []), "Boxes & bundles", "Sub-categories & tags", "Shop page", "Stock history"];
+  const tabs: Tab[] = !photos || !boxes ? [...AR_TABS, "Options"] : [...AR_TABS, "Options", ...(photos.many ? (["Photos"] as Tab[]) : []), "Boxes & bundles", "Sub-categories & tags", "Shop page", "Stock history"];
   const shown = tabs.includes(tab) ? tab : "Details";
   const stockLink = `/admin/inventory/stock?product=${product.id}${isAdminDemo() ? "&demo=1" : ""}`;
 
@@ -472,20 +499,34 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
       tabs={tabs}
       dirty={dirty}
       footer={
+        create ? (
+          <>
+            <button type="button" className="ara-panel-btn is-pri" disabled={busy} onClick={() => void save(true)} title="Needs a name and a selling price">
+              <span aria-hidden="true">✓</span> {busy ? "Saving…" : "Add to shop"}
+            </button>
+            <button type="button" className="ara-panel-btn" disabled={busy} onClick={() => void save(false)}>
+              Save as draft
+            </button>
+            <button type="button" className="ara-panel-btn" onClick={onClose}>
+              <span aria-hidden="true">✕</span> Cancel
+            </button>
+          </>
+        ) : (
         <>
-          <button type="button" className="ara-panel-btn" disabled={!dirty || busy} onClick={() => void save()}>
+          <button type="button" className="ara-panel-btn" disabled={!dirty || busy} title={dirty ? undefined : "Nothing changed yet"} onClick={() => void save()}>
             <span aria-hidden="true">✓</span> {busy ? "Saving…" : "Save"}
           </button>
           <button type="button" className="ara-panel-btn" onClick={onClose}>
             <span aria-hidden="true">✕</span> Cancel
           </button>
         </>
+        )
       }
     >
       {shown === "Details" && (
         <div className="arpx-tab">
-          <Fld label="Name" w="mid" invalid={!d.name.trim()}>
-            <input className="adm-input" value={d.name} maxLength={160} aria-invalid={!d.name.trim()} onChange={(e) => set({ name: e.target.value })} />
+          <Fld label="Name" w="mid" invalid={touched && !d.name.trim()}>
+            <input className="adm-input" value={d.name} maxLength={160} autoFocus={!!create} aria-invalid={touched && !d.name.trim()} onChange={(e) => (setTouched(true), set({ name: e.target.value }))} />
           </Fld>
           <Fld label="Code" w="short" title={many ? NOT_KEPT.many : "The SKU"}>
             <input className="adm-input" value={many ? "" : (cur?.sku ?? "")} disabled={many} maxLength={60} onChange={(e) => cur && setOpt(cur.key, { sku: e.target.value })} />
@@ -496,9 +537,6 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
           <button type="button" className="arpx-link" disabled={many || !cur} title={many ? NOT_KEPT.many : "An in-store EAN-13 (starts with 2)"} onClick={() => cur && setOpt(cur.key, { barcode: inStoreBarcode() })}>
             Generate barcode
           </button>
-          <Fld label="Unit of measurement" w="short" title={NOT_KEPT.unit}>
-            <input className="adm-input" disabled value="" />
-          </Fld>
           <Fld label="Group" w="mid">
             <select className="adm-input" value={d.category_id} onChange={(e) => set({ category_id: e.target.value, subcategory_ids: [] })}>
               {categories.map((c) => (
@@ -508,19 +546,56 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
               ))}
             </select>
           </Fld>
+          {/* the price and photos on the first screen: what a product needs to sell */}
+          {many ? (
+            <small className="arpx-note">Each option has its own price: see the Options tab.</small>
+          ) : (
+            cur && (
+              <Fld label="Sale price" w="short" hint={!Number(cur.price) ? "Needed to go on the shop" : undefined}>
+                <input className="adm-input is-num" inputMode="decimal" placeholder="0" value={cur.price} onChange={(e) => setOpt(cur.key, { price: digits(e.target.value) })} />
+              </Fld>
+            )
+          )}
+          <div className="arpx-fld is-full">
+            <span>Photos</span>
+            <div className="arpx-row">
+              {create &&
+                pending.map((f, i) => (
+                  <span key={f.url} style={{ display: "inline-flex", alignItems: "flex-start" }}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={f.url} alt="" width={56} height={56} style={{ objectFit: "cover", display: "block" }} />
+                    <button type="button" className="arpx-x" aria-label="Remove this photo" onClick={() => setPending((x) => x.filter((_, k) => k !== i))}>
+                      ×
+                    </button>
+                  </span>
+                ))}
+              {!create && <small>{photoCount ? `${photoCount} photo${photoCount === 1 ? "" : "s"}; arrange them on Image & color` : "No photo yet (recommended)"}</small>}
+              <button type="button" className="arpx-btn" disabled={!!photos?.uploading} onClick={() => fileInput.current?.click()}>
+                {photos?.uploading ? `Uploading ${Math.min(photos.uploading.done + 1, photos.uploading.of)} of ${photos.uploading.of}` : pending.length || photoCount ? "+ More" : "+ Add photos"}
+              </button>
+            </div>
+          </div>
           <div className="arpx-toggles">
-            <ArSwitch on={d.active} label="Active" title={d.active ? "On the shop" : product.status === "archived" ? "Archived: off the shop, kept for its orders" : "Draft: not on the shop yet"} onChange={(v) => set({ active: v })} />
-            <ArSwitch on disabled label="Default quantity" title={NOT_KEPT.defQty} />
+            {!create && <ArSwitch on={d.active} label="On the shop" title={d.active ? "On the shop: customers can see and buy it" : product.status === "archived" ? "Archived: off the shop, kept for its orders" : "Draft: not on the shop yet"} onChange={(v) => set({ active: v })} />}
             <ArSwitch on={d.service} label="Service (not using stock)" title="On: stock isn't counted for this product" onChange={(v) => set({ service: v })} />
           </div>
-          <Fld label="Age restriction" w="short" title={NOT_KEPT.age} after={<span className="arpx-unit">year(s)</span>}>
-            <input className="adm-input" disabled value="" />
-          </Fld>
           <Fld label="Description" w="full">
             <textarea className="adm-input arpx-desc" value={d.description} placeholder="Pack size, material, what it fits" onChange={(e) => set({ description: e.target.value })} />
           </Fld>
         </div>
       )}
+
+      <input
+        ref={fileInput}
+        type="file"
+        accept="image/*"
+        multiple
+        hidden
+        onChange={(e) => {
+          addPhotos([...(e.target.files ?? [])]);
+          e.target.value = "";
+        }}
+      />
 
       {shown === "Price & tax" && (
         <div className="arpx-tab">
@@ -535,27 +610,7 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
               </select>
             </Fld>
           )}
-          <div className="arpx-fld">
-            <span>Taxes</span>
-            {(d.gst_rate != null || d.hsn) && (
-              <ul className="arpx-taxes">
-                <li>
-                  <b>GST {rate}%</b>
-                  {d.gst_rate == null && <small> (shop default)</small>}
-                  <span>HSN {d.hsn || "—"}</span>
-                  {shop.cessOn && Number(d.cess_rate) > 0 && <span>Cess {d.cess_rate}%</span>}
-                </li>
-              </ul>
-            )}
-            <div className="arpx-row">
-              <button type="button" className="arpx-btn" onClick={() => setTaxing(true)}>
-                {d.hsn || d.gst_rate != null ? "Change tax" : "Add tax to product"}
-              </button>
-              <span className="arpx-q" title="A product's GST slab follows its HSN code: pick the HSN code first, then its slab. Without one, the shop's default slab applies." aria-label="Help">
-                ?
-              </span>
-            </div>
-          </div>
+          <TaxFields d={d} set={set} shop={shop} product={product} catalogue={catalogue} />
           {cur && (
             <PriceFields
               key={cur.key}
@@ -628,25 +683,15 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
           <div className="arpx-fld">
             <span>Image</span>
             <div className="arpx-row">
-              <button type="button" className="arpx-btn is-big" disabled={!photos || !!photos.uploading} title={photos ? undefined : "Save the product first, then add its photos"} onClick={() => fileInput.current?.click()}>
+              <button type="button" className="arpx-btn is-big" disabled={!!photos?.uploading} onClick={() => fileInput.current?.click()}>
                 {photos?.uploading ? `Uploading ${Math.min(photos.uploading.done + 1, photos.uploading.of)} of ${photos.uploading.of}` : "Browse"}
               </button>
               <button type="button" className="arpx-btn is-big" disabled title={NOT_KEPT.clear}>
                 Clear
               </button>
             </div>
-            <input
-              ref={fileInput}
-              type="file"
-              accept="image/*"
-              multiple
-              hidden
-              onChange={(e) => {
-                void photos?.addFiles([...(e.target.files ?? [])], null);
-                e.target.value = "";
-              }}
-            />
           </div>
+          {!photos && pending.length > 0 && <small>{pending.length} photo{pending.length === 1 ? "" : "s"} ready; uploaded when the product is added.</small>}
           {photos && (
           <div className="arpx-photos">
             <PhotoGroup {...photos.groupProps} group={null} items={photos.itemsOf(null)} onFiles={(f) => photos.addFiles(f, null)} add={null} />
@@ -761,13 +806,18 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
               ))}
             </>
           ) : (
-            <small className="arpx-note">{cat?.name ?? "This group"} isn&apos;t sold in boxes. Switch it on for the group in Categories to sell this product by the box.</small>
+            <div className="arpx-row">
+              <button type="button" className="arpx-tool" onClick={boxes.enable}>
+                <span aria-hidden="true">+</span> Sell in boxes
+              </button>
+              <small className="arpx-note">Add box sizes (Box of 24, Box of 50) to this product. {cat?.name ?? "This group"} doesn&apos;t need to change.</small>
+            </div>
           )}
           <BundleBlock api={api} product={product} onSaved={() => void reload()} />
         </div>
       )}
 
-      {shown === "Sub-categories & tags" && <Organise api={api} d={d} set={set} catName={cat?.name ?? ""} />}
+      {shown === "Sub-categories & tags" && <Organise api={api} d={d} set={set} catName={cat?.name ?? ""} productId={product.id} />}
 
       {shown === "Shop page" && (
         <div className="arpx-tab">
@@ -830,7 +880,6 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
         </div>
       )}
 
-      {taxing && <TaxPicker d={d} shop={shop} product={product} catalogue={catalogue} onClose={() => setTaxing(false)} onPick={(p) => set(p)} />}
     </Frame>
   );
 }
@@ -994,99 +1043,54 @@ function PriceFields({ o, rate, onChange }: { o: Opt; rate: number; onChange: (p
   );
 }
 
-// "Add tax to product": the HSN code first, and the slab that goes with it
-// (a code already used in the catalogue brings its slab); cess when it's on.
-function TaxPicker({ d, shop, product, catalogue, onClose, onPick }: { d: Draft; shop: Shop; product: AdminProduct; catalogue: AdminProduct[]; onClose: () => void; onPick: (p: Partial<Draft>) => void }) {
-  const [hsn, setHsn] = useState(d.hsn);
-  const [rate, setRate] = useState<number | null>(d.gst_rate);
-  const [cess, setCess] = useState(d.cess_rate);
-  const ok = HSN_OK.test(hsn);
+// Tax, in place: the GST slab picked straight away (the shop's default until
+// one is picked), the HSN code beside it, optional (invoices print it; a code
+// other products already use suggests their slab), and cess when it's on.
+function TaxFields({ d, set, shop, product, catalogue }: { d: Draft; set: (p: Partial<Draft>) => void; shop: Shop; product: AdminProduct; catalogue: AdminProduct[] }) {
+  const ok = HSN_OK.test(d.hsn);
   // the slab other products with this code are on, the most common first
   const known = useMemo(() => {
+    if (!ok) return null;
     const n = new Map<number, number>();
-    for (const p of catalogue) if (p.id !== product.id && p.hsn === hsn && p.gst_rate != null) n.set(p.gst_rate, (n.get(p.gst_rate) ?? 0) + 1);
+    for (const p of catalogue) if (p.id !== product.id && p.hsn === d.hsn && p.gst_rate != null) n.set(p.gst_rate, (n.get(p.gst_rate) ?? 0) + 1);
     return [...n].sort((a, b) => b[1] - a[1])[0] ?? null;
-  }, [catalogue, product.id, hsn]);
+  }, [catalogue, product.id, d.hsn, ok]);
   return (
-    <Dialog open onClose={onClose}>
-      <form
-        className="ara-dlg arpx-tax"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!ok && hsn !== "") return;
-          onPick({ hsn, gst_rate: hsn ? rate : null, cess_rate: cess });
-          onClose();
-        }}
-      >
-        <h2>Product tax</h2>
-        <label className="arpx-fld is-short">
-          <span>HSN code</span>
-          <input
-            className="adm-input"
-            inputMode="numeric"
-            maxLength={8}
-            autoFocus
-            placeholder="4, 6 or 8 digits"
-            value={hsn}
-            aria-invalid={hsn !== "" && !ok}
-            onChange={(e) => {
-              const v = e.target.value.replace(/\D/g, "");
-              setHsn(v);
-              const hit = catalogue.filter((p) => p.id !== product.id && p.hsn === v && p.gst_rate != null);
-              if (HSN_OK.test(v) && hit.length) setRate(hit[0].gst_rate);
-            }}
-          />
-          {hsn !== "" && !ok && <small className="arpx-bad">An HSN code is 4, 6 or 8 digits.</small>}
-        </label>
-        <label className="arpx-fld is-mid" title={ok ? undefined : "Enter the HSN code first: the slab follows it"}>
-          <span>GST slab</span>
-          <select className="adm-input" value={rate == null ? "" : String(rate)} disabled={!ok} onChange={(e) => setRate(e.target.value === "" ? null : Number(e.target.value))}>
-            <option value="">Shop default ({shop.rate}%)</option>
-            {GST_BRACKETS.map((b) => (
-              <option key={b} value={String(b)}>
-                {b}%
-              </option>
-            ))}
-          </select>
-          {ok && known && (
-            <small>
-              {known[1]} other product{known[1] === 1 ? "" : "s"} with HSN {hsn} {known[1] === 1 ? "is" : "are"} on {known[0]}%.
-            </small>
-          )}
-        </label>
-        {shop.cessOn && (
-          <label className="arpx-fld is-short">
-            <span>Cess (%)</span>
-            <input className="adm-input is-num" inputMode="decimal" placeholder="0" value={cess} onChange={(e) => setCess(digits(e.target.value))} />
-          </label>
-        )}
-        <div className="ara-btns">
-          {(d.hsn || d.gst_rate != null) && (
-            <button
-              type="button"
-              className="adm-btn"
-              onClick={() => {
-                onPick({ hsn: "", gst_rate: null });
-                onClose();
-              }}
-            >
-              Remove tax
+    <>
+      <Fld label="GST rate" w="mid">
+        <select className="adm-input" value={d.gst_rate == null ? "" : String(d.gst_rate)} onChange={(e) => set({ gst_rate: e.target.value === "" ? null : Number(e.target.value) })}>
+          <option value="">Shop default ({shop.rate}%)</option>
+          {GST_BRACKETS.map((b) => (
+            <option key={b} value={String(b)}>
+              {b}%
+            </option>
+          ))}
+        </select>
+      </Fld>
+      <Fld label="HSN code" w="short" invalid={d.hsn !== "" && !ok} hint={d.hsn !== "" && !ok ? "An HSN code is 4, 6 or 8 digits." : d.hsn ? undefined : "Optional; printed on invoices"}>
+        <input className="adm-input" inputMode="numeric" maxLength={8} placeholder="4, 6 or 8 digits" value={d.hsn} onChange={(e) => set({ hsn: e.target.value.replace(/\D/g, "") })} />
+      </Fld>
+      {known && known[0] !== (d.gst_rate ?? shop.rate) && (
+        <div className="arpx-fld is-full">
+          <small>
+            {known[1]} other product{known[1] === 1 ? "" : "s"} with HSN {d.hsn} {known[1] === 1 ? "is" : "are"} on {known[0]}%.{" "}
+            <button type="button" className="arpx-link" onClick={() => set({ gst_rate: known[0] })}>
+              Use {known[0]}%
             </button>
-          )}
-          <button type="button" className="adm-btn" onClick={onClose}>
-            Cancel
-          </button>
-          <button className="adm-btn pri" disabled={hsn !== "" && !ok}>
-            OK
-          </button>
+          </small>
         </div>
-      </form>
-    </Dialog>
+      )}
+      {shop.cessOn && (
+        <Fld label="Cess (%)" w="short">
+          <input className="adm-input is-num" inputMode="decimal" placeholder="0" value={d.cess_rate} onChange={(e) => set({ cess_rate: digits(e.target.value) })} />
+        </Fld>
+      )}
+    </>
   );
 }
 
 // The type's sub-categories, ticked, and the search keywords.
-function Organise({ api, d, set, catName }: { api: Api; d: Draft; set: (p: Partial<Draft>) => void; catName: string }) {
+function Organise({ api, d, set, catName, productId }: { api: Api; d: Draft; set: (p: Partial<Draft>) => void; catName: string; productId: string }) {
   const [list, setList] = useState<{ cat: string; groups: SubGroup[]; tags: Subcategory[] } | null>(null);
   const [kw, setKw] = useState("");
   useEffect(() => {
@@ -1155,6 +1159,12 @@ function Organise({ api, d, set, catName }: { api: Api; d: Draft; set: (p: Parti
         </div>
         <small>Extra words people might search for. Not shown on the shop.</small>
       </div>
+      {productId && (
+        <div className="arpx-fld is-full">
+          <span>Collections</span>
+          <CollectionChips productId={productId} />
+        </div>
+      )}
     </div>
   );
 }

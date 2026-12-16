@@ -8,10 +8,12 @@ import { createPortal } from "react-dom";
 import { amountInWords, invoiceOf, stateCode } from "@/lib/invoice";
 import { creditNoteOf, type CreditNoteRow } from "@/lib/credit-note";
 import { errText, getOrders, getSettings, issueCreditNotes, issueInvoices, type Order, type StoreSettings } from "@/lib/orders-db";
+import { useListHref } from "@/components/admin/order/list";
 import "./print.css";
 import { round2 as r2 } from "@/lib/currency";
 
-// Invoices, or credit notes (&doc=cn), for one order or many, as A4 pages: print them,
+// Invoices, credit notes (&doc=cn) or packing slips (&doc=slip: items,
+// quantities and the ship-to address, no prices), for one order or many, as A4 pages: print them,
 // or "Save as PDF" in the print dialog to download. Opened from an order
 // (/admin/orders/print?ids=<id>&doc=invoice) or from ticked orders in the list.
 // The pages sit on their own layer over the admin, so only they print.
@@ -40,20 +42,22 @@ const onResize = (fn: () => void) => {
 function Print() {
   const sp = useSearchParams();
   const ids = (sp.get("ids") ?? "").split(",").filter(Boolean);
-  const doc: "invoice" | "cn" = sp.get("doc") === "cn" ? "cn" : "invoice";
+  const doc: "invoice" | "cn" | "slip" = sp.get("doc") === "cn" ? "cn" : sp.get("doc") === "slip" ? "slip" : "invoice";
   const copy = sp.get("copy") === "duplicate";
   const embed = sp.get("embed") === "1";
   const key = `${doc}:${ids.join(",")}`;
   const [data, setData] = useState<{ key: string; orders: Order[]; shop: StoreSettings; notes: CreditNoteRow[] } | null>(null);
   const [err, setErr] = useState("");
   const onClient = useSyncExternalStore(noop, () => true, () => false);
+  const listHref = useListHref();
   const zoom = useSyncExternalStore(onResize, sheetZoom, () => 1);
 
   useEffect(() => {
     let dead = false;
     (async () => {
-      // invoices get their numbers first (paid orders only), then everything is read
-      await issueInvoices(ids);
+      // invoices get their numbers first (paid orders only), then everything is read;
+      // a packing slip needs no invoice
+      if (doc !== "slip") await issueInvoices(ids);
       const notes = doc === "cn" ? await issueCreditNotes(ids) : [];
       const [orders, shop] = await Promise.all([getOrders(ids), getSettings()]);
       if (!dead) setData({ key, orders, shop, notes });
@@ -70,13 +74,14 @@ function Print() {
   const printable = ready ? ready.orders.filter((o) => o.invoice_number) : [];
   const skipped = ready ? ready.orders.filter((o) => !o.invoice_number) : [];
   const notes = ready && doc === "cn" ? ready.notes : [];
-  const count = doc === "cn" ? notes.length : printable.length;
-  const what = doc === "cn" ? "credit note" : "invoice";
+  const slips = ready && doc === "slip" ? ready.orders.filter((o) => o.status !== "cancelled") : [];
+  const count = doc === "cn" ? notes.length : doc === "slip" ? slips.length : printable.length;
+  const what = doc === "cn" ? "credit note" : doc === "slip" ? "packing slip" : "invoice";
 
   return createPortal(
     <div className={`prt ${embed ? "is-embed" : ""}`} style={embed ? undefined : { ["--prt-zoom" as string]: zoom }}>
       <div className="prt-bar" hidden={embed}>
-        <Link href={ids.length === 1 ? `/admin/orders/view?id=${ids[0]}` : "/admin/orders"} className="prt-back">
+        <Link href={ids.length === 1 ? `/admin/orders/view?id=${ids[0]}` : listHref} className="prt-back">
           ← Back
         </Link>
         <b>
@@ -91,13 +96,16 @@ function Print() {
       {err && <p className="prt-note is-bad">{err}</p>}
       {!ready && !err && <p className="prt-note">Getting the {what}s ready…</p>}
       {ready && doc === "cn" && !notes.length && <p className="prt-note">No credit notes: there are no refunds on invoiced orders here.</p>}
+      {ready && doc === "slip" && slips.length < ready.orders.length && (
+        <p className="prt-note">No packing slip for {ready.orders.filter((o) => o.status === "cancelled").map((o) => o.order_number).join(", ")}: cancelled.</p>
+      )}
       {doc === "invoice" && skipped.length > 0 && (
         <p className="prt-note">
           No invoice for {skipped.map((o) => o.order_number).join(", ")}: {skipped.length === 1 ? "it hasn't" : "they haven't"} been paid
           {skipped.some((o) => o.status === "cancelled") ? " or were cancelled" : ""}. An invoice is made once an order is paid.
         </p>
       )}
-      {ready && !ready.shop.gstin && printable.length > 0 && (
+      {ready && doc === "invoice" && !ready.shop.gstin && printable.length > 0 && (
         <p className="prt-note">
           No GSTIN yet, so these say &ldquo;Invoice&rdquo; rather than &ldquo;Tax invoice&rdquo;. Add it, with the legal name and address, in{" "}
           <Link href="/admin/settings">Settings</Link>.
@@ -109,7 +117,9 @@ function Print() {
               const o = ready.orders.find((x) => x.id === n.order_id);
               return o ? <CreditNotePage key={n.id} n={n} o={o} shop={ready.shop} /> : null;
             })
-          : printable.map((o) => <InvoicePage key={o.id} o={o} shop={ready.shop} copy={copy} />))}
+          : doc === "slip"
+            ? slips.map((o) => <PackingSlip key={o.id} o={o} shop={ready.shop} />)
+            : printable.map((o) => <InvoicePage key={o.id} o={o} shop={ready.shop} copy={copy} />))}
     </div>,
     document.body,
   );
@@ -576,6 +586,81 @@ function CreditNotePage({ n, o, shop }: { n: CreditNoteRow; o: Order; shop: Stor
       <footer className="inv-foot">
         <p className="prt-small">This is a computer-generated credit note.</p>
       </footer>
+    </article>
+  );
+}
+
+// A packing slip: what goes in the parcel and where it goes. No prices, so it
+// can go in the box. The ship-to block is big enough to cut out as a label.
+function PackingSlip({ o, shop }: { o: Order; shop: StoreSettings }) {
+  const items = o.order_items ?? [];
+  const pieces = items.reduce((n, i) => n + i.quantity, 0);
+  const pickup = o.address_line1 === "Collect from the shop";
+  return (
+    <article className="prt-page prt-inv prt-slip">
+      {o.is_test && <div className="prt-test">Test order</div>}
+      <div className="inv-title">
+        <h2>Packing slip</h2>
+        <span>
+          Order {o.order_number} · {day(o.created_at)}
+        </span>
+      </div>
+      <div className="inv-box">
+        <div className="inv-row inv-parties">
+          <div className="slip-to">
+            <span className="prt-label">{pickup ? "Collected from the shop by" : "Ship to"}</span>
+            {o.channel === "counter" ? <CounterBuyer o={o} state={o.address_state || shop.store_state} /> : <Address o={o} />}
+          </div>
+          <div>
+            <span className="prt-label">From</span>
+            <b>{shop.store_name || "Babajee"}</b>
+            {shop.store_address && <div className="prt-pre">{shop.store_address}</div>}
+            {shop.store_phone && <div>{shop.store_phone}</div>}
+          </div>
+        </div>
+        <table className="inv-items">
+          <thead>
+            <tr>
+              <th className="c">#</th>
+              <th>Item</th>
+              <th>SKU</th>
+              <th className="r">Qty</th>
+              <th className="c">Packed</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((i, k) => (
+              <tr key={i.id ?? k}>
+                <td className="c">{k + 1}</td>
+                <td>
+                  {i.product_name}
+                  {i.variant_label && i.variant_label !== "Default" && <small>{i.variant_label}</small>}
+                </td>
+                <td>{i.sku ?? ""}</td>
+                <td className="r">{i.quantity}</td>
+                <td className="c">☐</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr>
+              <td />
+              <td>Total pieces</td>
+              <td />
+              <td className="r">{pieces}</td>
+              <td />
+            </tr>
+          </tfoot>
+        </table>
+        {o.notes && (
+          <div className="inv-row">
+            <div>
+              <span className="prt-label">Note</span>
+              <div className="prt-pre">{o.notes}</div>
+            </div>
+          </div>
+        )}
+      </div>
     </article>
   );
 }

@@ -8,7 +8,9 @@ import { Dialog, money, SortTh, useSort, when } from "@/components/admin/ui";
 import { useAuth } from "@/lib/auth";
 import { blankRule, describe, meetsAll, type Rule } from "@/lib/customer-groups";
 import { customersCsv, download } from "@/lib/orders-csv";
-import { addCustomer, deleteSegment, errText, listCustomers, listSegments, saveSegment, type Customer, type Segment } from "@/lib/orders-db";
+import { addCustomerWithBusiness, deleteSegment, errText, listCustomers, listSegments, samePhone, saveSegment, type Customer, type Segment } from "@/lib/orders-db";
+
+const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 import { ageOf } from "@/lib/age";
 import AroniumCustomers from "@/components/admin/shells/AroniumCustomers";
 import { GroupBuilder, SEGMENTS } from "@/components/admin/customer/groups";
@@ -244,6 +246,7 @@ function CustomersPageOriginal() {
       <Dialog wide open={adding} onClose={() => setAdding(false)}>
         {adding && (
           <AddCustomer
+            rows={rows ?? []}
             onCancel={() => setAdding(false)}
             onAdded={(id, name) => {
               setAdding(false);
@@ -258,10 +261,15 @@ function CustomersPageOriginal() {
 }
 
 // A customer typed in by the shop: someone who ordered by phone or WhatsApp.
-function AddCustomer({ onCancel, onAdded }: { onCancel: () => void; onAdded: (id: string, name: string) => void }) {
-  const [f, setF] = useState({ name: "", phone: "", email: "", line1: "", line2: "", city: "", state: "", pincode: "", tags: "" });
+function AddCustomer({ rows, onCancel, onAdded }: { rows: Customer[]; onCancel: () => void; onAdded: (id: string, name: string) => void }) {
+  const [f, setF] = useState({ name: "", phone: "", email: "", line1: "", line2: "", city: "", state: "", pincode: "", tags: "", business: "", gstin: "" });
+  const [isBusiness, setIsBusiness] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  // the customer who already has this phone number, to open instead
+  const same = samePhone(rows, f.phone);
+  const gstBad = isBusiness && f.gstin !== "" && !GSTIN_RE.test(f.gstin);
+  const pinBad = f.pincode !== "" && !/^[1-9][0-9]{5}$/.test(f.pincode);
   const field = (k: keyof typeof f, label: string, extra: { placeholder?: string; type?: string; inputMode?: "tel" | "email" | "numeric"; wide?: boolean } = {}) => (
     <label className={`adm-label ${extra.wide ? "cus-wide" : ""}`}>
       {label}
@@ -276,13 +284,17 @@ function AddCustomer({ onCancel, onAdded }: { onCancel: () => void; onAdded: (id
         setBusy(true);
         setErr("");
         try {
-          const id = await addCustomer({
-            name: f.name,
-            phone: f.phone,
-            email: f.email,
-            address: f.line1.trim() ? { line1: f.line1, line2: f.line2, city: f.city, state: f.state, pincode: f.pincode } : null,
-            tags: f.tags.split(",").map((t) => t.trim()).filter(Boolean),
-          });
+          const id = await addCustomerWithBusiness(
+            {
+              name: f.name,
+              phone: f.phone,
+              email: f.email,
+              // any part of the address is kept, street or not
+              address: [f.line1, f.line2, f.city, f.state, f.pincode].some((x) => x.trim()) ? { line1: f.line1, line2: f.line2, city: f.city, state: f.state, pincode: f.pincode } : null,
+              tags: f.tags.split(",").map((t) => t.trim()).filter(Boolean),
+            },
+            isBusiness ? { name: f.business, gstin: f.gstin } : null,
+          );
           onAdded(id, f.name.trim());
         } catch (x) {
           setErr(errText(x));
@@ -298,19 +310,37 @@ function AddCustomer({ onCancel, onAdded }: { onCancel: () => void; onAdded: (id
         {field("name", "Name", { placeholder: "Riya Sharma", wide: true })}
         {field("phone", "Phone", { placeholder: "+91 98765 43210", type: "tel", inputMode: "tel" })}
         {field("email", "Email (optional)", { placeholder: "riya@example.com", type: "email", inputMode: "email" })}
-        {field("line1", "Address (optional)", { placeholder: "Flat, building, street", wide: true })}
+        <label className="adm-label cus-wide" style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <input type="checkbox" checked={isBusiness} onChange={(e) => setIsBusiness(e.target.checked)} /> Buying as a business (GST invoice)
+        </label>
+        {isBusiness && field("business", "Business name", { placeholder: "Sharma Traders" })}
+        {isBusiness && (
+          <label className="adm-label">
+            GSTIN
+            <input className="adm-input" maxLength={15} aria-invalid={gstBad} value={f.gstin} placeholder="27ABCDE1234F1Z5" onChange={(e) => setF({ ...f, gstin: e.target.value.toUpperCase().replace(/\s/g, "") })} />
+          </label>
+        )}
+        {field("line1", "Street (optional)", { placeholder: "Flat, building, street", wide: true })}
         {field("line2", "Area", { placeholder: "Area or locality" })}
         {field("city", "City", { placeholder: "Pune" })}
         {field("state", "State", { placeholder: "Maharashtra" })}
-        {field("pincode", "Pincode", { placeholder: "411001", inputMode: "numeric" })}
+        {field("pincode", "Pin code", { placeholder: "411001", inputMode: "numeric" })}
         {field("tags", "Tags (optional)", { placeholder: "wholesale, regular", wide: true })}
       </div>
-      {err && <p className="adm-err" style={{ margin: 0 }}>{err}</p>}
+      {gstBad && <p className="adm-err" style={{ margin: 0 }}>A GSTIN is 15 characters, like 27ABCDE1234F1Z5.</p>}
+      {pinBad && <p className="adm-err" style={{ margin: 0 }}>A pin code is 6 digits, like 411001.</p>}
+      {same && (
+        <p className="adm-err" style={{ margin: 0 }}>
+          {same.full_name || "Someone"} already has this phone number.{" "}
+          <Link href={`/admin/customers/view?id=${same.id}`}>Open {same.full_name || "their page"}</Link>
+        </p>
+      )}
+      {err && !same && <p className="adm-err" style={{ margin: 0 }}>{err}</p>}
       <div className="adm-actions" style={{ justifyContent: "flex-end" }}>
         <button type="button" className="adm-btn" onClick={onCancel}>
           Cancel
         </button>
-        <button className="adm-btn pri" disabled={busy || !f.name.trim() || (!f.phone.trim() && !f.email.trim())}>
+        <button className="adm-btn pri" disabled={busy || !f.name.trim() || (!f.phone.trim() && !f.email.trim()) || gstBad || pinBad || !!same} title={same ? "This phone number is already a customer's" : undefined}>
           {busy ? "Adding" : "Add customer"}
         </button>
       </div>

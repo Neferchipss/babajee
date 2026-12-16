@@ -130,6 +130,8 @@ export type PlanUpdate = {
   stock: number | null;
   purchase: number | null;
   changes: Change[];
+  // the option wasn't counting stock: it starts counting at the sheet's stock
+  startCounting?: boolean;
 };
 export type PlanNewOption = { row: number; productId: string; name: string; option: string; variant: VariantPatch & { label: string }; stock: number | null; purchase: number | null };
 export type PlanNewProduct = {
@@ -142,6 +144,9 @@ export type PlanNewProduct = {
   options: { row: number; label: string; variant: VariantPatch; stock: number | null; purchase: number | null }[];
 };
 export type ImportPlan = {
+  // categories named on the sheet that the shop doesn't have; with
+  // makeCategories they're made on Apply (their new products' categoryId is "new:<name>")
+  missingCategories: string[];
   updates: PlanUpdate[];
   newOptions: PlanNewOption[];
   newProducts: PlanNewProduct[];
@@ -153,8 +158,8 @@ export type ImportPlan = {
 
 const GST_OK = [0, 0.25, 3, 5, 12, 18, 28, 40];
 
-export function planImport(rows: string[][], products: ExistingProduct[], categories: ExistingCategory[]): ImportPlan {
-  const plan: ImportPlan = { updates: [], newOptions: [], newProducts: [], unchanged: 0, problems: [], unmapped: [] };
+export function planImport(rows: string[][], products: ExistingProduct[], categories: ExistingCategory[], opts: { makeCategories?: boolean } = {}): ImportPlan {
+  const plan: ImportPlan = { missingCategories: [], updates: [], newOptions: [], newProducts: [], unchanged: 0, problems: [], unmapped: [] };
   const header = rows[0] ?? [];
   const col = mapHeaders(header);
   plan.unmapped = (Object.keys(FIELD_LABELS) as ImportField[]).filter((f) => col[f] === undefined);
@@ -183,10 +188,15 @@ export function planImport(rows: string[][], products: ExistingProduct[], catego
     const sku = cell("sku");
     const option = cell("option");
     const catText = cell("category");
-    const cat = catText ? catByKey.get(nameKey(catText)) : undefined;
+    let cat = catText ? catByKey.get(nameKey(catText)) : undefined;
     if (catText && !cat) {
-      plan.problems.push({ row: at, message: `No category called “${catText}”. Add it first, or fix the spelling.` });
-      continue;
+      if (!plan.missingCategories.includes(catText)) plan.missingCategories.push(catText);
+      if (!opts.makeCategories) {
+        plan.problems.push({ row: at, message: `No category called “${catText}”. Tick “Create missing categories” to add it, or fix the spelling.` });
+        continue;
+      }
+      cat = { id: `new:${nameKey(catText)}`, slug: "", name: catText };
+      catByKey.set(nameKey(catText), cat);
     }
 
     // numbers
@@ -320,19 +330,25 @@ export function planImport(rows: string[][], products: ExistingProduct[], catego
         diff("tags", p.tags.join(", "), productBits.tags.join(", "));
       }
       let st: number | null = null;
+      let startCounting = false;
       if (stock != null) {
-        if (!v.track_stock) plan.problems.push({ row: at, message: `“${p.name}” doesn't count stock, so its stock (${stock}) was left alone.` });
-        else if (stock !== v.stock_qty) {
-        st = stock;
-        diff("stock", v.stock_qty, stock);
-      }
+        if (!v.track_stock) {
+          // the sheet gives a count: the option starts counting from it
+          plan.problems.push({ row: at, message: `“${p.name}${v.label !== "Default" ? ` · ${v.label}` : ""}” doesn't count stock yet: it starts counting at ${stock}.` });
+          startCounting = true;
+          st = stock;
+          diff("stock", "not counted", stock);
+        } else if (stock !== v.stock_qty) {
+          st = stock;
+          diff("stock", v.stock_qty, stock);
+        }
       }
       if (purchase != null) diff("purchase", "", purchase);
       if (!changes.length) {
         plan.unchanged++;
         continue;
       }
-      plan.updates.push({ row: at, productId: p.id, variantId: v.id, name: p.name, option: v.label, product: pp, variant: vp, stock: st, purchase, changes });
+      plan.updates.push({ row: at, productId: p.id, variantId: v.id, name: p.name, option: v.label, product: pp, variant: vp, stock: st, purchase, changes, ...(startCounting ? { startCounting } : {}) });
       continue;
     }
 

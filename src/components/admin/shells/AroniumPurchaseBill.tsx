@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
+import { isAdminDemo } from "@/lib/admin-api";
 import { useEffect, useState } from "react";
 import { PreviewLayer } from "@/components/admin/print/ArPrintPreview";
 import { billSheet, companyOf, type Company } from "@/components/admin/print/docs";
@@ -19,8 +20,9 @@ import { Band, DocFooter, DocHead, DocNotes, DocStrip, DocTabs, DocTotals, dmy, 
 // (100 - Purchase) open in its tab: Number, External document (the bill
 // number), Supplier; Date, Due date, Stock date; the Paid switch; Document
 // items and Payments; the totals; the note; and the footer, where Delete
-// voids the bill (its stock taken back out). A posted bill can't be edited,
-// so the lines are read-only. Babajee's extras: the CGST/SGST/IGST split
+// voids the bill (its stock taken back out). A posted bill can't be edited
+// in place: Correct bill opens it on Purchases with the same lines to change,
+// and posting that voids this one and posts the corrected one. Babajee's extras: the CGST/SGST/IGST split
 // under the totals, why GST can't be claimed, and a "For the GST return"
 // tab (in GSTR-2B and its month). Payments keeps the day it was paid to the
 // supplier. Same data and saves as the ordinary bill page. Print, Print
@@ -33,6 +35,7 @@ const money = (n: number) => formatPrice(n, { paise: true });
 
 export default function AroniumPurchaseBill() {
   const params = useSearchParams();
+  const router = useRouter();
   const id = params.get("id") ?? "";
   const [r, setR] = useState<Receipt | null | undefined>(undefined);
   const [err, setErr] = useState("");
@@ -141,6 +144,10 @@ export default function AroniumPurchaseBill() {
   const month = f ? (f.in_2b_month ?? r.bill_date).slice(0, 7) : "";
   const doc = () => billSheet(r, { company, paidOn: f?.paid_on ?? null, inTwoB: f?.in_2b, supplierPhone: r.supplier_id ? phones[r.supplier_id] : undefined });
   const print = () => printSheets([doc()]);
+  // a posted bill or opening count opens again on Purchases, to correct
+  const canFix = !void_ && r.kind !== "quick";
+  const fix = () => canFix && router.push(`/admin/inventory/purchases?fix=${r.id}${isAdminDemo() ? "&demo=1" : ""}`);
+  const fixWhy = "Opens it with the same lines to change; posting voids this one and posts the corrected one";
 
   return (
     <div className="arx">
@@ -170,9 +177,6 @@ export default function AroniumPurchaseBill() {
         <HF label="Date">
           <HV>{dmy(r.bill_date)}</HV>
         </HF>
-        <HF label="Due date">
-          <HV muted>Not kept</HV>
-        </HF>
         <HF label="Stock date">
           <HV>{dmyTime(r.created_at)}</HV>
         </HF>
@@ -197,12 +201,12 @@ export default function AroniumPurchaseBill() {
           <div className="arx-pane">
             <MiniBar
               tools={[
-                { icon: "edit", label: "Edit", disabled: true, title: "A posted bill can't be changed: void it and post it again" },
-                { icon: "clear", label: "Delete", disabled: true, title: "A posted bill can't be changed: void it and post it again" },
+                { icon: "edit", label: r.kind === "bill" ? "Correct bill" : "Correct", bordered: true, disabled: !canFix, onClick: fix, title: canFix ? fixWhy : void_ ? "A voided bill can't be corrected" : "Stock added without a bill is fixed with a stock adjustment on Stock" },
               ]}
             >
               <span className="arx-sub">
                 {items} item{items === 1 ? "" : "s"}
+                {canFix ? " · posted, so it changes through Correct" : ""}
               </span>
             </MiniBar>
             <div
@@ -210,7 +214,7 @@ export default function AroniumPurchaseBill() {
               onContextMenu={(e) =>
                 menu.open(
                   e,
-                  menuOf([{ label: "Edit", disabled: true }], [{ label: "Delete", key: "Del", disabled: true }]),
+                  menuOf([{ label: "Correct bill", disabled: !canFix, onClick: fix }]),
                 )
               }
             >
@@ -225,7 +229,6 @@ export default function AroniumPurchaseBill() {
                     <th className="r">Price before tax</th>
                     <th className="r">Tax</th>
                     <th className="r">Price</th>
-                    <th className="r">Discount</th>
                     <th className="r">Total before tax</th>
                     <th className="r">Total</th>
                     <th>GST claim</th>
@@ -245,7 +248,6 @@ export default function AroniumPurchaseBill() {
                       <td className="r">{money(l.unit_price)}</td>
                       <td className="r">{l.gst_rate}%</td>
                       <td className="r">{money(paisa(l.unit_price * (1 + l.gst_rate / 100)))}</td>
-                      <td className="r">0.00</td>
                       <td className="r">{money(l.qty * l.unit_price)}</td>
                       <td className="r">{money(paisa(l.qty * l.unit_price + Number(l.gst)))}</td>
                       <td>
@@ -344,8 +346,8 @@ export default function AroniumPurchaseBill() {
         pdf={{ onClick: print, title: "Pick “Save as PDF” as the printer" }}
         preview={{ onClick: () => setPreview(true) }}
         print={{ onClick: print }}
-        save={{ disabled: true, title: "A posted bill is saved; there's nothing to change" }}
-        saveMenu={menuOf([{ label: "Void bill", disabled: void_ || busy, onClick: () => setAsking(true) }])}
+        save={{ label: "Correct bill", disabled: !canFix, onClick: fix, title: canFix ? fixWhy : "Nothing to correct" }}
+        saveMenu={menuOf([{ label: "Correct bill", disabled: !canFix, onClick: fix }, { label: "Void bill", disabled: void_ || busy, onClick: () => setAsking(true) }])}
       />
 
       {preview && <PreviewLayer title={title} docs={[doc()]} onClose={() => setPreview(false)} />}

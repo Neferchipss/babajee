@@ -41,7 +41,11 @@ export function GroupBuilder({
   const [name, setName] = useState(start.name);
   const [rules, setRules] = useState<Rule[]>(start.rules);
   const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState(false);
   const n = rows.filter((c) => meetsAll(c, rules)).length;
+  // a rule that needs a value and has none would be dropped: say so and wait
+  const blankAt = rules.findIndex((r) => needsValue(r) && !r.value.trim());
+  const why = !name.trim() ? "Give the group a name" : blankAt >= 0 ? `Rule ${blankAt + 1} has no value: fill it in or remove it with ×` : "";
   const set = (i: number, r: Rule) => setRules(rules.map((x, j) => (j === i ? r : x)));
   const listFor = (f: RuleField) => (f === "tag" ? tags : f === "city" ? cities : f === "state" ? states : []);
   return (
@@ -49,9 +53,9 @@ export function GroupBuilder({
       method="dialog"
       onSubmit={async (e) => {
         e.preventDefault();
-        if (!name.trim()) return;
+        if (why) return;
         setBusy(true);
-        await onSave({ id: start.id, name: name.trim(), rules: rules.filter((r) => !needsValue(r) || r.value.trim()) });
+        await onSave({ id: start.id, name: name.trim(), rules });
         setBusy(false);
       }}
     >
@@ -123,9 +127,20 @@ export function GroupBuilder({
       <p className="cus-count">
         <b>{n}</b> customer{n === 1 ? "" : "s"} match right now
       </p>
+      {why && name.trim() && <p className="adm-small" style={{ margin: 0, color: "var(--adm-warn, #b7791f)" }}>{why}.</p>}
       <div className="adm-actions" style={{ justifyContent: "space-between" }}>
-        {onDelete ? (
-          <button type="button" className="adm-btn bad" onClick={onDelete}>
+        {onDelete && asking ? (
+          <span style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <span className="adm-small">Delete this group? Its customers stay.</span>
+            <button type="button" className="adm-btn bad" onClick={onDelete}>
+              Yes, delete
+            </button>
+            <button type="button" className="adm-btn" onClick={() => setAsking(false)}>
+              Keep it
+            </button>
+          </span>
+        ) : onDelete ? (
+          <button type="button" className="adm-btn bad" onClick={() => setAsking(true)}>
             Delete group
           </button>
         ) : (
@@ -135,7 +150,7 @@ export function GroupBuilder({
           <button type="button" className="adm-btn" onClick={onCancel}>
             Cancel
           </button>
-          <button className="adm-btn pri" disabled={busy || !name.trim()}>
+          <button className="adm-btn pri" disabled={busy || !!why} title={why || undefined}>
             {busy ? "Saving" : start.id ? "Save group" : "Create group"}
           </button>
         </span>

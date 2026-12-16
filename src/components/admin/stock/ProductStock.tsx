@@ -20,14 +20,38 @@ type Open = { id: string; mode: "add" | "correct" } | null;
 // Stock of a product, option by option: the count, the average buying price,
 // and the two ways to change it. Adding stock posts a receipt (a bill when it
 // has a supplier and a bill number); correcting a count needs a reason.
-export default function ProductStock({ product, rules, onChanged }: { product: AdminProduct; rules: { rate: number }; onChanged: () => void }) {
-  const [open, setOpen] = useState<Open>(null);
+// Boxes (0061) aren't rows of their own: adding stock to a loose option lets
+// you pick pieces or one of its box sizes. focus: show just that option, with
+// its form open (a Stock row); a product with one option opens straight on
+// Add stock too.
+export default function ProductStock({
+  product,
+  rules,
+  onChanged,
+  focus,
+  start,
+}: {
+  product: AdminProduct;
+  rules: { rate: number };
+  onChanged: () => void;
+  focus?: string;
+  start?: "add" | "correct";
+}) {
+  const loose = product.variants.filter((v) => !v.unit_variant_id && (!focus || v.id === focus));
+  const [open, setOpen] = useState<Open>(() => (focus && loose.length ? { id: focus, mode: start ?? "add" } : loose.length === 1 ? { id: loose[0].id, mode: start ?? "add" } : null));
   const [avg, setAvg] = useState<Map<string, number | null>>(new Map());
   const ids = product.variants.map((v) => v.id).join(",");
   const counts = product.variants.map((v) => `${v.stock_qty}${v.track_stock ? "t" : "u"}`).join(",");
-  const many = product.variants.length > 1;
-  // a box (0061): bought in as boxes (at the box price), counted as its pieces
-  const unitOf = (v: AdminVariant) => product.variants.find((u) => u.id === v.unit_variant_id);
+  const many = product.variants.filter((v) => !v.unit_variant_id).length > 1;
+  const boxesOf = (v: AdminVariant) => product.variants.filter((b) => b.unit_variant_id === v.id).sort((a, b) => a.pack_of - b.pack_of);
+  // full boxes of the biggest size + loose pieces, for an option that comes in boxes
+  const asBoxes = (v: AdminVariant) => {
+    const big = Math.max(0, ...boxesOf(v).map((b) => b.pack_of));
+    if (!big || !v.track_stock || v.stock_qty <= 0) return "";
+    const full = Math.floor(v.stock_qty / big);
+    const rest = v.stock_qty - full * big;
+    return `= ${full} box${full === 1 ? "" : "es"} of ${big}${rest ? ` + ${rest} loose` : ""}`;
+  };
 
   // the average buying price lives with the costs; read again when a count moves
   useEffect(() => {
@@ -41,9 +65,10 @@ export default function ProductStock({ product, rules, onChanged }: { product: A
     };
   }, [ids, counts]);
 
-  const toggle = (id: string, mode: "add" | "correct") => setOpen(open?.id === id && open.mode === mode ? null : { id, mode });
+  const pick = (id: string, mode: "add" | "correct") => setOpen({ id, mode });
   const done = () => {
-    setOpen(null);
+    // a single option stays open for the next lot; a list folds away
+    if (!focus && loose.length > 1) setOpen(null);
     onChanged();
   };
 
@@ -51,41 +76,36 @@ export default function ProductStock({ product, rules, onChanged }: { product: A
     <section className="ape-fields stk">
       <h3>Stock</h3>
       <ul className="stk-list">
-        {product.variants.map((v) => {
+        {loose.map((v) => {
           const a = avg.get(v.id);
+          const boxes = boxesOf(v);
+          const mode = open?.id === v.id ? open.mode : null;
           return (
             <li key={v.id} className="stk-opt">
               <div className="stk-head">
                 <span className="stk-name">{many ? v.label : "In stock"}</span>
-                <b className={`stk-count ${v.track_stock ? (v.stock_qty <= 0 ? "is-out" : "") : "is-none"}`}>
-                  {v.track_stock ? (v.unit_variant_id ? `${Math.max(0, v.stock_qty)} ${v.stock_qty === 1 ? "box" : "boxes"}` : v.stock_qty) : "Not tracked"}
-                </b>
+                <b className={`stk-count ${v.track_stock ? (v.stock_qty <= 0 ? "is-out" : "") : "is-none"}`}>{v.track_stock ? v.stock_qty : "Not counted yet"}</b>
               </div>
-              {v.track_stock && v.stock_qty < 0 && !v.unit_variant_id && (
+              {asBoxes(v) && <small className="stk-avg">{asBoxes(v)}</small>}
+              {v.track_stock && v.stock_qty < 0 && (
                 <p className="stk-neg" role="alert">
                   Below zero: {Math.abs(v.stock_qty)} more sold than were counted in. Add the stock that came in, or count it again with a stock adjustment.
                 </p>
               )}
               <small className="stk-avg">
-                {v.unit_variant_id
-                  ? `Made of ${v.pack_of} × ${unitOf(v)?.label ?? "pieces"}: adding boxes adds ${v.pack_of} pieces each, at the box's price`
-                  : a != null
-                    ? `Purchase price ${formatPrice(a, { paise: true })} (excl. GST), average`
-                    : "No buying price yet"}
+                {a != null ? `Purchase price ${formatPrice(a, { paise: true })} (excl. GST), average` : "No buying price yet"}
+                {boxes.length > 0 ? ` · comes in ${boxes.map((b) => `boxes of ${b.pack_of}`).join(", ")}` : ""}
               </small>
-              <div className="stk-actions">
-                <button type="button" className="ape-chip stk-btn" aria-expanded={open?.id === v.id && open.mode === "add"} onClick={() => toggle(v.id, "add")}>
+              <div className="stk-tabs" role="tablist" aria-label={`Change the stock of ${many ? v.label : product.name}`}>
+                <button type="button" role="tab" aria-selected={mode === "add"} className={mode === "add" ? "is-on" : ""} onClick={() => pick(v.id, "add")}>
                   + Add stock
                 </button>
-                {/* a box is counted as its pieces: adjust those */}
-                {!v.unit_variant_id && (
-                  <button type="button" className="ape-chip stk-btn" aria-expanded={open?.id === v.id && open.mode === "correct"} onClick={() => toggle(v.id, "correct")}>
-                    Stock adjustment
-                  </button>
-                )}
+                <button type="button" role="tab" aria-selected={mode === "correct"} className={mode === "correct" ? "is-on" : ""} onClick={() => pick(v.id, "correct")}>
+                  Stock adjustment
+                </button>
               </div>
-              {open?.id === v.id && open.mode === "add" && <AddStock key={`add-${v.id}`} variant={v} average={a ?? null} defaultRate={product.gst_rate ?? rules.rate} onDone={done} />}
-              {open?.id === v.id && open.mode === "correct" && <CorrectCount key={`fix-${v.id}`} variant={v} boxSizes={[...new Set(product.variants.filter((b) => b.unit_variant_id === v.id).map((b) => b.pack_of))].sort((a, b) => b - a)} onDone={done} />}
+              {mode === "add" && <AddStock key={`add-${v.id}`} variant={v} boxes={boxes} average={a ?? null} defaultRate={product.gst_rate ?? rules.rate} onDone={done} />}
+              {mode === "correct" && <CorrectCount key={`fix-${v.id}`} variant={v} boxSizes={[...new Set(boxes.map((b) => b.pack_of))].sort((a, b) => b - a)} onDone={done} />}
             </li>
           );
         })}
@@ -94,7 +114,9 @@ export default function ProductStock({ product, rules, onChanged }: { product: A
   );
 }
 
-function AddStock({ variant: v, average, defaultRate, onDone }: { variant: AdminVariant; average: number | null; defaultRate: number; onDone: () => void }) {
+function AddStock({ variant: v, boxes, average, defaultRate, onDone }: { variant: AdminVariant; boxes: AdminVariant[]; average: number | null; defaultRate: number; onDone: () => void }) {
+  // pieces (""), or one of the option's box sizes (the box's id)
+  const [unit, setUnit] = useState("");
   const [qty, setQty] = useState("");
   const [price, setPrice] = useState("");
   // the typed price is for one piece, or for all the pieces together
@@ -120,17 +142,39 @@ function AddStock({ variant: v, average, defaultRate, onDone }: { variant: Admin
     };
   }, []);
 
+  const box = boxes.find((b) => b.id === unit) ?? null;
+  const pack = box ? box.pack_of : 1;
+  const unitWord = box ? `box${Number(qty) === 1 ? "" : "es"} of ${pack}` : "";
   const q = Math.round(Number(qty));
+  // pieces into stock: a box adds its pieces (0061)
+  const pieces = q * pack;
+  const noPrice = price.trim() === "";
   const typed = priceOf(price);
-  // the database keeps one piece's price, to the paisa
+  // the database keeps one piece's (or one box's) price, to the paisa
   const typedEach = per === "each" ? typed : q > 0 ? typed / q : NaN;
   // stock and profit work on the price before GST, so take the GST out when it's inside
   const p = paisa(incl ? (typedEach * 100) / (100 + rate) : typedEach);
-  const valid = q > 0 && Number.isFinite(p) && p >= 0;
+  const priced = !noPrice && Number.isFinite(p) && p >= 0;
   const hasSupplier = supplier === NEW_SUPPLIER ? newName.trim() !== "" : supplier !== "";
   const bill = hasSupplier && billNo.trim() !== "";
+  // half a bill (a supplier without a number, or the other way round) isn't posted as no bill
+  const halfBill = !bill && (hasSupplier || billNo.trim() !== "");
+  // no bill: the price may be left out (0088); a bill needs it
+  const valid = q > 0 && (priced || (noPrice && !bill)) && !halfBill;
+  const why =
+    q <= 0
+      ? "Type how many came in."
+      : halfBill
+        ? hasSupplier
+          ? "Type the bill number, or clear the supplier to add it without a bill."
+          : "Choose the supplier, or clear the bill number to add it without a bill."
+        : bill && noPrice
+          ? "Type the price from the bill."
+          : !noPrice && !priced
+            ? "Check the price."
+            : "";
   const held = v.track_stock ? v.stock_qty : 0;
-  const preview = valid ? nextAverage(held, average, q, p) : null;
+  const preview = valid && priced ? nextAverage(held, average, pieces, paisa(p / pack)) : null;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -145,17 +189,33 @@ function AddStock({ variant: v, average, defaultRate, onDone }: { variant: Admin
         supplier_id: bill ? supplierId : null,
         bill_no: bill ? billNo.trim() : "",
         bill_date: date || undefined,
-        lines: [{ variant_id: v.id, qty: q, unit_price: p, gst_rate: rate }],
+        lines: [
+          {
+            variant_id: box ? box.id : v.id,
+            qty: q,
+            unit_price: priced ? p : null,
+            gst_rate: rate,
+          },
+        ],
       });
       // one line was posted: more on the receipt means it joined a bill already posted
-      const joined = bill ? await m.getReceipt(rid).then((r) => (r.lines.length > 1 ? r : null), () => null) : null;
+      const joined = bill
+        ? await m.getReceipt(rid).then(
+            (r) => (r.lines.length > 1 ? r : null),
+            () => null,
+          )
+        : null;
+      const what = box ? `${q} ${unitWord} (${pieces} pieces)` : `${q}`;
       toast(
         joined
-          ? `Added ${q} to bill ${joined.bill_no} (posted ${dayLabel(new Date(joined.created_at).toLocaleDateString("en-CA"))})`
+          ? `Added ${what} to bill ${joined.bill_no} (posted ${dayLabel(new Date(joined.created_at).toLocaleDateString("en-CA"))})`
           : bill
-            ? `Added ${q} to bill ${billNo.trim()}`
-            : `Added ${q} to stock`,
+            ? `Added ${what} to bill ${billNo.trim()}`
+            : `Added ${what} to stock${priced ? "" : ". No price given, so the buying price stays as it was."}`,
       );
+      setQty("");
+      setPrice("");
+      setBusy(false);
       onDone();
     } catch (x) {
       toastError(x);
@@ -165,21 +225,44 @@ function AddStock({ variant: v, average, defaultRate, onDone }: { variant: Admin
 
   // rupees, with paise only when there are some
   const r = (x: number) => formatPrice(x, { paise: Math.round(x * 100) % 100 !== 0 });
-  const before = paisa(q * p);
+  const before = priced ? paisa(q * p) : 0;
   const gst = paisa((before * rate) / 100);
   const from = Math.max(held, 0);
   const claimable = bill && !!(suppliers ?? []).find((s) => s.id === supplier)?.gstin;
+  const per1 = box ? "box" : "piece";
 
   return (
     <form className="stk-form" onSubmit={submit}>
+      {/* 0. pieces or a box size, when the option comes in boxes */}
+      {boxes.length > 0 && (
+        <div className="ape-field">
+          <span id={`stk-u-${v.id}`}>Adding</span>
+          <div className="stk-seg stk-seg--alone stk-units" role="radiogroup" aria-labelledby={`stk-u-${v.id}`}>
+            {[
+              { id: "", label: "Loose pieces" },
+              ...boxes.map((b) => ({
+                id: b.id,
+                label: `Boxes of ${b.pack_of}`,
+              })),
+            ].map((o) => (
+              <button key={o.id || "loose"} type="button" role="radio" aria-checked={unit === o.id} className={unit === o.id ? "is-on" : ""} onClick={() => setUnit(o.id)}>
+                {o.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {/* 1. how many, and what they cost */}
       <div className="stk-row">
         <label className="ape-field stk-qty">
-          <span>How many</span>
+          <span>{box ? "How many boxes" : "How many"}</span>
           <input inputMode="numeric" value={qty} placeholder="0" autoFocus onChange={(e) => setQty(e.target.value.replace(/\D/g, ""))} />
         </label>
         <div className="ape-field stk-price">
-          <span id={`stk-p-${v.id}`}>{incl ? "Price (incl. GST)" : "Price (excl. GST)"}</span>
+          <span id={`stk-p-${v.id}`}>
+            {`Price ${incl ? "incl." : "excl."} GST`}
+            {noPrice && !bill ? " (optional)" : ""}
+          </span>
           <div className="stk-pricebox">
             <input aria-labelledby={`stk-p-${v.id}`} inputMode="decimal" value={price} placeholder="₹0" onChange={(e) => priceTyping(e.target.value) && setPrice(e.target.value)} />
             <div className="stk-seg" role="group" aria-label="The price is for">
@@ -194,27 +277,29 @@ function AddStock({ variant: v, average, defaultRate, onDone }: { variant: Admin
         </div>
       </div>
 
-      {/* 2. GST */}
-      <div className="ape-field stk-gst">
-        <span id={`stk-g-${v.id}`}>GST</span>
-        <div className="stk-gstrow">
-          <select aria-labelledby={`stk-g-${v.id}`} value={rate} onChange={(e) => setRate(Number(e.target.value))}>
-            {BRACKETS.map((b) => (
-              <option key={b} value={b}>
-                {b}%
-              </option>
-            ))}
-          </select>
-          <div className="stk-seg stk-seg--alone" role="group" aria-label="Is the price inclusive or exclusive of GST?">
-            <button type="button" className={!incl ? "is-on" : ""} aria-pressed={!incl} onClick={() => setIncl(false)}>
-              Exclusive
-            </button>
-            <button type="button" className={incl ? "is-on" : ""} aria-pressed={incl} onClick={() => setIncl(true)}>
-              Inclusive
-            </button>
+      {/* 2. GST: only matters once there's a price (the product's rate, exclusive) */}
+      {!noPrice && (
+        <div className="ape-field stk-gst">
+          <span id={`stk-g-${v.id}`}>GST</span>
+          <div className="stk-gstrow">
+            <select aria-labelledby={`stk-g-${v.id}`} value={rate} onChange={(e) => setRate(Number(e.target.value))}>
+              {BRACKETS.map((b) => (
+                <option key={b} value={b}>
+                  {b}%
+                </option>
+              ))}
+            </select>
+            <div className="stk-seg stk-seg--alone" role="group" aria-label="Is the price inclusive or exclusive of GST?">
+              <button type="button" className={!incl ? "is-on" : ""} aria-pressed={!incl} onClick={() => setIncl(false)}>
+                Exclusive
+              </button>
+              <button type="button" className={incl ? "is-on" : ""} aria-pressed={incl} onClick={() => setIncl(true)}>
+                Inclusive
+              </button>
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       {/* 3. the supplier bill, only when there is one */}
       <details className="stk-bill" open={supplier !== "" || billNo !== ""}>
@@ -253,6 +338,24 @@ function AddStock({ variant: v, average, defaultRate, onDone }: { variant: Admin
       </details>
 
       {/* 4. what happens, in three lines */}
+      {valid && !priced && (
+        <dl className="stk-sumcard" aria-live="polite">
+          <div>
+            <dt>Stock</dt>
+            <dd>
+              {v.track_stock ? held : "not counted"} → <b>{from + pieces}</b>
+              {!v.track_stock && <small>Counting starts with this.</small>}
+            </dd>
+          </div>
+          <div>
+            <dt>Purchase price</dt>
+            <dd>
+              {average != null ? <b>{r(average)}</b> : "Not set"}
+              <small>No price given, so it stays as it is. Type one to work out the average.</small>
+            </dd>
+          </div>
+        </dl>
+      )}
       {valid && preview != null && (
         <dl className="stk-sumcard" aria-live="polite">
           <div>
@@ -263,7 +366,7 @@ function AddStock({ variant: v, average, defaultRate, onDone }: { variant: Admin
                 {r(before)} excl. GST + {r(gst)} GST
               </small>
               <small>
-                {r(p)} each excl. GST{q > 1 ? ` × ${q}` : ""}
+                {r(p)} per {per1} excl. GST{q > 1 ? ` × ${q}` : ""}
                 {paisa(Math.abs(paisa(q * typedEach) - (incl ? paisa(before + gst) : before))) > 0
                   ? ` · ${Math.round(Math.abs(paisa(q * typedEach) - (incl ? paisa(before + gst) : before)) * 100)} paise off from rounding`
                   : ""}
@@ -274,7 +377,7 @@ function AddStock({ variant: v, average, defaultRate, onDone }: { variant: Admin
           <div>
             <dt>Stock</dt>
             <dd>
-              {v.track_stock ? held : "not counted"} → <b>{from + q}</b>
+              {v.track_stock ? held : "not counted"} → <b>{from + pieces}</b>
             </dd>
           </div>
           <div>
@@ -286,7 +389,7 @@ function AddStock({ variant: v, average, defaultRate, onDone }: { variant: Admin
                 <details className="stk-how">
                   <summary>How?</summary>
                   <small>
-                    ({from} units × {r(average)} + {q} units × {r(p)}) ÷ {from + q} units
+                    ({from} units × {r(average)} + {pieces} units × {r(paisa(p / pack))}) ÷ {from + pieces} units
                   </small>
                 </details>
               ) : (
@@ -298,10 +401,12 @@ function AddStock({ variant: v, average, defaultRate, onDone }: { variant: Admin
       )}
 
       <div className="stk-submit">
-        <button className="stk-go" disabled={!valid || busy}>
-          {busy ? "Adding" : q > 0 ? `Add ${q} to stock` : "Add stock"}
+        <button className="stk-go" disabled={!valid || busy} title={why || undefined}>
+          {busy ? "Adding" : q > 0 ? (box ? `Add ${q} ${unitWord} (${pieces} pieces)` : `Add ${q} to stock`) : "Add stock"}
         </button>
       </div>
+      {/* a button that can't be used says why */}
+      {why && <p className={`stk-why ${q <= 0 ? "is-soft" : ""}`}>{why}</p>}
     </form>
   );
 }
@@ -341,12 +446,29 @@ function CorrectCount({ variant: v, boxSizes, onDone }: { variant: AdminVariant;
         boxSizes.map((size, i) => (
           <label key={size} className="ape-field">
             <span>Full boxes of {size}</span>
-            <input inputMode="numeric" value={boxes[size] ?? ""} placeholder="0" autoFocus={i === 0} onChange={(e) => setBoxes({ ...boxes, [size]: e.target.value.replace(/\D/g, "") })} />
+            <input
+              inputMode="numeric"
+              value={boxes[size] ?? ""}
+              placeholder="0"
+              autoFocus={i === 0}
+              onChange={(e) =>
+                setBoxes({
+                  ...boxes,
+                  [size]: e.target.value.replace(/\D/g, ""),
+                })
+              }
+            />
           </label>
         ))}
       <label className="ape-field">
         <span>{byBox ? "Loose pieces" : "New count"}</span>
-        <input inputMode="numeric" value={count} placeholder={byBox ? "0" : v.track_stock ? String(v.stock_qty) : "0"} autoFocus={!byBox} onChange={(e) => setCount(e.target.value.replace(/\D/g, ""))} />
+        <input
+          inputMode="numeric"
+          value={count}
+          placeholder={byBox ? "0" : v.track_stock ? String(v.stock_qty) : "0"}
+          autoFocus={!byBox}
+          onChange={(e) => setCount(e.target.value.replace(/\D/g, ""))}
+        />
       </label>
       {byBox && typed && (
         <p className="stk-total">
@@ -358,10 +480,11 @@ function CorrectCount({ variant: v, boxSizes, onDone }: { variant: AdminVariant;
         <input value={note} placeholder="e.g. counted the shelf, 2 broken" onChange={(e) => setNote(e.target.value)} />
       </label>
       <div className="stk-submit">
-        <button className="stk-go" disabled={!valid || busy}>
+        <button className="stk-go" disabled={!valid || busy} title={!typed ? "Type the count" : !note.trim() ? "Say why the count changed" : undefined}>
           {busy ? "Saving" : "Save adjustment"}
         </button>
       </div>
+      {!valid && <p className="stk-why is-soft">{!typed ? "Type the count you have now." : "Say why the count changed."}</p>}
     </form>
   );
 }

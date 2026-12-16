@@ -54,6 +54,25 @@ function ReviewsPageOriginal() {
     }
   }
 
+  // every waiting review published, in one go
+  async function publishAll() {
+    const list = (rows ?? []).filter((r) => r.status === "pending");
+    setBusy("all");
+    let n = 0;
+    try {
+      for (const r of list) {
+        await setReviewStatus(r.id, "approved");
+        n++;
+        setRows((all) => (all ?? []).map((x) => (x.id === r.id ? { ...x, status: "approved" } : x)));
+      }
+      toast(`${n} review${n === 1 ? "" : "s"} published`);
+    } catch (e) {
+      toastError(`${n} published, then: ${errText(e)}`);
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function remove(r: AdminReview) {
     setBusy(r.id);
     try {
@@ -89,6 +108,13 @@ function ReviewsPageOriginal() {
         ))}
       </div>
 
+      {tab === "pending" && counts.pending > 1 && (
+        <div className="adm-actions" style={{ marginBottom: 12 }}>
+          <button type="button" className="adm-btn pri" disabled={!!busy} onClick={() => void publishAll()}>
+            {busy === "all" ? "Publishing" : `Publish all ${counts.pending} waiting`}
+          </button>
+        </div>
+      )}
       <div className="adm-stack">
         {rows === null && !err ? (
           <p className="adm-muted">Loading.</p>

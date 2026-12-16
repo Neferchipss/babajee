@@ -7,7 +7,7 @@ import { isAdminDemo, adminApi } from "@/lib/admin-api";
 import type { AdminCategory, AdminProduct } from "@/lib/admin-data";
 import { errText } from "@/lib/orders-db";
 import { FIELD_LABELS, planImport, planSummary, type ImportField, type ImportPlan } from "@/lib/product-import";
-import { downloadTemplate, runImport } from "@/lib/product-import-run";
+import { downloadTemplate, runImport, type ImportResult } from "@/lib/product-import-run";
 import { useAdminStyle } from "@/lib/admin-style";
 import AroniumImport from "@/components/admin/shells/AroniumImport";
 import { readSheet } from "@/lib/stock-in/sheet";
@@ -16,7 +16,7 @@ import { readSheet } from "@/lib/stock-in/sheet";
 // codes, GST and more from an .xlsx or .csv, one row per option. The sheet is
 // read here in the browser, matched to the shop (lib/product-import.ts), and
 // shown as a plan; nothing is written until "Apply" is pressed. New products
-// come in as drafts.
+// come in on the shop or as drafts, as picked; missing categories can be made.
 export default function ImportPage() {
   return useAdminStyle() === "aronium" ? <AroniumImport /> : <ImportOriginal />;
 }
@@ -29,7 +29,11 @@ function ImportOriginal() {
   const [plan, setPlan] = useState<ImportPlan | null>(null);
   const [err, setErr] = useState("");
   const [going, setGoing] = useState<{ done: number; of: number } | null>(null);
-  const [result, setResult] = useState<{ ok: number; failed: { what: string; why: string }[] } | null>(null);
+  const [result, setResult] = useState<ImportResult | null>(null);
+  const [rows, setRows] = useState<string[][] | null>(null);
+  // new products: on the shop (those with a price) or drafts; categories the sheet names but the shop lacks: made
+  const [live, setLive] = useState(true);
+  const [makeCats, setMakeCats] = useState(false);
 
   const load = () => Promise.all([api.listProducts(), api.listCategories()]).then(([p, c]) => (setProducts(p), setCats(c)));
   useEffect(() => {
@@ -42,9 +46,10 @@ function ImportOriginal() {
     setErr("");
     setResult(null);
     try {
-      const rows = readSheet({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
+      const read = readSheet({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
       setFile(f.name);
-      setPlan(planImport(rows, products, cats));
+      setRows(read);
+      setPlan(planImport(read, products, cats, { makeCategories: makeCats }));
     } catch (e) {
       setPlan(null);
       setErr(e instanceof Error ? e.message : errText(e));
@@ -53,7 +58,7 @@ function ImportOriginal() {
 
   async function apply() {
     if (!plan) return;
-    const res = await runImport(api, plan, (done, of) => setGoing({ done, of }));
+    const res = await runImport(api, plan, (done, of) => setGoing({ done, of }), { live });
     setGoing(null);
     setResult(res);
     setPlan(null);
@@ -74,7 +79,7 @@ function ImportOriginal() {
         <h1>Import from a sheet</h1>
         <p>
           Add products, or update prices, stock, codes, GST and more, from an Excel (.xlsx) or .csv file with one row per option. You see exactly what will change before
-          anything is saved. New products come in as drafts. Empty cells are left alone, never wiped.
+          anything is saved. New products go on the shop (if they have a price) or in as drafts, as you choose. Empty cells are left alone, never wiped.
         </p>
       </header>
       {err && <p className="adm-err">{err}</p>}
@@ -115,10 +120,31 @@ function ImportOriginal() {
             </div>
           </div>
 
+          <div className="adm-stack" style={{ gap: 6, margin: "8px 0" }}>
+            {plan.newProducts.length > 0 && (
+              <label className="adm-small" style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} />
+                Put new products on the shop (those with a selling price; the rest come in as drafts)
+              </label>
+            )}
+            {plan.missingCategories.length > 0 && (
+              <label className="adm-small" style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <input
+                  type="checkbox"
+                  checked={makeCats}
+                  onChange={(e) => {
+                    setMakeCats(e.target.checked);
+                    if (rows && products) setPlan(planImport(rows, products, cats, { makeCategories: e.target.checked }));
+                  }}
+                />
+                Create missing categories: {plan.missingCategories.join(", ")}
+              </label>
+            )}
+          </div>
           {plan.problems.length > 0 && (
             <details className="imp-block" open>
               <summary>
-                {plan.problems.length} note{plan.problems.length === 1 ? "" : "s"}: a row with a mistake is skipped; a stock note only leaves that stock alone
+                {plan.problems.length} note{plan.problems.length === 1 ? "" : "s"}: a row with a mistake is skipped; a stock count for an uncounted option starts it counting
               </summary>
               <ul className="imp-list">
                 {plan.problems.map((p, i) => (
@@ -179,14 +205,16 @@ function ImportOriginal() {
           )}
           {plan.newProducts.length > 0 && (
             <details className="imp-block" open>
-              <summary>{plan.newProducts.length} new products (as drafts)</summary>
+              <summary>
+                {plan.newProducts.length} new products ({live ? "on the shop if priced, else drafts" : "as drafts"})
+              </summary>
               <ul className="imp-list">
                 {plan.newProducts.map((n) => (
                   <li key={n.key}>
                     <b>
                       Row{n.rows.length > 1 ? "s" : ""} {n.rows.join(", ")}
                     </b>{" "}
-                    {n.name} <span className="adm-muted">in {n.categoryName}</span>
+                    {n.name} <span className="adm-muted">in {n.categoryName}{n.categoryId.startsWith("new:") ? " (new category)" : ""}</span>
                     {" · "}
                     {n.options.map((o) => `${o.label === "Default" ? "" : `${o.label} `}${o.variant.price != null ? `₹${o.variant.price}` : "no price"}`).join(", ")}
                   </li>
@@ -202,7 +230,9 @@ function ImportOriginal() {
         <section className="adm-card">
           <h2 style={{ marginTop: 0 }}>Done</h2>
           <p>
-            {result.ok} saved{result.failed.length ? `, ${result.failed.length} didn't go in:` : "."}
+            {result.ok} saved{result.live ? `, ${result.live} new on the shop` : ""}
+            {result.drafts.length ? `, ${result.drafts.length} new as drafts` : ""}
+            {result.failed.length ? `, ${result.failed.length} didn't go in:` : "."}
           </p>
           {result.failed.length > 0 && (
             <ul className="imp-list">
@@ -213,9 +243,11 @@ function ImportOriginal() {
               ))}
             </ul>
           )}
-          <Link className="adm-btn" href="/admin/products?need=hidden">
-            See the new drafts
-          </Link>
+          {result.drafts.length > 0 && (
+            <Link className="adm-btn" href="/admin/products?need=hidden">
+              See the drafts
+            </Link>
+          )}
         </section>
       )}
     </div>

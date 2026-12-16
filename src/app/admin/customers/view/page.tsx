@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
-import AddressMap from "@/components/admin/AddressMap";
 import CustomerActivity from "@/components/admin/CustomerActivity";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { money, StatusPill, when } from "@/components/admin/ui";
@@ -15,6 +14,7 @@ import { ageOf, dobLabel } from "@/lib/age";
 import { useAdminStyle } from "@/lib/admin-style";
 import AroniumCustomerView from "@/components/admin/shells/AroniumCustomerView";
 import CustomerCredit from "@/components/admin/counter/CustomerCredit";
+import { AddressEditor, ContactEditor } from "@/components/admin/customer/contact";
 
 // One customer: what they have spent, their orders, saved addresses and the
 // staff's private notes about them.
@@ -186,7 +186,7 @@ function CustomerViewOriginal() {
 
           <CustomerActivity id={id} orders={d?.orders ?? []} saved={saved} />
 
-          <SupportHistory customerId={c.id} userId={user?.id} notes={d?.notes ?? []} orders={d?.orders ?? []} onChange={load} />
+          <SupportHistory customerId={c.id} email={c.email} userId={user?.id} notes={d?.notes ?? []} orders={d?.orders ?? []} onChange={load} />
         </div>
 
         <div className="adm-stack">
@@ -210,34 +210,11 @@ function CustomerViewOriginal() {
           <CustomerCredit id={c.id} />
           <section className="adm-card">
             <h2>Contact</h2>
-            <p className="adm-small" style={{ margin: 0 }}>
-              {c.phone && (
-                <>
-                  <a href={`tel:${c.phone.replace(/\s/g, "")}`}>{c.phone}</a>
-                  <br />
-                </>
-              )}
-              <span className="adm-muted">{c.email}</span>
-            </p>
+            <ContactEditor key={c.phone + c.email} c={c} onSaved={load} />
           </section>
           <section className="adm-card">
             <h2>Addresses</h2>
-            {!d?.addresses.length ? (
-              <p className="adm-muted adm-small">None saved.</p>
-            ) : (
-              d.addresses.map((a) => (
-                <div key={a.id} className="adm-small" style={{ margin: "0 0 16px" }}>
-                  <strong>{a.label}</strong>
-                  {a.is_default && <span className="adm-muted"> · default</span>}
-                  <br />
-                  <span className="adm-muted">
-                    {a.recipient_name}, {a.line1}
-                    {a.line2 && `, ${a.line2}`}, {a.city}, {a.state} {a.pincode}
-                  </span>
-                  <AddressMap lat={a.latitude} lng={a.longitude} label={`${a.label}, ${a.line1}`} />
-                </div>
-              ))
-            )}
+            <AddressEditor c={c} addresses={d?.addresses ?? []} onChanged={load} />
           </section>
           <section className="adm-card">
             <h2>Sign-ins</h2>

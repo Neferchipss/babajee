@@ -7,10 +7,10 @@ import { useEffect, useRef, useState } from "react";
 import { type AdminCategory, type AdminProduct } from "@/lib/admin-data";
 import { isAdminDemo } from "@/lib/admin-api";
 import { toast, toastError } from "@/components/admin/Toaster";
-import { Api, STATUSES, mainPrice, needsOf } from "./editor/ProductBasics";
+import { Api, STATUSES, blockedText, factsOf, mainPrice, needsOf, publishCheck, warnText } from "./editor/ProductBasics";
 import { AddPhotos, PhotoGroup } from "./editor/Photos";
 import { useBoxes, usePhotoManager } from "./editor/useProductParts";
-import { Pricing } from "./editor/Pricing";
+import { HsnField, Pricing } from "./editor/Pricing";
 import { StockHistory } from "./editor/Details";
 
 // the product list and table use these too
@@ -140,7 +140,17 @@ export default function ProductEditor({
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const { boxMode, setup: boxSetup, addBox } = useBoxes(product, categories, api, run);
+  const { boxMode, setup: boxSetup, addBox, enable: enableBoxes } = useBoxes(product, categories, api, run);
+  // the one publish rule: a name and a price are needed; a photo and an HSN code are warned about
+  const fullHref = `/admin/products/edit?id=${product.id}${isAdminDemo() ? "&demo=1" : ""}`;
+  async function changeStatus(s: (typeof STATUSES)[number][0]) {
+    const c = publishCheck(factsOf(product));
+    if (s === "published" && !c.ok) {
+      toastError(blockedText(c.missing));
+      return;
+    }
+    if ((await run(() => api.setProductStatus(product, s))) && s === "published" && c.recommended.length) toast(`${product.name} is on the shop. ${warnText(c.recommended, "below")}`, { tone: "info" });
+  }
   const { many, uploading, addFiles, itemsOf, groupProps, dragRef } = usePhotoManager(product, api, run, (n) => toast(`${n} photo${n === 1 ? "" : "s"} added to ${product.name}`));
   const needs = needsOf(product);
 
@@ -186,16 +196,17 @@ export default function ProductEditor({
           {/* draft while it's being prepared, on the shop, or archived when retired */}
           <span className="ape-status" role="radiogroup" aria-label="Status">
             {STATUSES.map(([s, label, hint]) => (
-              <button key={s} type="button" role="radio" aria-checked={product.status === s} title={hint} className={product.status === s ? `is-on is-${s}` : ""} onClick={() => product.status !== s && run(() => api.setProductStatus(product, s))}>
+              <button key={s} type="button" role="radio" aria-checked={product.status === s} title={hint} className={product.status === s ? `is-on is-${s}` : ""} onClick={() => product.status !== s && void changeStatus(s)}>
                 {label}
               </button>
             ))}
           </span>
         </div>
-        {(needs.photo || needs.price) && (
+        {(needs.photo || needs.price || !product.hsn) && (
           <div className="ape-summary">
-            {needs.photo && <em>Needs a photo</em>}
-            {needs.price && <em>Needs a selling price</em>}
+            {needs.price && <em>Needs a selling price to go on the shop</em>}
+            {needs.photo && <em>No photo yet (recommended)</em>}
+            {!product.hsn && <em>No HSN code: invoices need it (below)</em>}
           </div>
         )}
         {err && <p className="ape-err">{err}</p>}
@@ -295,11 +306,20 @@ export default function ProductEditor({
           )}
         />
 
-        {/* the rest (description, type and sub-categories, codes, tax, the
-            search listing) is on the product's full page */}
+        {/* boxes can be added to any product, without changing its category */}
+        {!boxMode && (
+          <button type="button" className="ape-chip" onClick={enableBoxes}>
+            + Sell in boxes
+          </button>
+        )}
+
+        {/* the HSN code, printed on invoices (the slab is under Price) */}
+        <HsnField key={product.id + product.hsn} product={product} onSave={(hsn) => void run(() => api.updateProduct(product.id, { hsn }))} />
+
+        {/* the rest (description, type and sub-categories, codes, collections,
+            the search listing) is on the product's full page */}
         <p className="ape-hint ape-more">
-          Description, type and sub-categories, codes, tax and the search listing are on the{" "}
-          <Link href={`/admin/products/edit?id=${product.id}${isAdminDemo() ? "&demo=1" : ""}`}>full page</Link>.
+          Description, type and sub-categories, codes, collections and the search listing are on the <Link href={fullHref}>full page</Link>.
         </p>
       </div>
     </div>

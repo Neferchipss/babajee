@@ -1,7 +1,7 @@
 /* Aronium-style screens, set C: Product groups, Import, Stock history,
    Suppliers, a customer's card, Sign-ins, Activity log, Product taxes (HSN),
    Tax returns and Admin design. Aronium's colours: ground #252525, panels
-   #333, blue #1ba1e2, hover #484e55, borders #595e57. */
+   #333, blue var(--ar-blue), hover #484e55, borders #595e57. */
 
 /* a padded area under the toolbar */
 .arc-pane {
@@ -25,8 +25,8 @@
 }
 .arc .adm-input:focus-visible,
 .arc-pane .adm-input:focus-visible {
-  outline: 1px solid #1ba1e2;
-  border-color: #1ba1e2;
+  outline: 1px solid var(--ar-blue);
+  border-color: var(--ar-blue);
 }
 .arc .adm-input[aria-invalid="true"] {
   border-color: #c62828;
@@ -54,12 +54,12 @@
   background: #484e55;
 }
 .arc-btn:disabled {
-  color: #777;
+  color: #a9a9a9;
   cursor: default;
 }
 .arc-btn.is-pri {
-  background: #1ba1e2;
-  border-color: #1ba1e2;
+  background: var(--ar-blue);
+  border-color: var(--ar-blue);
 }
 .arc-btn.is-pri:hover:not(:disabled) {
   background: #3bb3ec;
@@ -134,7 +134,7 @@
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  background: #1ba1e2;
+  background: var(--ar-blue);
   color: #fff;
 }
 .arc-steps > li.is-wait {
@@ -228,7 +228,7 @@
 }
 .arc-role {
   padding: 1px 8px;
-  background: #1ba1e2;
+  background: var(--ar-blue);
   color: #fff !important;
   font-size: 12px !important;
 }
@@ -299,7 +299,7 @@
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
-  background: #1ba1e2;
+  background: var(--ar-blue);
   font-size: 15px;
 }
 .arc-sub-head b {
@@ -347,7 +347,7 @@
   border-left: 4px solid transparent;
 }
 .arc-design.is-on {
-  border-left-color: #1ba1e2;
+  border-left-color: var(--ar-blue);
 }
 .arc-design h3 {
   margin: 0;
@@ -428,5 +428,5 @@
   cursor: pointer;
 }
 .arc-picks input {
-  accent-color: #1ba1e2;
+  accent-color: var(--ar-blue);
 }

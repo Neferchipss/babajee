@@ -130,3 +130,12 @@ export function amountInWords(amount: number) {
   const paise = Math.round((amount - rupees) * 100);
   return `Rupees ${words(rupees)}${paise ? ` and ${two(paise)} Paise` : ""} Only`;
 }
+
+// The invoices screens' search box: every word typed is found in one of the
+// document's fields (number, order, buyer, GSTIN), case ignored.
+export function invoiceMatch(q: string, fields: (string | null | undefined)[]) {
+  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const hay = fields.filter(Boolean).join(" ").toLowerCase();
+  return words.every((w) => hay.includes(w));
+}

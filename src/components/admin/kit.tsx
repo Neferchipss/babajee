@@ -33,16 +33,51 @@ export function useDraft<T>(saved: T) {
   return { draft, set, setDraft, dirty, reset };
 }
 
-export function SaveBar({ dirty, busy, onSave, onDiscard, label = "Unsaved changes", saveLabel = "Save" }: { dirty: boolean; busy?: boolean; onSave: () => void; onDiscard: () => void; label?: string; saveLabel?: string }) {
-  // leaving the page with unsaved changes asks first
+// Leaving with unsaved typing asks first: closing or reloading the tab (the
+// browser's own question) and following a link inside the admin to another
+// page (the menu, a tab, a breadcrumb). Use it on any page with a Save
+// button; several forms on one page share one question.
+const LEAVE_QUESTION = "You have unsaved changes. Leave without saving them?";
+const dirtyForms = new Set<symbol>();
+const onUnload = (e: BeforeUnloadEvent) => {
+  e.preventDefault();
+};
+// before the link's own handler: "Cancel" stops the move
+const onLinkClick = (e: MouseEvent) => {
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  const a = (e.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+  if (!a || a.target === "_blank" || a.hasAttribute("download")) return;
+  const to = new URL(a.href, window.location.href);
+  if (to.origin !== window.location.origin) return;
+  // the same page with another filter keeps what's typed
+  if (to.pathname === window.location.pathname) return;
+  if (!window.confirm(LEAVE_QUESTION)) {
+    e.preventDefault();
+    e.stopPropagation();
+  } else dirtyForms.clear();
+};
+export function useLeaveGuard(dirty: boolean) {
   useEffect(() => {
     if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
+    const me = Symbol();
+    if (!dirtyForms.size) {
+      window.addEventListener("beforeunload", onUnload);
+      document.addEventListener("click", onLinkClick, true);
+    }
+    dirtyForms.add(me);
+    return () => {
+      dirtyForms.delete(me);
+      if (!dirtyForms.size) {
+        window.removeEventListener("beforeunload", onUnload);
+        document.removeEventListener("click", onLinkClick, true);
+      }
     };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
+}
+
+export function SaveBar({ dirty, busy, onSave, onDiscard, label = "Unsaved changes", saveLabel = "Save" }: { dirty: boolean; busy?: boolean; onSave: () => void; onDiscard: () => void; label?: string; saveLabel?: string }) {
+  // leaving the page with unsaved changes asks first
+  useLeaveGuard(dirty);
   if (!dirty) return null;
   return (
     <div className="kit-savebar" role="region" aria-label="Unsaved changes">

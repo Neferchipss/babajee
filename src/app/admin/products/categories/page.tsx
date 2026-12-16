@@ -12,6 +12,7 @@ import { errText, getSettings } from "@/lib/orders-db";
 import { slugify } from "@/lib/slug";
 import { SUBCATEGORY_RULES } from "@/lib/subcategory-rules";
 import AroniumProductGroups from "@/components/admin/shells/AroniumProductGroups";
+import { DeleteCategoryDialog } from "@/components/admin/product/CatalogueDialogs";
 import { useAdminStyle } from "@/lib/admin-style";
 import "@/components/admin/admin-products.css";
 import "./categories.css";
@@ -57,6 +58,11 @@ function CategoriesOriginal() {
     for (const p of products) m.set(p.category_id, (m.get(p.category_id) ?? 0) + 1);
     return m;
   }, [products]);
+  const archivedCount = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const p of products) if (p.status === "archived") m.set(p.category_id, (m.get(p.category_id) ?? 0) + 1);
+    return m;
+  }, [products]);
   const openId = params.get("id") ?? cats?.[0]?.id ?? "";
   const open = cats?.find((c) => c.id === openId) ?? null;
   const pick = (id: string) => router.replace(`/admin/products/categories?id=${id}`, { scroll: false });
@@ -95,14 +101,14 @@ function CategoriesOriginal() {
     <div className="cat">
       <PageHead
         title="Categories"
-        help="Each type of product (Bongs, Rolling Papers…) and the sub-categories inside it. Products pick their type and sub-categories from these lists; new ones are only made here."
+        help="Each category of product (Bongs, Rolling Papers…) and the sub-categories inside it. Products pick their category and sub-categories from these lists. A new category can also be added from the + on Products."
       />
       {err && <Failed error={err} onRetry={load} />}
       {cats === null && !err ? (
         <Loading what="categories" />
       ) : cats ? (
         <div className="cat-layout">
-          <aside className="adm-card cat-list" aria-label="Types">
+          <aside className="adm-card cat-list" aria-label="Categories">
             <ul>
               {cats.map((c, i) => (
                 <li key={c.id} className={c.id === openId ? "is-on" : ""}>
@@ -110,6 +116,7 @@ function CategoriesOriginal() {
                     <span className="cat-pick-name">{c.name}</span>
                     <small>
                       {count.get(c.id) ?? 0} products
+                      {archivedCount.get(c.id) ? ` (${archivedCount.get(c.id)} archived)` : ""}
                       {!c.is_visible && " · hidden"}
                       {c.sold_in_boxes && " · boxes"}
                     </small>
@@ -126,7 +133,7 @@ function CategoriesOriginal() {
               ))}
             </ul>
             <form className="cat-new" onSubmit={add}>
-              <input className="adm-input" value={newName} maxLength={60} placeholder="New type, e.g. Vaporizers" aria-label="New type" onChange={(e) => setNewName(e.target.value)} />
+              <input className="adm-input" value={newName} maxLength={60} placeholder="New category, e.g. Vaporizers" aria-label="New category" onChange={(e) => setNewName(e.target.value)} />
               <button className="adm-btn pri" disabled={busy || !newName.trim()}>
                 Add
               </button>
@@ -137,6 +144,7 @@ function CategoriesOriginal() {
               key={open.id}
               api={api}
               cat={open}
+              categories={cats}
               products={products.filter((p) => p.category_id === open.id)}
               onChanged={load}
               onDeleted={() => {
@@ -145,7 +153,7 @@ function CategoriesOriginal() {
               }}
             />
           ) : (
-            <Empty title="No types yet">Add the first one on the left.</Empty>
+            <Empty title="No categories yet">Add the first one on the left.</Empty>
           )}
         </div>
       ) : null}
@@ -155,7 +163,7 @@ function CategoriesOriginal() {
 
 type Api = ReturnType<typeof adminApi>;
 
-function TypeEditor({ api, cat, products, onChanged, onDeleted }: { api: Api; cat: AdminCategory; products: AdminProduct[]; onChanged: () => Promise<void>; onDeleted: () => void }) {
+function TypeEditor({ api, cat, categories, products, onChanged, onDeleted }: { api: Api; cat: AdminCategory; categories: AdminCategory[]; products: AdminProduct[]; onChanged: () => Promise<void>; onDeleted: () => void }) {
   const saved = { name: cat.name, tagline: cat.tagline ?? "", is_visible: cat.is_visible, sold_in_boxes: !!cat.sold_in_boxes };
   const { draft, set, dirty, reset } = useDraft(saved);
   const [busy, setBusy] = useState(false);
@@ -163,7 +171,7 @@ function TypeEditor({ api, cat, products, onChanged, onDeleted }: { api: Api; ca
 
   async function save() {
     if (!draft.name.trim()) {
-      toastError("A type needs a name.");
+      toastError("A category needs a name.");
       return;
     }
     setBusy(true);
@@ -177,18 +185,6 @@ function TypeEditor({ api, cat, products, onChanged, onDeleted }: { api: Api; ca
     setBusy(false);
   }
 
-  async function remove() {
-    setBusy(true);
-    try {
-      await api.deleteCategory(cat.id);
-      toast(`${cat.name} deleted`);
-      setDeleting(false);
-      onDeleted();
-    } catch (x) {
-      toastError(errText(x));
-    }
-    setBusy(false);
-  }
 
   return (
     <div className="cat-edit">
@@ -205,7 +201,7 @@ function TypeEditor({ api, cat, products, onChanged, onDeleted }: { api: Api; ca
           </label>
         </div>
         <div className="cat-toggles">
-          <Toggle on={draft.is_visible} label="On the shop" hint={draft.is_visible ? "Shoppers see this type and its products" : "Hidden: its shelf isn't shown"} onChange={(v) => set({ is_visible: v })} />
+          <Toggle on={draft.is_visible} label="On the shop" hint={draft.is_visible ? "Shoppers see this category and its products" : "Hidden: its shelf isn't shown"} onChange={(v) => set({ is_visible: v })} />
           <Toggle on={draft.sold_in_boxes} label="Comes in boxes" hint="Bought and stocked in boxes (Box of 24, Box of 50), sold as pieces. Selling a whole box is optional, per product" onChange={(v) => set({ sold_in_boxes: v })} />
         </div>
         <p className="adm-muted adm-small cat-addr">On the shop at /shop/{cat.slug}/</p>
@@ -219,15 +215,27 @@ function TypeEditor({ api, cat, products, onChanged, onDeleted }: { api: Api; ca
       <TypeTax api={api} cat={cat} products={products} onChanged={onChanged} />
 
       <section className="adm-card cat-card cat-danger">
-        <h2>Delete this type</h2>
+        <h2>Delete this category</h2>
         <p className="adm-muted adm-small">
-          {products.length ? `It has ${products.length} products. Move them to another type first (on each product), then it can be deleted.` : "It has no products, so it can be deleted."}
+          {products.length
+            ? `It has ${products.length} products${products.some((p) => p.status === "archived") ? ` (${products.filter((p) => p.status === "archived").length} of them archived)` : ""}. Deleting moves them all to another category you pick first.`
+            : "It has no products, so it can be deleted."}
         </p>
-        <button type="button" className="adm-btn bad" disabled={products.length > 0} onClick={() => setDeleting(true)}>
+        <button type="button" className="adm-btn bad" onClick={() => setDeleting(true)}>
           Delete {cat.name}
         </button>
       </section>
-      <Confirm open={deleting} title={`Delete ${cat.name}?`} body="Its sub-categories go with it. This can't be undone." confirmLabel="Delete" busy={busy} onConfirm={remove} onCancel={() => setDeleting(false)} />
+      <DeleteCategoryDialog
+        cat={deleting ? cat : null}
+        categories={categories}
+        products={products}
+        api={api}
+        onClose={() => setDeleting(false)}
+        onDone={() => {
+          setDeleting(false);
+          onDeleted();
+        }}
+      />
     </div>
   );
 }

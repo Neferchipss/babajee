@@ -24,6 +24,8 @@ type Api = Pick<
   | "createProduct"
   | "updateProduct"
   | "deleteProduct"
+  | "productUses"
+  | "moveProducts"
   | "setProductVisibility"
   | "setProductStatus"
   | "bulkSetVisibility"
@@ -107,6 +109,8 @@ function makeDemo(): Api {
       images: [] as AdminImage[],
     })),
   );
+  // every seventh sample product counts as ordered, so it can't be deleted
+  const soldIds = new Set(products.filter((_, i) => i % 7 === 2).map((p) => p.id));
   const copy = <T,>(x: T): T => structuredClone(x);
   const find = (id: string) => products.find((p) => p.id === id)!;
   const wait = () => new Promise((r) => setTimeout(r, 120));
@@ -170,8 +174,8 @@ function makeDemo(): Api {
           sort_order: -1,
           category_slug: cat.slug,
           category_name: cat.name,
-          // counted from 0 once every option in the shop is counted, as the real one does
-          variants: [{ id: uid(), label: "Default", price: 0, stock_qty: 0, track_stock: products.every((x) => x.variants.every((v) => v.track_stock)), is_visible: true, sort_order: 0, sku: null, barcode: null, compare_at: null, pack_of: 1, unit_variant_id: null, weight_g: null, length_cm: null, width_cm: null, height_cm: null }],
+          // counted from 0 from the start, as the real one does
+          variants: [{ id: uid(), label: "Default", price: 0, stock_qty: 0, track_stock: true, is_visible: true, sort_order: 0, sku: null, barcode: null, compare_at: null, pack_of: 1, unit_variant_id: null, weight_g: null, length_cm: null, width_cm: null, height_cm: null }],
           images: [],
         },
         ...products,
@@ -211,8 +215,9 @@ function makeDemo(): Api {
         Object.assign(p.variants.find((v) => v.id === variant.id)!, patch);
       }
       else {
-        // counts stock (from 0) when another option of the product does, as the real one does
-        const track = variant.track_stock ?? p.variants.some((v) => v.track_stock);
+        // counts stock (from 0) unless the product's loose options all don't, as the real one does
+        const loose = p.variants.filter((v) => !v.unit_variant_id);
+        const track = variant.track_stock ?? (loose.length === 0 || loose.some((v) => v.track_stock));
         const unit = variant.unit_variant_id ? p.variants.find((v) => v.id === variant.unit_variant_id) : undefined;
         const pack = unit ? (variant.pack_of ?? 2) : 1;
         p.variants.push({
@@ -223,7 +228,15 @@ function makeDemo(): Api {
       }
     },
     async deleteProduct(product) {
+      // the demo's sold ones (every seventh) can't go, as ordered ones can't
+      if (soldIds.has(product.id)) throw new real.ProductOrdered(product.name);
       products = products.filter((p) => p.id !== product.id);
+    },
+    async productUses(ids) {
+      return new Map(ids.filter((id) => soldIds.has(id)).map((id) => [id, "ordered" as const]));
+    },
+    async moveProducts(ids, categoryId) {
+      for (const id of ids) await api.updateProduct(id, { category_id: categoryId, subcategory_ids: [] } as never);
     },
     // sub-categories (0063), in memory
     async listSubcategories(categoryId) {

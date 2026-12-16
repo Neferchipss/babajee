@@ -57,7 +57,8 @@ type PostReceiptInput = {
   bill_no?: string;
   bill_date?: string;
   notes?: string;
-  lines: { variant_id: string; qty: number; unit_price: number; gst_rate: number }[];
+  // unit_price null: no price given, only for "quick" (no bill) (0088)
+  lines: { variant_id: string; qty: number; unit_price: number | null; gst_rate: number }[];
 };
 
 function db() {

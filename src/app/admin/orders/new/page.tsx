@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { ProductPicker, Stepper, type Pick } from "@/components/admin/OrderForms";
+import { MethodChips } from "@/components/admin/PaymentForms";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { money } from "@/components/admin/ui";
 import { STATES } from "@/lib/addresses";
@@ -38,6 +39,9 @@ function NewOrderPageOriginal() {
   const [addr, setAddr] = useState<Addr>(NO_ADDR);
   const [notes, setNotes] = useState("");
   const [paid, setPaid] = useState(false);
+  // how it was paid, when it was; the customer collecting it from the shop (no address)
+  const [method, setMethod] = useState("");
+  const [pickup, setPickup] = useState(false);
   const [gstin, setGstin] = useState("");
   const gstinOk = gstin === "" || /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin);
   const [busy, setBusy] = useState(false);
@@ -121,7 +125,7 @@ function NewOrderPageOriginal() {
   const live = lines.filter((l) => l.qty > 0);
   const sub = r2(live.reduce((n, l) => n + priceOf(l) * l.qty, 0));
   const autoShip = settings ? (settings.free_shipping_over != null && sub >= settings.free_shipping_over ? 0 : settings.shipping) : 0;
-  const shipping = ship == null ? autoShip : Number(ship) || 0;
+  const shipping = pickup ? 0 : ship == null ? autoShip : Number(ship) || 0;
   const total = settings ? bill(live.map((l) => ({ gross: priceOf(l) * l.qty, rate: l.gst ?? settings.gst_rate, cess: settings.cess_enabled ? l.cess : 0 })), shipping, settings.gst_inclusive) : null;
 
   const problem = !live.length
@@ -130,9 +134,11 @@ function NewOrderPageOriginal() {
       ? "Type a price for every item without one."
       : !contact.name.trim() || !contact.phone.trim()
         ? "Add the customer's name and phone number."
-        : !addr.line1.trim() || !addr.city.trim() || !addr.state || !addr.pincode.trim()
-          ? "Add a full delivery address."
-          : "";
+        : !pickup && (!addr.line1.trim() || !addr.city.trim() || !addr.state || !addr.pincode.trim())
+          ? "Add a full delivery address, or tick Collects from the shop."
+          : paid && !method
+            ? "Pick how it was paid."
+            : "";
 
   async function create() {
     if (problem || !settings || !gstinOk) return;
@@ -148,8 +154,11 @@ function NewOrderPageOriginal() {
         notes,
         paid,
         gstin,
+        pickup,
+        method: paid ? method : undefined,
       });
-      toast(`Order ${o.number} created${paid ? " as paid" : ""}`);
+      if (o.payErr) toastError(new Error(`Order ${o.number} created, but not marked paid: ${o.payErr} Mark it paid on the order.`));
+      else toast(`Order ${o.number} created${paid ? ` as paid by ${method}` : ""}`);
       router.push(`/admin/orders/view?id=${o.id}`);
     } catch (e) {
       setErr(errText(e));
@@ -181,12 +190,18 @@ function NewOrderPageOriginal() {
             <input type="checkbox" checked={paid} onChange={(e) => setPaid(e.target.checked)} />
             Payment already received
           </label>
+          {paid && settings && <MethodChips methods={settings.payment_methods} value={method} onChange={setMethod} />}
           <span className="ov-gap" />
           {problem && (live.length > 0 || contact.name) && <span className="adm-muted adm-small">{problem}</span>}
           <button type="button" className="adm-btn pri ov-go" disabled={busy || !!problem || !settings} onClick={create}>
             {busy ? "Creating" : `Create order${total?.total ? ` · ${money(total.total)}` : ""}`}
           </button>
         </div>
+        {!paid && settings && settings.unpaid_hours > 0 && (
+          <p className="adm-muted adm-small" style={{ margin: "8px 0 0" }}>
+            Unpaid, it cancels itself after {settings.unpaid_hours} hours (Settings › Payments) unless it&apos;s marked paid. Tick Payment already received if they&apos;ve paid.
+          </p>
+        )}
       </section>
       {err && <p className="adm-err">{err}</p>}
 
@@ -194,7 +209,7 @@ function NewOrderPageOriginal() {
         <div className="adm-stack">
           <section className="adm-card">
             <h2>Items</h2>
-            <ProductPicker onPick={add} unpriced placeholder="Find a product by name" />
+            <ProductPicker onPick={add} unpriced placeholder="Find a product by name, code or barcode" />
             {lines.length > 0 && (
               <ul className="ov-items no-items">
                 {lines.map((l) => (
@@ -233,7 +248,9 @@ function NewOrderPageOriginal() {
                   className="adm-input no-ship"
                   inputMode="decimal"
                   aria-label="Shipping charges"
-                  value={ship ?? String(autoShip)}
+                  disabled={pickup}
+                  title={pickup ? "Collected from the shop: no delivery charge" : undefined}
+                  value={pickup ? "0" : (ship ?? String(autoShip))}
                   onChange={(e) => setShip(e.target.value.replace(/[^\d.]/g, ""))}
                 />
               </span>
@@ -332,7 +349,11 @@ function NewOrderPageOriginal() {
             </div>
 
             <h3 className="ov-h3">Deliver to</h3>
-            {saved.length > 0 && (
+            <label className="adm-check" style={{ marginBottom: 8 }}>
+              <input type="checkbox" checked={pickup} onChange={(e) => setPickup(e.target.checked)} />
+              Collects from the shop (no address, no delivery charge)
+            </label>
+            {!pickup && saved.length > 0 && (
               <div className="adm-chips no-saved" role="group" aria-label="Saved addresses">
                 {saved.map((a) => (
                   <button key={a.id} type="button" className={`adm-chip ${addr.line1 === a.line1 && addr.pincode === a.pincode ? "is-on" : ""}`} onClick={() => applyAddress(a)}>
@@ -341,7 +362,7 @@ function NewOrderPageOriginal() {
                 ))}
               </div>
             )}
-            <div className="ofm-who">
+            <div className="ofm-who" hidden={pickup}>
               <label className="adm-label wide">
                 Address
                 <input className="adm-input" value={addr.line1} onChange={(e) => setAddr({ ...addr, line1: e.target.value, latitude: null, longitude: null })} />

@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 // and lets each fade after a few seconds (errors stay a little longer).
 // They live in the layout, so a notice survives moving to another page.
 type Tone = "ok" | "bad" | "info";
-// undo: a switch that saved at once can be put back for 5 seconds
+// undo: a change that saved at once can be put back while the notice shows
 type Note = { id: number; text: string; tone: Tone; link?: { label: string; href: string }; undo?: () => void };
 
 const EVENT = "adm-toast";
@@ -36,13 +36,22 @@ export function Toaster() {
     timers.current.delete(id);
     setNotes((ns) => ns.filter((n) => n.id !== id));
   };
-  const arm = (n: Note) => timers.current.set(n.id, setTimeout(() => drop(n.id), n.tone === "bad" ? 6000 : n.undo ? 5000 : 3500));
+  // a notice with something to do (a link or Undo) stays long enough to read and act on
+  const arm = (n: Note) => timers.current.set(n.id, setTimeout(() => drop(n.id), n.link ? 12000 : n.undo ? 8000 : n.tone === "bad" ? 6000 : 3500));
 
   useEffect(() => {
     const t = timers.current;
     const on = (e: Event) => {
       const n = (e as CustomEvent<Note>).detail;
-      setNotes((ns) => [...ns.slice(-2), n]);
+      // at most three: a plain notice gives way before one with a link or Undo
+      setNotes((ns) => {
+        if (ns.length < 3) return [...ns, n];
+        const plain = ns.findIndex((x) => !x.link && !x.undo);
+        const gone = ns[plain >= 0 ? plain : 0];
+        clearTimeout(timers.current.get(gone.id));
+        timers.current.delete(gone.id);
+        return [...ns.filter((x) => x !== gone), n];
+      });
       arm(n);
     };
     window.addEventListener(EVENT, on);

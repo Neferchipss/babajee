@@ -101,3 +101,9 @@
     grid-column: 1 / -1;
   }
 }
+/* a product row's message under it: a bad HSN code, or what was saved */
+.tax-row .tax-msg {
+  grid-column: 1 / -1;
+  margin: 0;
+  justify-self: end;
+}

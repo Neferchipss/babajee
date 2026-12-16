@@ -114,10 +114,16 @@ export const ARONIUM_MENU: ArEntry[] = [
       { label: "Tax returns", href: "/admin/finance/returns" },
     ],
   },
-  // My company draws Aronium's own tabs inside the screen (Company data, Void
-  // reasons, My logo, Reset database) with the shop's settings added after
-  // them, so the menu adds none of its own
-  { label: "My company", href: "/admin/settings", icon: G.company },
+  // the shop's settings, one topic at a time; Shipping opens its topic directly
+  {
+    label: "My company",
+    href: "/admin/settings",
+    icon: G.company,
+    tabs: [
+      { label: "Shop settings", href: "/admin/settings" },
+      { label: "Shipping and couriers", href: "/admin/settings?t=delivery" },
+    ],
+  },
 ];
 
 // what the online shop adds to Aronium
@@ -129,7 +135,8 @@ export const SHOP_MENU: ArEntry[] = [
     tabs: [
       { label: "Colours and homepage", href: "/admin/storefront" },
       { label: "Banners", href: "/admin/storefront/banners" },
-      { label: "Pages, blog and FAQs", href: "/admin/storefront/pages" },
+      { label: "Pages and blog", href: "/admin/storefront/pages" },
+      { label: "FAQs", href: "/admin/storefront/pages?tab=faqs" },
       { label: "Menus", href: "/admin/storefront/menus" },
     ],
   },
@@ -158,7 +165,7 @@ export function locate(path: string, search: URLSearchParams) {
   const tabOn = (t: ArTab) => {
     if (bare(t.href) !== path) return false;
     const want = new URLSearchParams(t.href.split("?")[1] ?? "");
-    for (const k of ["tab", "view", "need"]) if ((want.get(k) ?? "") !== (search.get(k) ?? "") && !(!want.get(k) && search.get(k) === "all")) return false;
+    for (const k of ["tab", "view", "need", "t"]) if ((want.get(k) ?? "") !== (search.get(k) ?? "") && !(!want.get(k) && search.get(k) === "all")) return false;
     return true;
   };
   for (const e of all) {

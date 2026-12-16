@@ -4131,3 +4131,131 @@ body:has(.adm-frame) .ftr {
 /* settings: a topic with unsaved changes, and the fields as one block */
 .set-dirty { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--color-rasta-gold, #d3ab70); vertical-align: middle; }
 .set-fields { display: grid; gap: 16px; min-width: 0; margin: 0; padding: 0; border: 0; }
+
+/* ================= readable, reachable, phone-safe (every admin design) =================
+   Status colours are bright for the dark mode; on the light mode they are
+   too pale as words (green 1.8:1, gold 2.1:1 on white), so words in them use
+   a deeper shade there. Fills and borders keep the bright ones. */
+html[data-mode="light"] .adm-frame[data-adm-style="current"],
+html[data-mode="light"] .lb--admin {
+  --adm-good-text: #17703c;
+  --adm-bad-text: #b3261e;
+  --adm-gold-text: #7f5512;
+  --adm-info-text: #1d5fa8;
+  --adm-red-text: #c8101a;
+}
+.adm-pill.done {
+  color: var(--adm-good-text, var(--adm-good));
+}
+.adm-pill.info {
+  color: var(--adm-info-text, #7cc0ff);
+}
+:is(.adm-pill.warn, .adm-asked, .adm-role.is-test, .adm-chip.cus-new:not(.is-on), .adm-link, .adm-toast-link) {
+  color: var(--adm-gold-text, var(--adm-gold));
+}
+.apt-needs i {
+  color: var(--adm-gold-text, var(--color-rasta-gold));
+}
+:is(.adm-refunded, .adm-nav .n.is-low, .adm-tree-n.is-warn) {
+  color: var(--adm-bad-text, var(--adm-bad));
+}
+.adm-table tr.is-admin .row-link,
+.adm-head h1.is-admin {
+  color: var(--adm-red-text, var(--color-rasta-red, #fd1618));
+}
+.adm-role:not(.is-test) {
+  background: var(--adm-red-text, var(--color-rasta-red, #fd1618));
+}
+/* a product with no photo: its initial, in the page's ink on the grey plate */
+.apt-photo span {
+  color: var(--adm-ink, var(--ap-ink));
+}
+
+/* Targets: every button, tab, field and menu or table link at least 32px
+   tall with a mouse, 44px on a phone or a touch screen. Written with :where,
+   so a page's own min-height still wins; a fixed height doesn't shrink it. */
+.adm-frame {
+  --tap: 32px;
+}
+@media (max-width: 720px), (pointer: coarse) {
+  .adm-frame {
+    --tap: 44px;
+  }
+}
+.adm-frame :where(button, [role="button"], [role="tab"], select, input:not([type="checkbox"], [type="radio"], [type="hidden"], [type="range"], [type="color"], [type="file"])) {
+  min-height: var(--tap);
+}
+.adm-frame :where(input[type="checkbox"], input[type="radio"]) {
+  min-height: var(--tap);
+  margin-block: 0;
+}
+.adm-frame :where(td, th, .adm-tree, .adm-tasks, .adm-subnav, .adm-nav, .ar-tabs, .ar-nav, .asr-pop, .adm-crumbs, .adm-card > header) a[href],
+.adm-frame :where(.adm-back) {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+}
+.adm-frame :where(.adm-table td) {
+  vertical-align: middle;
+}
+
+/* Phones: text boxes at 16px, or iPhones zoom the page on every tap */
+@media (max-width: 720px), (pointer: coarse) {
+  .adm-frame :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea),
+  .lb--admin .asr-field input {
+    font-size: 16px !important;
+  }
+}
+
+/* back links meant for phones (a wide screen has the menu instead) */
+@media (max-width: 999px) {
+  .adm-back.adm-only-narrow {
+    display: inline-flex !important;
+  }
+}
+
+/* the phone's sideways menu strips: a fade at the edge that has more */
+@media (max-width: 999px) {
+  .adm-nav[data-more-right="true"],
+  .adm-subnav[data-more-right="true"] {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 44px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 44px), transparent);
+  }
+  .adm-nav[data-more-left="true"],
+  .adm-subnav[data-more-left="true"] {
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 44px);
+    mask-image: linear-gradient(to right, transparent, #000 44px);
+  }
+  .adm-nav[data-more-left="true"][data-more-right="true"],
+  .adm-subnav[data-more-left="true"][data-more-right="true"] {
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 44px, #000 calc(100% - 44px), transparent);
+    mask-image: linear-gradient(to right, transparent, #000 44px, #000 calc(100% - 44px), transparent);
+  }
+}
+
+/* the menu names Documentation on a wide screen; the ? in the bar is for phones */
+@media (min-width: 1000px) {
+  .lb--admin .lb-help {
+    display: none;
+  }
+}
+
+/* Reports: the report buttons in groups (Sales, Customers, Money and GST…) */
+.rpt-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 4px 20px;
+  margin-bottom: 14px;
+}
+.rpt-group-h {
+  margin: 0 0 6px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--adm-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.rpt-groups .rpt-kinds {
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}

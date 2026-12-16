@@ -8,8 +8,10 @@ import ProductTable, { type NewRow } from "@/components/admin/ProductTable";
 import { printGrid } from "@/components/admin/print/printing";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { Dialog, money, SortTh, useSort } from "@/components/admin/ui";
+import { setStatusMany, STATUS_WORD } from "@/components/admin/editor/ProductBasics";
+import { DeleteCategoryDialog, DeleteProductsDialog } from "@/components/admin/product/CatalogueDialogs";
 import { adminApi } from "@/lib/admin-api";
-import { ProductOrdered, type AdminCategory, type AdminProduct, type ProductStatus } from "@/lib/admin-data";
+import { type AdminCategory, type AdminProduct, type ProductStatus } from "@/lib/admin-data";
 import { isoDay } from "@/lib/dates";
 import { download } from "@/lib/orders-csv";
 import { errText, getSettings, unitsSold } from "@/lib/orders-db";
@@ -57,7 +59,8 @@ const stockOf = (p: AdminProduct, shopLowAt: number) => {
   return { out: t.length > 0 && t.some((v) => v.stock_qty <= 0), low: t.some((v) => v.stock_qty > 0 && v.stock_qty <= mark) };
 };
 
-export default function AroniumProducts() {
+// startAdding: the menu's Add a product (/admin/products/new) opens the New product slide-in over the list
+export default function AroniumProducts({ startAdding = false }: { startAdding?: boolean } = {}) {
   const params = useSearchParams();
   const router = useRouter();
   const api = adminApi();
@@ -89,7 +92,10 @@ export default function AroniumProducts() {
       return false;
     }
   });
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(startAdding);
+  // a new group, named in place (no trip to Product groups)
+  const [newGroup, setNewGroup] = useState<string | null>(null);
+  const [delGroup, setDelGroup] = useState<AdminCategory | null>(null);
   const [deleting, setDeleting] = useState<AdminProduct[] | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -228,39 +234,14 @@ export default function AroniumProducts() {
     if (!list.length) return;
     setBusy(true);
     try {
-      for (const p of list) await api.setProductStatus(p, status);
-      toast(`${list.length} product${list.length === 1 ? "" : "s"} ${status === "published" ? "made active" : status === "draft" ? "made drafts" : "archived"}`);
+      // the one publish rule: any without a selling price are skipped and named
+      const r = await setStatusMany(api, list, status);
+      toast(r.message, { tone: r.skipped.length ? "info" : "ok" });
       await load();
     } catch (e) {
       toastError(e);
     }
     setBusy(false);
-  }
-  // delete these products; ordered ones can't go and are reported instead
-  async function deleteNow(list: AdminProduct[]) {
-    setBusy(true);
-    const gone: string[] = [];
-    const kept: string[] = [];
-    for (const p of list) {
-      try {
-        await api.deleteProduct(p);
-        gone.push(p.id);
-      } catch (e) {
-        if (e instanceof ProductOrdered) kept.push(p.name);
-        else {
-          toastError(e);
-          break;
-        }
-      }
-    }
-    setRows((rs) => (rs ?? []).filter((r) => !gone.includes(r.id)));
-    setPicked((s) => new Set([...s].filter((id) => !gone.includes(id))));
-    if (sel && gone.includes(sel)) setSel(null);
-    if (openId && gone.includes(openId)) setOpenId(null);
-    if (gone.length) toast(gone.length === 1 ? `${list.find((p) => p.id === gone[0])!.name} deleted` : `${gone.length} products deleted`);
-    if (kept.length) toast(kept.length === 1 ? `${kept[0]} has been ordered, so it stays. Archive it instead.` : `${kept.length} have been ordered, so they stay. Archive them instead.`, { tone: "info" });
-    setBusy(false);
-    setDeleting(null);
   }
   const askDelete = () => {
     const list = chosen.length ? chosen : one ? [one] : [];
@@ -291,7 +272,7 @@ export default function AroniumProducts() {
     if (fresh) setRows((rs) => [fresh, ...(rs ?? [])]);
     setNeed("all");
     setQ("");
-    toast(`${d.name} added${d.visible ? "" : ", hidden from the shop"}`);
+    toast(`${d.name} ${d.visible ? "added, on the shop" : "added as a draft, not on the shop yet"}`);
   }
   // Aronium prefills a new product's code with the next number
   const nextCode = String(1 + Math.max(0, ...(rows ?? []).flatMap((r) => r.variants.map((v) => (/^\d{1,9}$/.test(v.sku ?? "") ? Number(v.sku) : 0)))));
@@ -302,10 +283,10 @@ export default function AroniumProducts() {
   const groupMenu = (id: string): ArMenuItem[] =>
     menuOf(
       [
-        { label: "New group", onClick: () => router.push("/admin/products/categories") },
+        { label: "New group", onClick: () => setNewGroup("") },
         { label: "Edit group", disabled: !id, onClick: () => router.push(`/admin/products/categories?id=${id}`) },
       ],
-      [{ label: "Delete group", disabled: !id, onClick: () => router.push(`/admin/products/categories?id=${id}`) }],
+      [{ label: "Delete group", disabled: !id, onClick: () => setDelGroup(cats.find((c) => c.id === id) ?? null) }],
       [{ label: "Refresh", key: "F5", onClick: () => void load() }],
     );
   const listMenu = (p: AdminProduct | null): ArMenuItem[] => {
@@ -314,10 +295,9 @@ export default function AroniumProducts() {
     return menuOf(
       [
         { label: "New product", key: "Ctrl+N", onClick: () => setAdding(true) },
-        { label: "New group", onClick: () => router.push("/admin/products/categories") },
+        { label: "New group", onClick: () => setNewGroup("") },
       ],
       [{ label: "Edit", disabled: !p || n > 1, onClick: () => p && setOpenId(p.id) }],
-      [{ label: "Copy", disabled: true }],
       [
         { label: "Import", onClick: () => router.push("/admin/products/import") },
         { label: "Export", onClick: exportCsv, disabled: !sorted.length },
@@ -328,7 +308,7 @@ export default function AroniumProducts() {
       ],
       // Babajee's: the selection's status, together
       [
-        { label: `Make active${many}`, disabled: !p || busy, onClick: () => void bulk("published") },
+        { label: `Put on the shop${many}`, disabled: !p || busy, onClick: () => void bulk("published") },
         { label: `Make draft${many}`, disabled: !p || busy, onClick: () => void bulk("draft") },
         { label: `Archive${many}`, disabled: !p || busy, onClick: () => void bulk("archived") },
       ],
@@ -342,29 +322,21 @@ export default function AroniumProducts() {
 
   return (
     <div className="arp">
+      {/* the actions people use; the selection's ones say why while nothing is picked */}
       <ArToolbar
         tools={[
-          { icon: "refresh", label: "Refresh", onClick: () => void load() },
-          { icon: "folderAdd", label: "New group", href: "/admin/products/categories" },
-          { icon: "folderEdit", label: "Edit group", disabled: !cat, href: cat ? `/admin/products/categories?id=${cat}` : undefined },
-          { icon: "del", label: "Delete group", disabled: !cat, href: cat ? `/admin/products/categories?id=${cat}` : undefined, title: "Groups are deleted from their own page" },
           { icon: "add", label: "New product", onClick: () => setAdding(true) },
-          { icon: "edit", label: "Edit product", disabled: !one, onClick: () => one && setOpenId(one.id) },
-          mayDelete && { icon: "del", label: `Delete product${sOf}`, disabled: !nSel || busy, onClick: askDelete },
-          { icon: "print", label: "Print", onClick: printList, title: "The list as shown, as an A4 sheet" },
-          { icon: "pdf", label: "Save as PDF", onClick: printList, title: "Pick “Save as PDF” as the printer" },
-          { icon: "hash", label: "Price tags", disabled: true, title: "Babajee sells online: no shelf price tags" },
-          { icon: "merge", label: "Merge", disabled: true, title: "Not in Babajee" },
-          { icon: "sort", label: "Sorting", href: "/admin/products/collections", title: "The shop's order is set in Collections" },
-          { icon: "avg", label: "Mov. avg. price", href: "/admin/inventory/stock", title: "Average buying prices are kept on Stock" },
+          { icon: "edit", label: "Edit product", disabled: !one, reason: "Pick a product in the list first.", onClick: () => one && setOpenId(one.id) },
+          { icon: "paid", label: `Put on the shop${sOf}`, disabled: !nSel || busy, reason: "Pick a product in the list first.", onClick: () => void bulk("published"), title: "Needs a selling price; any without one are skipped" },
+          { icon: "edit", label: `Make draft${sOf}`, disabled: !nSel || busy, reason: "Pick a product in the list first.", onClick: () => void bulk("draft") },
+          { icon: "box", label: `Archive${sOf}`, disabled: !nSel || busy, reason: "Pick a product in the list first.", onClick: () => void bulk("archived") },
+          mayDelete && { icon: "del", label: `Delete${sOf}`, disabled: !nSel || busy, reason: "Pick a product in the list first.", onClick: askDelete },
+          { icon: "folderAdd", label: "New group", onClick: () => setNewGroup("") },
+          { icon: "list", label: table ? "Back to list" : "Quick edit table", onClick: () => pickTable(!table), title: "Type names, prices and new products straight into a table; remembered on this device" },
           { icon: "import", label: "Import", href: "/admin/products/import" },
-          { icon: "export", label: "Export", disabled: !sorted.length, onClick: exportCsv },
-          // Babajee's own
-          { icon: "paid", label: `Make active${sOf}`, disabled: !nSel || busy, onClick: () => void bulk("published") },
-          { icon: "edit", label: `Make draft${sOf}`, disabled: !nSel || busy, onClick: () => void bulk("draft") },
-          { icon: "box", label: `Archive${sOf}`, disabled: !nSel || busy, onClick: () => void bulk("archived") },
-          { icon: "open", label: "Full page", disabled: !one, onClick: () => one && router.push(`/admin/products/edit?id=${one.id}`), title: "Open the product on its own page" },
-          { icon: "list", label: table ? "Back to list" : "Edit in table", onClick: () => pickTable(!table), title: "Type names, prices and stock straight into a table" },
+          { icon: "export", label: "Export", disabled: !sorted.length, reason: "Nothing in the list to export.", onClick: exportCsv },
+          { icon: "print", label: "Print", onClick: printList, title: "The list as shown, as an A4 sheet; pick Save as PDF as the printer for a PDF" },
+          { icon: "refresh", label: "Refresh", onClick: () => void load() },
         ]}
       />
       {err && <p className="adm-err">{err}</p>}
@@ -458,7 +430,7 @@ export default function AroniumProducts() {
                     <SortTh k="price" label="Price" sort={sort} onSort={sortBy} right />
                     <th className="r">Tax</th>
                     <SortTh k="stock" label="Stock" sort={sort} onSort={sortBy} right />
-                    <th>Active</th>
+                    <th>Status</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -508,7 +480,7 @@ export default function AroniumProducts() {
                         <td className="r">{mainPrice(p) ? money(mainPrice(p)) : ""}</td>
                         <td className="r">{p.gst_rate == null ? "" : `${p.gst_rate}%`}</td>
                         <td className={`r ${st !== null && st <= 0 ? "arp-out" : ""}`}>{st ?? ""}</td>
-                        <td>{p.status === "published" ? "✓" : p.status === "draft" ? "Draft" : "Archived"}</td>
+                        <td>{STATUS_WORD[p.status]}</td>
                       </tr>
                     );
                   })}
@@ -560,7 +532,8 @@ export default function AroniumProducts() {
       )}
 
       {/* New product: Aronium's slide-in, empty, in the group picked in the tree; made on Save */}
-      {adding && (
+      {/* once the groups are in, so it starts in a real one */}
+      {adding && cats.length > 0 && (
         <AroniumProductEditor
           key="new"
           product={blankProduct(cat || cats[0]?.id || "", nextCode)}
@@ -576,6 +549,8 @@ export default function AroniumProducts() {
               return api.createProduct({ category_id: categoryId, slug, name, description: "" });
             },
             done: async (id) => {
+              // opened from the menu's Add a product: the list's own address from here on
+              if (window.location.pathname.endsWith("/new")) window.history.replaceState(null, "", `/admin/products${window.location.search}`);
               await load();
               setAdding(false);
               setSel(id);
@@ -585,25 +560,67 @@ export default function AroniumProducts() {
           }}
         />
       )}
-      <Dialog open={deleting !== null} onClose={() => !busy && setDeleting(null)}>
-        {deleting && (
+      <DeleteProductsDialog
+        list={deleting}
+        api={api}
+        aronium
+        onClose={() => setDeleting(null)}
+        onDone={({ gone, archived }) => {
+          setDeleting(null);
+          setPicked((s) => new Set([...s].filter((id) => !gone.includes(id))));
+          if (sel && gone.includes(sel)) setSel(null);
+          if (openId && gone.includes(openId)) setOpenId(null);
+          if (gone.length || archived.length) void load();
+        }}
+      />
+      <DeleteCategoryDialog
+        cat={delGroup}
+        categories={cats}
+        products={(rows ?? []).filter((p) => p.category_id === delGroup?.id)}
+        api={api}
+        aronium
+        word="group"
+        onClose={() => setDelGroup(null)}
+        onDone={() => {
+          setDelGroup(null);
+          setCat("");
+          void load();
+        }}
+      />
+      <Dialog open={newGroup !== null} onClose={() => setNewGroup(null)}>
+        {newGroup !== null && (
           <form
-            method="dialog"
             className="ara-dlg"
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
-              void deleteNow(deleting);
+              const name = newGroup.trim();
+              if (!name) return;
+              let slug = slugify(name);
+              for (let n = 2; cats.some((c) => c.slug === slug); n++) slug = `${slugify(name)}-${n}`;
+              try {
+                await api.createCategory({ slug, name, sort_order: cats.length });
+                const fresh = await api.listCategories();
+                setCats(fresh);
+                const made = fresh.find((c) => c.slug === slug);
+                if (made) setCat(made.id);
+                toast(`Group ${name} added`);
+                setNewGroup(null);
+              } catch (x) {
+                toastError(x);
+              }
             }}
           >
-            <h2>{deleting.length === 1 ? `Delete ${deleting[0].name}?` : `Delete ${deleting.length} products?`}</h2>
-            <p className="ara-help">
-              {deleting.length === 1 ? "It goes" : "They go"} for good, with {deleting.length === 1 ? "its" : "their"} options and photos. This can&apos;t be undone. Anything that has been ordered stays, for those orders; to take it off the shop but keep it, archive it instead.
-            </p>
+            <h2>New group</h2>
+            <label className="arpx-fld is-mid">
+              <span>Name</span>
+              <input className="adm-input" autoFocus maxLength={60} placeholder="e.g. Vaporizers" value={newGroup} onChange={(e) => setNewGroup(e.target.value)} />
+            </label>
+            <p className="ara-help">It is on the shop straight away, empty until products are put in it. Sub-categories, boxes and tax are on Product groups.</p>
             <div className="ara-btns">
-              <button className="adm-btn bad" disabled={busy}>
-                {busy ? "Deleting" : "Delete"}
+              <button className="adm-btn pri" disabled={!newGroup.trim()} title={newGroup.trim() ? undefined : "Type a name first"}>
+                Add group
               </button>
-              <button type="button" className="adm-btn" disabled={busy} onClick={() => setDeleting(null)}>
+              <button type="button" className="adm-btn" onClick={() => setNewGroup(null)}>
                 Cancel
               </button>
             </div>

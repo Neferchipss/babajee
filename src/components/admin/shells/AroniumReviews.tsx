@@ -65,6 +65,24 @@ export default function AroniumReviews() {
       setBusy("");
     }
   }
+  // every waiting review published, in one go
+  async function publishAll() {
+    const list = (rows ?? []).filter((r) => r.status === "pending");
+    setBusy("all");
+    let n = 0;
+    try {
+      for (const r of list) {
+        await setReviewStatus(r.id, "approved");
+        n++;
+        setRows((all) => (all ?? []).map((x) => (x.id === r.id ? { ...x, status: "approved" } : x)));
+      }
+      toast(`${n} review${n === 1 ? "" : "s"} published`);
+    } catch (e) {
+      toastError(`${n} published, then: ${errText(e)}`);
+    } finally {
+      setBusy("");
+    }
+  }
   async function remove(r: AdminReview) {
     setBusy(r.id);
     try {
@@ -99,6 +117,21 @@ export default function AroniumReviews() {
     { k: "date", label: "Date", render: (r) => when(r.updated_at), sort: (r) => r.updated_at },
     { k: "title", label: "Title", render: (r) => r.title },
     { k: "body", label: "Review", render: (r) => <span className="ard4-clip">{r.body || "Stars only, no words."}</span> },
+    // one click on the row itself
+    {
+      k: "act",
+      label: "",
+      render: (r) =>
+        r.status !== "approved" ? (
+          <button type="button" className="adm-btn pri" disabled={!!busy} onClick={(e) => (e.stopPropagation(), void move(r, "approved"))}>
+            Publish
+          </button>
+        ) : (
+          <button type="button" className="adm-btn" disabled={!!busy} onClick={(e) => (e.stopPropagation(), void move(r, "hidden"))}>
+            Hide
+          </button>
+        ),
+    },
   ];
 
   return (
@@ -106,10 +139,10 @@ export default function AroniumReviews() {
       <ArToolbar
         tools={[
           { icon: "refresh", label: "Refresh", onClick: () => void load() },
-          { icon: "open", label: "Open", disabled: !picked, onClick: () => picked && setView(picked) },
-          { icon: "paid", label: "Publish", disabled: !picked || picked.status === "approved" || busy === picked.id, onClick: () => picked && move(picked, "approved") },
-          { icon: "clear", label: "Hide", disabled: !picked || picked.status === "hidden" || busy === picked.id, onClick: () => picked && move(picked, "hidden") },
-          { icon: "del", label: "Delete", disabled: !picked, onClick: () => picked && setDel(picked) },
+          { icon: "paid", label: `Publish all waiting (${counts.pending})`, disabled: !counts.pending || !!busy, reason: "Nothing is waiting.", onClick: () => void publishAll() },
+          { icon: "open", label: "Open", disabled: !picked, reason: "Pick a review first.", onClick: () => picked && setView(picked) },
+          { icon: "clear", label: "Hide", disabled: !picked || picked.status === "hidden" || busy === picked.id, reason: "Pick a review first.", onClick: () => picked && move(picked, "hidden") },
+          { icon: "del", label: "Delete", disabled: !picked, reason: "Pick a review first.", onClick: () => picked && setDel(picked) },
           { icon: "help", label: "Help", onClick: () => setHelp(true) },
         ]}
       />
@@ -177,7 +210,7 @@ export default function AroniumReviews() {
 
       <ArHelp open={help} onClose={() => setHelp(false)} title="Reviews">
         <p>Only customers who received a product can review it. New and edited reviews wait under Waiting until you publish them; published ones show on the product, hidden ones never do.</p>
-        <p>Select a review to read it under the list; double-click to open it. Delete removes it for good.</p>
+        <p>Publish a review with the button on its row, or every waiting one with Publish all waiting. Select a review to read it under the list; double-click to open it. Delete removes it for good.</p>
       </ArHelp>
     </ArScreen>
   );

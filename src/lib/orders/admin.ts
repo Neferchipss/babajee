@@ -8,6 +8,34 @@ export async function listOrders(): Promise<Order[]> {
   if (error) throw error;
   return (data ?? []).map(toOrder);
 }
+// the list holds the newest 1000; this finds any order, however old, by its
+// number, the customer's name, phone or email, or its invoice number
+export const LIST_CAP = 1000;
+export async function searchOrders(q: string): Promise<Order[]> {
+  // PostgREST's or() splits on commas and brackets: keep them out of the words
+  const w = q.trim().replace(/[,()*%\\]/g, " ").replace(/\s+/g, " ").trim();
+  if (w.length < 2) return [];
+  const like = `*${w}*`;
+  const digits = w.replace(/\D/g, "");
+  const ors = [`order_number.ilike.${like}`, `contact_name.ilike.${like}`, `contact_email.ilike.${like}`, `invoice_number.ilike.${like}`];
+  if (digits.length >= 4) ors.push(`contact_phone.ilike.*${digits}*`);
+  const { data, error } = await (await db()).from("orders").select(LIST).or(ors.join(",")).order("created_at", { ascending: false }).limit(200);
+  if (error) throw error;
+  return (data ?? []).map(toOrder);
+}
+// add what the server found to the list already loaded, without doubles
+export function withFound(rows: Order[] | null, found: Order[]): Order[] | null {
+  if (!rows || !found.length) return rows;
+  const have = new Set(rows.map((o) => o.id));
+  const more = found.filter((o) => !have.has(o.id));
+  return more.length ? [...rows, ...more] : rows;
+}
+// Fix or add the courier and tracking number of a shipped order (0089):
+// the status stays, nothing is emailed, the timeline notes the change.
+export async function setTracking(id: string, carrier: string, tracking: string) {
+  const { error } = await (await db()).rpc("admin_set_tracking", { p_order: id, p_carrier: carrier, p_tracking: tracking });
+  if (error) throw error;
+}
 export async function updateOrder(id: string, to: OrderStatus, opts: { note?: string; carrier?: string; tracking?: string; restock?: boolean } = {}) {
   const { error } = await (await db()).rpc("admin_update_order", {
     p_order: id,
@@ -159,7 +187,26 @@ export type NewOrder = {
   gstin?: string;
 };
 // An order taken by the shop (phone, WhatsApp, counter); see 0018.
-export async function createOrder(n: NewOrder): Promise<{ id: string; number: string }> {
+// pickup: the customer collects it from the shop, so no address (0089).
+// method: it was paid already, and how; it's then marked paid with that
+// method (0056), so the payment isn't left "method not recorded".
+export async function createOrder(n: NewOrder & { pickup?: boolean; method?: string }): Promise<{ id: string; number: string; payErr?: string }> {
+  if (n.pickup || n.method) {
+    let id: string, number: string;
+    if (n.pickup) {
+      const { data, error } = await (await db()).rpc("admin_create_pickup_order", { p_customer: n.customer, p_contact: n.contact, p_lines: n.lines, p_notes: n.notes, p_gstin: n.gstin ?? "" });
+      if (error) throw error;
+      const row = (data as { order_id: string; order_number: string }[])[0];
+      ({ order_id: id, order_number: number } = row);
+    } else ({ id, number } = await createOrder({ ...n, paid: false, method: undefined }));
+    if (!n.paid) return { id, number };
+    try {
+      await markPaid(id, { method: n.method || "Cash", note: "Paid when the order was taken" });
+    } catch (e) {
+      return { id, number, payErr: e && typeof e === "object" && "message" in e ? String(e.message) : "It couldn't be marked paid." };
+    }
+    return { id, number };
+  }
   const args = { p_customer: n.customer, p_contact: n.contact, p_address: n.address, p_lines: n.lines, p_shipping: n.shipping, p_notes: n.notes, p_paid: n.paid };
   const { data, error } = n.gstin ? await (await db()).rpc("admin_create_order_b2b", { ...args, p_gstin: n.gstin }) : await (await db()).rpc("admin_create_order", args);
   if (error) throw error;

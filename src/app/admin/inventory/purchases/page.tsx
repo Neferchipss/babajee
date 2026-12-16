@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import LineEditor, { type Line, lineTotals, priceEntered } from "@/components/admin/stock/LineEditor";
 import { RangePicker, rangeLabel, useRange } from "@/components/admin/RangePicker";
 import { toast, toastError } from "@/components/admin/Toaster";
@@ -10,7 +11,8 @@ import { formatPrice } from "@/lib/currency";
 import { dayLabel } from "@/lib/dates";
 import { errText, getSettings } from "@/lib/orders-db";
 import SheetImport from "@/components/admin/stock/SheetImport";
-import { listReceipts, listSuppliers, postReceipt, saveSupplier, stockCatalogue, trackAllStock, uncounted, type ReceiptKind, type ReceiptRow, type Supplier } from "@/lib/stock-in/db";
+import { isAdminDemo } from "@/lib/admin-api";
+import { getReceipt, getReceiptFlags, listReceipts, listSuppliers, postReceipt, saveSupplier, setReceiptFlags, stockCatalogue, trackAllStock, uncounted, voidReceipt, type Receipt, type ReceiptKind, type ReceiptRow, type Supplier } from "@/lib/stock-in/db";
 import type { Candidate } from "@/lib/stock-in/match";
 import "@/components/admin/stock/stockin.css";
 import AroniumPurchases from "@/components/admin/shells/AroniumPurchases";
@@ -20,17 +22,46 @@ import { useAdminStyle } from "@/lib/admin-style";
 const today = () => new Date().toLocaleDateString("en-CA");
 const NEW_SUPPLIER = "__new";
 
-type Draft = { kind: ReceiptKind; sheet?: boolean } | null;
+// fix: a posted bill opened again to correct it
+type Draft = { kind: ReceiptKind; sheet?: boolean; fix?: Receipt } | null;
 
 // Stock in: the supplier bills posted so far, a way to enter a new one, and
 // the suppliers. Posting a bill adds its lines to stock and records the GST
 // paid on them.
+// ?new=bill|opening|sheet opens that form at once (Stock › Stock in);
+// ?fix=<id> opens a posted bill again to correct it. Both designs.
 export default function StockInPage() {
+  return (
+    <Suspense>
+      <StockInByStyle />
+    </Suspense>
+  );
+}
+function StockInByStyle() {
   return useAdminStyle() === "aronium" ? <AroniumPurchases /> : <StockInPageOriginal />;
 }
 
 function StockInPageOriginal() {
-  const [draft, setDraft] = useState<Draft>(null);
+  const router = useRouter();
+  const params = useSearchParams();
+  const asked = params.get("new");
+  const [draft, setDraftState] = useState<Draft>(asked === "opening" ? { kind: "opening" } : asked === "sheet" ? { kind: "bill", sheet: true } : asked === "bill" ? { kind: "bill" } : null);
+  const setDraft = (d: Draft) => {
+    setDraftState(d);
+    if (!d && (params.get("new") || params.get("fix"))) router.replace(`/admin/inventory/purchases${isAdminDemo() ? "?demo=1" : ""}`);
+  };
+  const fixId = params.get("fix");
+  useEffect(() => {
+    if (!fixId) return;
+    let live = true;
+    getReceipt(fixId).then(
+      (r) => live && r && r.status === "posted" && r.kind !== "quick" && setDraftState({ kind: r.kind, fix: r }),
+      (e) => live && toastError(e),
+    );
+    return () => {
+      live = false;
+    };
+  }, [fixId]);
   const [loaded, setLoaded] = useState<{ key: string; rows: ReceiptRow[] } | null>(null);
   const [suppliers, setSuppliers] = useState<Supplier[] | null>(null);
   const [err, setErr] = useState("");
@@ -76,7 +107,9 @@ function StockInPageOriginal() {
 
       {draft ? (
         <NewBill
+          key={draft.fix?.id ?? draft.kind}
           kind={draft.kind}
+          fix={draft.fix}
           startWithSheet={!!draft.sheet}
           suppliers={(suppliers ?? []).filter((s) => s.active)}
           onSupplier={loadSuppliers}
@@ -155,14 +188,18 @@ function Bills({ bills, range, setRange, onNew }: { bills: ReceiptRow[] | null; 
 
 // ---------------------------------------------------------------- new bill
 
-function NewBill({ kind, startWithSheet, suppliers, onSupplier, onCancel, onPosted }: { kind: ReceiptKind; startWithSheet: boolean; suppliers: Supplier[]; onSupplier: () => void; onCancel: () => void; onPosted: () => void }) {
+function NewBill({ kind, fix, startWithSheet, suppliers, onSupplier, onCancel, onPosted }: { kind: ReceiptKind; fix?: Receipt; startWithSheet: boolean; suppliers: Supplier[]; onSupplier: () => void; onCancel: () => void; onPosted: () => void }) {
   const opening = kind === "opening";
-  const [supplier, setSupplier] = useState("");
+  const [supplier, setSupplier] = useState(fix?.supplier_id ?? "");
   const [newName, setNewName] = useState("");
-  const [billNo, setBillNo] = useState("");
-  const [date, setDate] = useState(today());
-  const [notes, setNotes] = useState("");
-  const [lines, setLines] = useState<Line[]>([]);
+  const [billNo, setBillNo] = useState(fix?.bill_no ?? "");
+  const [date, setDate] = useState(fix?.bill_date ?? today());
+  const [notes, setNotes] = useState(fix?.notes ?? "");
+  const [lines, setLines] = useState<Line[]>(() => (fix ? fix.lines.map((l) => ({ variant_id: l.variant_id, qty: l.qty, unit_price: Number(l.unit_price), gst_rate: Number(l.gst_rate) })) : []));
+  // paid to the supplier already: the day goes on the bill when it's posted
+  const [paid, setPaid] = useState(false);
+  // a correction voids the old bill once, then posts this one
+  const [voided, setVoided] = useState(false);
   const [busy, setBusy] = useState(false);
   const [catalogue, setCatalogue] = useState<Candidate[] | null>(null);
   const [rates, setRates] = useState<Map<string, number>>(new Map());
@@ -223,7 +260,7 @@ function NewBill({ kind, startWithSheet, suppliers, onSupplier, onCancel, onPost
       if (!opening && !confirmed && supplier !== NEW_SUPPLIER) {
         const known = await listReceipts(null, null);
         const no = billNo.trim().toLowerCase();
-        if (known.some((b) => b.kind === "bill" && b.status === "posted" && b.supplier_id === supplier && b.bill_no.trim().toLowerCase() === no)) {
+        if (known.some((b) => b.kind === "bill" && b.status === "posted" && b.id !== fix?.id && b.supplier_id === supplier && b.bill_no.trim().toLowerCase() === no)) {
           setDup(true);
           setBusy(false);
           return;
@@ -237,7 +274,11 @@ function NewBill({ kind, startWithSheet, suppliers, onSupplier, onCancel, onPost
         setNewName("");
         onSupplier();
       }
-      await postReceipt({
+      if (fix && !voided) {
+        await voidReceipt(fix.id);
+        setVoided(true);
+      }
+      const rid = await postReceipt({
         kind,
         supplier_id: supplierId,
         bill_no: opening ? "" : billNo.trim(),
@@ -245,19 +286,36 @@ function NewBill({ kind, startWithSheet, suppliers, onSupplier, onCancel, onPost
         notes: notes.trim(),
         lines,
       });
-      toast(opening ? "Opening stock posted" : `Bill ${billNo.trim()} posted`);
+      if (paid && !opening) {
+        const f = await getReceiptFlags(rid);
+        await setReceiptFlags(rid, { ...f, paid_on: today() });
+      }
+      toast(fix ? "Bill corrected: the old one is voided, this one posted" : opening ? "Opening stock posted" : `Bill ${billNo.trim()} posted${paid ? ", marked paid" : ""}`);
       onPosted();
     } catch (x) {
       toastError(x);
       setBusy(false);
     }
   }
+  // why Post can't be used yet
+  const problem = !lines.length
+    ? "Add the bill's products."
+    : !lines.every((l) => l.qty > 0)
+      ? "Every line needs a quantity."
+      : !lines.every(priceEntered)
+        ? "Type a price for every line."
+        : !opening && !hasSupplier
+          ? "Choose the supplier."
+          : !opening && !billNo.trim()
+            ? "Type the bill number."
+            : "";
 
   if (sheet && catalogue) return <SheetImport catalogue={catalogue} gstOf={gstOf} existing={lines} onLines={takeLines} onCancel={() => setSheet(false)} />;
 
   return (
     <form className="adm-card sti-form sti-stack" onSubmit={post}>
-      <h2 style={{ margin: 0, fontSize: "1.1rem" }}>{opening ? "Opening stock" : "New purchase bill"}</h2>
+      <h2 style={{ margin: 0, fontSize: "1.1rem" }}>{fix ? `Correct ${opening ? "opening stock" : `bill ${fix.bill_no}`}` : opening ? "Opening stock" : "New purchase bill"}</h2>
+      {fix && <p className="adm-small sti-voidnote">Change what&apos;s wrong and post. The old one is voided (its stock taken back out) and this one posted in its place. Cancel leaves the old one as it is.</p>}
       {opening && <p className="adm-muted adm-small">What you already have on the shelf, with what you paid for it. No supplier or bill number needed. GST isn&apos;t claimed on opening stock.</p>}
       {err && <p className="adm-err">{err}</p>}
       {!opening && (
@@ -303,6 +361,11 @@ function NewBill({ kind, startWithSheet, suppliers, onSupplier, onCancel, onPost
         Notes
         <input className="adm-input" value={notes} placeholder="Optional" onChange={(e) => setNotes(e.target.value)} />
       </label>
+      {!opening && (
+        <label className="adm-check">
+          <input type="checkbox" checked={paid} onChange={(e) => setPaid(e.target.checked)} /> Paid the supplier already (marked paid today)
+        </label>
+      )}
 
       {catalogue !== null && (
         <button type="button" className="adm-btn" onClick={() => setSheet(true)}>
@@ -326,9 +389,10 @@ function NewBill({ kind, startWithSheet, suppliers, onSupplier, onCancel, onPost
           </div>
         </div>
       )}
+      {problem && lines.length > 0 && <p className="adm-muted adm-small" style={{ margin: 0 }}>{problem}</p>}
       <div className="adm-actions">
-        <button className="adm-btn pri" disabled={!valid || busy || dup} style={{ flex: 1 }}>
-          {busy ? "Posting" : `Post ${opening ? "opening count" : "bill"}${lines.length ? ` · ${formatPrice(t.total, { paise: true })}` : ""}`}
+        <button className="adm-btn pri" disabled={!valid || busy || dup} style={{ flex: 1 }} title={problem || undefined}>
+          {busy ? "Posting" : `Post ${fix ? "correction" : opening ? "opening count" : "bill"}${lines.length ? ` · ${formatPrice(t.total, { paise: true })}` : ""}`}
         </button>
         <button type="button" className="adm-btn" disabled={busy} onClick={onCancel}>
           Cancel

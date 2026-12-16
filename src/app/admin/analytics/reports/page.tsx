@@ -1,13 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { AnalyticsTabs, RangePicker, useRange } from "@/components/admin/RangePicker";
 import { errText, getSettings, report, type ReportKind, type ReportRow } from "@/lib/orders-db";
 import { csv, left, n, REPORTS, show, value } from "@/components/admin/reports-config";
 import { companyOf, reportSheet } from "@/components/admin/print/docs";
 import { printSheets } from "@/components/admin/print/printing";
 import AroniumReports from "@/components/admin/shells/AroniumReports";
+import { groupedReports, reportFromUrl, reportToUrl } from "@/components/admin/report-groups";
 import TillFilter from "@/components/admin/counter/TillFilter";
 import { isTill, useTillFilter } from "@/lib/counter-report";
 import { useAdminStyle } from "@/lib/admin-style";
@@ -18,7 +20,12 @@ import { useAdminStyle } from "@/lib/admin-style";
 // in the order it's sorted in.
 function ReportsPageOriginal() {
   const [range, setRange] = useRange();
-  const [kind, setKind] = useState<ReportKind>("products");
+  const askedR = useSearchParams().get("r");
+  const [kind, setKindState] = useState<ReportKind>(() => reportFromUrl(askedR));
+  const setKind = (k: ReportKind) => {
+    setKindState(k);
+    reportToUrl(k);
+  };
   const [sort, setSort] = useState<{ key: string; desc: boolean } | null>(null);
   // the answer is kept with the question it answers, so a stale one never shows
   // the till's reports (0086) also take a channel and a cashier
@@ -99,19 +106,27 @@ function ReportsPageOriginal() {
         <RangePicker value={range} onChange={setRange} />
       </div>
 
-      <div className="rpt-kinds adm-chips" role="group" aria-label="Report">
-        {REPORTS.map((r) => (
-          <button
-            key={r.id}
-            type="button"
-            className={`adm-chip ${kind === r.id ? "is-on" : ""}`}
-            onClick={() => {
-              setSort(null);
-              setKind(r.id);
-            }}
-          >
-            {r.label}
-          </button>
+      <div className="rpt-groups">
+        {groupedReports().map(([g, list]) => (
+          <div key={g} className="rpt-group">
+            <h2 className="rpt-group-h">{g}</h2>
+            <div className="rpt-kinds adm-chips" role="group" aria-label={`${g} reports`}>
+              {list.map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  aria-pressed={kind === r.id}
+                  className={`adm-chip ${kind === r.id ? "is-on" : ""}`}
+                  onClick={() => {
+                    setSort(null);
+                    setKind(r.id);
+                  }}
+                >
+                  {r.label}
+                </button>
+              ))}
+            </div>
+          </div>
         ))}
       </div>
       {isTill(kind) && <TillFilter kind={kind} />}
@@ -125,16 +140,16 @@ function ReportsPageOriginal() {
               {noSplit && (
                 <>
                   {" "}
-                  Set the shop&apos;s state in <Link href="/admin/settings">Settings</Link> to split it into CGST, SGST and IGST.
+                  Set the shop&apos;s state in <Link href="/admin/settings?t=gst">Settings › GST</Link> to split it into CGST, SGST and IGST.
                 </>
               )}
             </p>
           </div>
           <span className="rpt-acts">
-            <button type="button" className="adm-btn" disabled={!rows?.length} onClick={printIt} title="An A4 sheet: print it, or pick “Save as PDF” as the printer">
+            <button type="button" className="adm-btn" disabled={!rows?.length} onClick={printIt} title={rows?.length ? "An A4 sheet: print it, or pick “Save as PDF” as the printer" : "Nothing in this range to print"}>
               Print
             </button>
-            <button type="button" className="adm-btn" disabled={!rows?.length} onClick={download}>
+            <button type="button" className="adm-btn" disabled={!rows?.length} onClick={download} title={rows?.length ? undefined : "Nothing in this range to download"}>
               Download CSV
             </button>
           </span>
@@ -211,5 +226,5 @@ function ReportsPageOriginal() {
 // The Aronium-style design shows Aronium's Reporting screen instead.
 export default function ReportsPage() {
   const style = useAdminStyle();
-  return style === "aronium" ? <AroniumReports /> : <ReportsPageOriginal />;
+  return <Suspense>{style === "aronium" ? <AroniumReports /> : <ReportsPageOriginal />}</Suspense>;
 }

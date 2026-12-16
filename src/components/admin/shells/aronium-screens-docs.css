@@ -27,7 +27,7 @@
   display: flex;
   gap: 2px;
   padding-top: 6px;
-  border-bottom: 2px solid #1ba1e2;
+  border-bottom: 2px solid var(--ar-blue);
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -45,7 +45,7 @@ a.arx-tab:hover {
   background: #484e55;
 }
 .arx-tab.is-on {
-  background: #1ba1e2;
+  background: var(--ar-blue);
 }
 .arx-x {
   margin-left: 12px;
@@ -171,7 +171,7 @@ a.arx-tab:hover {
 .arx-tabs {
   display: flex;
   gap: 2px;
-  border-bottom: 2px solid #1ba1e2;
+  border-bottom: 2px solid var(--ar-blue);
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -193,7 +193,7 @@ a.arx-tab:hover {
   background: #484e55;
 }
 .arx-tabs button.is-on {
-  background: #1ba1e2;
+  background: var(--ar-blue);
 }
 .arx-tabs button.is-ext {
   margin-left: 18px;
@@ -257,13 +257,13 @@ a.arx-tab:hover {
   cursor: pointer;
 }
 .arx-minib.is-b {
-  border-color: #1ba1e2;
+  border-color: var(--ar-blue);
 }
 .arx-minib:hover:not(:disabled) {
   background: #484e55;
 }
 .arx-minib:disabled {
-  color: #8a8a8a;
+  color: #a9a9a9;
   cursor: default;
 }
 
@@ -401,7 +401,7 @@ a.arx-tab:hover {
   background: #484e55;
 }
 .arx-fb:disabled {
-  color: #8a8a8a;
+  color: #a9a9a9;
   cursor: default;
 }
 .arx-save {
@@ -459,7 +459,7 @@ a.arx-tab:hover {
   background: #484e55;
 }
 .arx-pick-search > button.is-tag {
-  background: #1ba1e2;
+  background: var(--ar-blue);
 }
 .arx-pick-search label {
   flex: 1;
@@ -499,7 +499,7 @@ a.arx-tab:hover {
   align-items: center;
   gap: 6px;
   padding: 3px 8px;
-  background: #1ba1e2;
+  background: var(--ar-blue);
 }
 .arx-node,
 .arx-leaf {
@@ -731,7 +731,7 @@ select.arx-cell-in {
   background: #484e55;
 }
 .arx-types button.is-on {
-  background: #1ba1e2;
+  background: var(--ar-blue);
 }
 .arx-types small {
   display: block;
@@ -787,7 +787,7 @@ select.arx-cell-in {
   margin: 6px 0 0;
   padding: 8px 12px;
   background: #1b5f86;
-  border: 1px solid #1ba1e2;
+  border: 1px solid var(--ar-blue);
 }
 .arx-info.is-warn {
   background: #4a3a12;
@@ -885,13 +885,13 @@ select.arx-cell-in {
   border: 0;
   padding: 0;
   background: none;
-  color: #1ba1e2;
+  color: var(--ar-link);
   font: inherit;
   cursor: pointer;
   text-decoration: none;
 }
 .arx-link:disabled {
-  color: #8a8a8a;
+  color: #a9a9a9;
   cursor: default;
 }
 .arx-find {
@@ -937,6 +937,6 @@ button.arx-tab:hover {
   background: #484e55;
 }
 .arx-types button:disabled {
-  color: #8a8a8a;
+  color: #a9a9a9;
   cursor: default;
 }

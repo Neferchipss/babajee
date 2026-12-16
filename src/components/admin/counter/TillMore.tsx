@@ -120,6 +120,9 @@ export function RefundPanel({ start, methods, cash, onClose, onDone }: { start: 
           }}
         />
       </label>
+      <button type="button" className="tl-add" disabled={!q.trim() || looking} onClick={() => load(findSale(q))}>
+        Find the sale
+      </button>
       <p className="adm-small">Or pick it in ≡ › View sales history and tap Refund. Any sale can be refunded here, online ones too.</p>
       {looking && <p className="adm-small">Finding the sale…</p>}
       {sale && (

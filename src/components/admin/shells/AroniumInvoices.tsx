@@ -6,10 +6,11 @@ import { useEffect, useState } from "react";
 import { RangePicker, useRange } from "@/components/admin/RangePicker";
 import { PreviewLayer } from "@/components/admin/print/ArPrintPreview";
 import { invoiceSrc, printFrame } from "@/components/admin/print/printing";
-import { toastError } from "@/components/admin/Toaster";
+import { toast, toastError } from "@/components/admin/Toaster";
 import { money } from "@/components/admin/ui";
 import type { CreditNoteRow } from "@/lib/credit-note";
-import { creditNotesIn, errText, getOrders, invoicedOrders, uninvoicedPaid, type Order } from "@/lib/orders-db";
+import { creditNotesIn, errText, getOrders, invoicedOrders, issueInvoices, uninvoicedPaidIn, type Order } from "@/lib/orders-db";
+import { invoiceMatch } from "@/lib/invoice";
 import { ArSection, ArToolbar, menuOf, useArKeys, useArMenu } from "./aronium-kit";
 import { DocTabs, dmy } from "./aronium-docs";
 import "./aronium-screens-docs.css";
@@ -20,7 +21,7 @@ import "./aronium-screens-docs.css";
 // (double-click opens the order; right-click for its menu). Same data as the
 // ordinary page: every tax document dated in the period, invoices issued when
 // an order is paid, credit notes when an invoiced order is refunded.
-type Data = { ask: string; invoices: Order[]; notes: CreditNoteRow[]; noteOrders: Map<string, Order>; missing: number };
+type Data = { ask: string; invoices: Order[]; notes: CreditNoteRow[]; noteOrders: Map<string, Order>; missing: string[] };
 type Tab = "invoices" | "notes";
 const sum = (xs: number[]) => Math.round(xs.reduce((a, b) => a + b, 0) * 100) / 100;
 
@@ -31,13 +32,15 @@ export default function AroniumInvoices() {
   const [tick, setTick] = useState(0);
   const [sel, setSel] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const [issuing, setIssuing] = useState(false);
   const ask = `${range.from}|${range.to}|${tick}`;
   const [res, setRes] = useState<Data | { ask: string; err: string } | null>(null);
   const menu = useArMenu();
 
   useEffect(() => {
     (async () => {
-      const [invoices, notes, missing] = await Promise.all([invoicedOrders(range.from, range.to), creditNotesIn(range.from, range.to), uninvoicedPaid(range.from, range.to)]);
+      const [invoices, notes, missing] = await Promise.all([invoicedOrders(range.from, range.to), creditNotesIn(range.from, range.to), uninvoicedPaidIn(range.from, range.to)]);
       const noteOrders = new Map((await getOrders([...new Set(notes.map((n) => n.order_id))])).map((o) => [o.id, o]));
       setRes({ ask, invoices: invoices.filter((o) => !o.is_test), notes, noteOrders, missing });
     })().catch((e) => setRes({ ask, err: errText(e) || "Couldn't load the invoices. Sign in again and retry." }));
@@ -47,6 +50,21 @@ export default function AroniumInvoices() {
   const err = res?.ask === ask && "err" in res ? res.err : "";
   const live = d ? d.invoices.filter((o) => o.status !== "cancelled") : [];
   const refresh = () => setTick((t) => t + 1);
+  // the search: invoice or order number, customer, GSTIN
+  const invoices = d ? d.invoices.filter((o) => invoiceMatch(q, [o.invoice_number, o.order_number, o.contact_name, o.buyer_gstin])) : [];
+  const notes = d ? d.notes.filter((n) => invoiceMatch(q, [n.number, d.noteOrders.get(n.order_id)?.invoice_number, d.noteOrders.get(n.order_id)?.order_number, d.noteOrders.get(n.order_id)?.contact_name])) : [];
+  async function issueAll(ids: string[]) {
+    setIssuing(true);
+    try {
+      const got = await issueInvoices(ids);
+      const n = got.filter((g) => g.invoice_number).length;
+      toast(`${n} invoice${n === 1 ? "" : "s"} issued, dated today`);
+      refresh();
+    } catch (e) {
+      toastError(e);
+    }
+    setIssuing(false);
+  }
 
   // the selected row: an invoice (order id) or a credit note (its id)
   const inv = tab === "invoices" ? (d?.invoices.find((o) => o.id === sel) ?? null) : null;
@@ -87,8 +105,8 @@ export default function AroniumInvoices() {
       />
       <DocTabs<Tab>
         tabs={[
-          ["invoices", `Invoices (${d?.invoices.length ?? 0})`],
-          ["notes", `Credit notes (${d?.notes.length ?? 0})`],
+          ["invoices", `Invoices (${invoices.length})`],
+          ["notes", `Credit notes (${notes.length})`],
         ]}
         on={tab}
         onPick={(t) => (setTab(t), setSel(null))}
@@ -98,15 +116,22 @@ export default function AroniumInvoices() {
           <span>Period</span>
           <RangePicker value={range} onChange={setRange} />
         </label>
+        <label className="arx-rangecell">
+          <span>Search</span>
+          <input className="adm-input" type="search" placeholder="Invoice or order number, customer or GSTIN" aria-label="Search invoices" value={q} onChange={(e) => setQ(e.target.value)} />
+        </label>
       </div>
       {err && <p className="adm-err">{err}</p>}
-      {d && d.missing > 0 && (
+      {d && d.missing.length > 0 && (
         <div className="arx-info is-warn">
           <p>
             <b>
-              {d.missing} paid order{d.missing === 1 ? " has" : "s have"} no invoice yet
+              {d.missing.length} paid order{d.missing.length === 1 ? "" : "s"} placed in this period {d.missing.length === 1 ? "has" : "have"} no invoice yet
             </b>{" "}
-            · paid before invoices were issued automatically. Open {d.missing === 1 ? "its" : "their"} invoice from the order to issue it.
+            · paid before invoices were issued automatically. Issued now, {d.missing.length === 1 ? "it's" : "they're"} dated today.{" "}
+            <button type="button" className="adm-btn pri" disabled={issuing} onClick={() => void issueAll(d.missing)}>
+              {issuing ? "Issuing…" : `Issue ${d.missing.length === 1 ? "it" : `all ${d.missing.length}`}`}
+            </button>
           </p>
         </div>
       )}
@@ -123,7 +148,7 @@ export default function AroniumInvoices() {
           </span>
         </p>
       )}
-      <ArSection title={tab === "invoices" ? "Invoices" : "Credit notes"} n={d ? (tab === "invoices" ? d.invoices.length : d.notes.length) : undefined} />
+      <ArSection title={tab === "invoices" ? "Invoices" : "Credit notes"} n={d ? (tab === "invoices" ? invoices.length : notes.length) : undefined} />
       <div className="aro-grid" style={{ maxHeight: "none" }} onContextMenu={(e) => menu.open(e, rowMenu(false, null, undefined))}>
         {tab === "invoices" ? (
           <table className="adm-table aro-table">
@@ -140,7 +165,7 @@ export default function AroniumInvoices() {
               </tr>
             </thead>
             <tbody>
-              {(d?.invoices ?? []).map((o) => (
+              {invoices.map((o) => (
                 <tr
                   key={o.id}
                   className={`${o.id === sel ? "is-sel" : ""} ${o.status === "cancelled" ? "is-back" : ""}`}
@@ -179,7 +204,7 @@ export default function AroniumInvoices() {
               </tr>
             </thead>
             <tbody>
-              {(d?.notes ?? []).map((n) => {
+              {notes.map((n) => {
                 const o = d?.noteOrders.get(n.order_id);
                 return (
                   <tr
@@ -207,8 +232,8 @@ export default function AroniumInvoices() {
         )}
         {!d && !err ? (
           <p className="aro-none">Loading.</p>
-        ) : d && (tab === "invoices" ? !d.invoices.length : !d.notes.length) ? (
-          <p className="aro-none">{tab === "invoices" ? "No invoices dated in this period." : "No credit notes dated in this period."}</p>
+        ) : d && (tab === "invoices" ? !invoices.length : !notes.length) ? (
+          <p className="aro-none">{q.trim() ? "Nothing matches the search." : tab === "invoices" ? "No invoices dated in this period." : "No credit notes dated in this period."}</p>
         ) : null}
         {menu.node}
       </div>

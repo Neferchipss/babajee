@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import type { Pick } from "@/components/admin/OrderForms";
+import { MethodChips } from "@/components/admin/PaymentForms";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { money } from "@/components/admin/ui";
 import { listCategories, listProducts } from "@/lib/admin-data";
@@ -43,6 +44,9 @@ export default function AroniumNewSale() {
   const [addr, setAddr] = useState<Addr>(NO_ADDR);
   const [notes, setNotes] = useState("");
   const [paid, setPaid] = useState(false);
+  // how it was paid, when it was; the customer collecting it from the shop (no address)
+  const [method, setMethod] = useState("");
+  const [pickup, setPickup] = useState(false);
   const [gstin, setGstin] = useState("");
   const gstinOk = gstin === "" || GSTIN_RE.test(gstin);
   const [busy, setBusy] = useState(false);
@@ -57,11 +61,13 @@ export default function AroniumNewSale() {
         const cat = new Map(cats.map((c) => [c.id, c.name]));
         const m = new Map<string, Pick>();
         const out: PickRow[] = [];
-        for (const p of ps)
+        // archived products aren't sold; drafts can be, and say so
+        for (const p of ps.filter((x) => x.status !== "archived"))
           for (const v of p.variants) {
             const label = v.label === "Default" ? "" : v.label;
-            m.set(v.id, { variant: v.id, name: p.name, label, price: v.price, stock: v.track_stock ? v.stock_qty : null, gst: p.gst_rate, cess: p.cess_rate ?? 0 });
-            out.push({ key: v.id, group: cat.get(p.category_id) ?? p.category_name ?? "Products", name: p.name, label, code: v.sku, barcode: v.barcode, note: v.price > 0 ? money(v.price) : "no price" });
+            const draft = p.status === "draft";
+            m.set(v.id, { variant: v.id, name: p.name, label, price: v.price, stock: v.track_stock ? v.stock_qty : null, gst: p.gst_rate, cess: p.cess_rate ?? 0, draft });
+            out.push({ key: v.id, group: cat.get(p.category_id) ?? p.category_name ?? "Products", name: p.name, label, code: v.sku, barcode: v.barcode, note: `${v.price > 0 ? money(v.price) : "no price"}${draft ? " · draft" : ""}` });
           }
         setPicks(m);
         setRows(out);
@@ -145,7 +151,7 @@ export default function AroniumNewSale() {
   const live = lines.filter((l) => l.qty > 0);
   const sub = r2(live.reduce((n, l) => n + priceOf(l) * l.qty, 0));
   const autoShip = settings ? (settings.free_shipping_over != null && sub >= settings.free_shipping_over ? 0 : settings.shipping) : 0;
-  const shipping = ship == null ? autoShip : Number(ship) || 0;
+  const shipping = pickup ? 0 : ship == null ? autoShip : Number(ship) || 0;
   const total = settings ? bill(live.map((l) => ({ gross: priceOf(l) * l.qty, rate: l.gst ?? settings.gst_rate, cess: settings.cess_enabled ? l.cess : 0 })), shipping, settings.gst_inclusive) : null;
   const problem = !live.length
     ? "Add at least one item."
@@ -153,14 +159,21 @@ export default function AroniumNewSale() {
       ? "Type a price for every item without one."
       : !contact.name.trim() || !contact.phone.trim()
         ? "Add the customer's name and phone number (Customer & delivery)."
-        : !addr.line1.trim() || !addr.city.trim() || !addr.state || !addr.pincode.trim()
-          ? "Add a full delivery address (Customer & delivery)."
+        : !pickup && (!addr.line1.trim() || !addr.city.trim() || !addr.state || !addr.pincode.trim())
+          ? "Add a full delivery address, or tick Collects from the shop (Customer & delivery)."
           : !gstinOk
             ? "The buyer's GSTIN doesn't look right."
-            : "";
+            : paid && !method
+              ? "Pick how it was paid (beside Paid)."
+              : "";
 
   async function create(asPaid = paid) {
     if (problem || !settings || !gstinOk) return;
+    // "Save as paid" from the menu: how it was paid is asked first
+    if (asPaid && !method) {
+      setPaid(true);
+      return toast("Pick how it was paid, beside Paid at the top");
+    }
     setBusy(true);
     setErr("");
     try {
@@ -173,8 +186,11 @@ export default function AroniumNewSale() {
         notes,
         paid: asPaid,
         gstin,
+        pickup,
+        method: asPaid ? method : undefined,
       });
-      toast(`Order ${o.number} created${asPaid ? " as paid" : ""}`);
+      if (o.payErr) toastError(new Error(`Order ${o.number} created, but not marked paid: ${o.payErr} Mark it paid on the order.`));
+      else toast(`Order ${o.number} created${asPaid ? ` as paid by ${method}` : ""}`);
       router.push(`/admin/orders/view?id=${o.id}`);
     } catch (e) {
       setErr(errText(e));
@@ -213,12 +229,12 @@ export default function AroniumNewSale() {
                 <small className="arx-sub">
                   {who.orders} earlier order{who.orders === 1 ? "" : "s"}
                 </small>
-                <button type="button" className="arx-link" onClick={clearCustomer} title="Walk-in: type the details on Customer & delivery">
+                <button type="button" className="arx-link" onClick={clearCustomer} title="Someone else: type the details on Customer & delivery">
                   ↻ Change
                 </button>
               </HV>
             ) : (
-              <input className="adm-input" type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Walk-in customer · find by name, phone or email" aria-label="Find a customer" />
+              <input className="adm-input" type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a customer by name, phone or email" aria-label="Find a customer" />
             )}
             {!who && find.trim() && (
               <ul>
@@ -251,7 +267,14 @@ export default function AroniumNewSale() {
         </HF>
         <div className="arx-hcell">
           <PaidSwitch on={paid} onClick={() => setPaid((p) => !p)} title="Payment already received" />
-          <span className="arx-sub">{paid ? "Payment already received" : "Unpaid: the customer is contacted to pay"}</span>
+          <span className="arx-sub">
+            {paid
+              ? "Payment already received. How?"
+              : settings && settings.unpaid_hours > 0
+                ? `Unpaid: it cancels itself after ${settings.unpaid_hours} h unless marked paid`
+                : "Unpaid: the customer is contacted to pay"}
+          </span>
+          {paid && settings && <MethodChips methods={settings.payment_methods} value={method} onChange={setMethod} />}
         </div>
       </DocHead>
 
@@ -259,7 +282,7 @@ export default function AroniumNewSale() {
         tabs={[
           ["items", "Document items"],
           ["payments", "Payments"],
-          ["delivery", "Customer & delivery", !contact.name.trim() || !addr.line1.trim() ? 1 : undefined],
+          ["delivery", "Customer & delivery", !contact.name.trim() || (!pickup && !addr.line1.trim()) ? 1 : undefined],
           ["gstin", "Business buyer (GSTIN)", gstinOk ? undefined : 1],
         ]}
         on={tab}
@@ -367,8 +390,9 @@ export default function AroniumNewSale() {
                     className="arx-cell-in"
                     inputMode="decimal"
                     aria-label="Shipping charges"
-                    title={ship == null && settings?.free_shipping_over != null ? `Follows Settings: free on ${money(settings.free_shipping_over)} or more. Type to change it for this order.` : "Type to change it for this order"}
-                    value={ship ?? String(autoShip)}
+                    disabled={pickup}
+                    title={pickup ? "Collected from the shop: no delivery charge" : ship == null && settings?.free_shipping_over != null ? `Follows Settings: free on ${money(settings.free_shipping_over)} or more. Type to change it for this order.` : "Type to change it for this order"}
+                    value={pickup ? "0" : (ship ?? String(autoShip))}
                     onChange={(e) => setShip(e.target.value.replace(/[^\d.]/g, ""))}
                   />,
                 ],
@@ -419,7 +443,7 @@ export default function AroniumNewSale() {
                     <tr>
                       <td>1</td>
                       <td>Paid</td>
-                      <td>Recorded on the order afterwards</td>
+                      <td>{method || "Pick how, beside Paid"}</td>
                       <td>{dmy(now)}</td>
                       <td className="r">{money(total?.total ?? 0)}</td>
                       <td className="r">0.00</td>
@@ -455,7 +479,11 @@ export default function AroniumNewSale() {
           </section>
           <section className="arx-card">
             <h3>Deliver to</h3>
-            {saved.length > 0 && (
+            <label className="arx-row">
+              <input type="checkbox" checked={pickup} onChange={(e) => setPickup(e.target.checked)} />
+              Collects from the shop (no address, no delivery charge)
+            </label>
+            {!pickup && saved.length > 0 && (
               <div className="arx-row" role="group" aria-label="Saved addresses">
                 {saved.map((a) => (
                   <button key={a.id} type="button" className={`arx-minib ${addr.line1 === a.line1 && addr.pincode === a.pincode ? "is-b" : ""}`} onClick={() => applyAddress(a)}>
@@ -464,7 +492,7 @@ export default function AroniumNewSale() {
                 ))}
               </div>
             )}
-            <div className="arx-fields">
+            <div className="arx-fields" hidden={pickup}>
               <label className="arx-hf is-wide">
                 <span>Street name</span>
                 <input className="adm-input" value={addr.line1} onChange={(e) => setAddr({ ...addr, line1: e.target.value, latitude: null, longitude: null })} />

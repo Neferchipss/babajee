@@ -8,6 +8,7 @@ import { isoDay } from "@/lib/dates";
 import { can, roleLabel, useStaff, type StaffRole } from "@/lib/staff";
 import { useAdminStyle } from "@/lib/admin-style";
 import AroniumDashboard from "@/components/admin/shells/AroniumDashboard";
+import { hello, homeTasks, needsLine } from "@/components/admin/home-tasks";
 
 // Admin home: today's numbers against yesterday, the work waiting on the
 // shop, and the latest orders.
@@ -70,45 +71,12 @@ function AdminHome() {
       .catch((e) => setErr(errText(e)));
   }, []);
 
-  const hour = new Date().getHours();
-  const hello = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
-
-  const tasks: [number | undefined, string, string][] = counts
-    ? [
-        [counts.requests, "customers asking to cancel or return", "/admin/orders?tab=requests"],
-        [counts.unpaid, "orders waiting for payment", "/admin/orders?tab=pending"],
-        [counts.to_pack, "paid orders to pack", "/admin/orders?tab=paid"],
-        [counts.to_ship, "packed orders to ship", "/admin/orders?tab=packed"],
-        [counts.in_transit, "orders on their way", "/admin/orders?tab=shipped"],
-        [counts.out_of_stock, "tracked options out of stock", "/admin/inventory/stock?show=out"],
-        [counts.low_stock, "tracked options running low", "/admin/inventory/stock?show=low"],
-        [counts.unpriced, "options with no price, which can't be ordered", "/admin/products?need=price"],
-      ]
-    : [];
-
-  // orders and requests waiting on the shop (on the way needs nothing yet)
-  const needs = counts ? counts.requests + counts.unpaid + counts.to_pack + counts.to_ship + counts.out_of_stock + counts.low_stock : 0;
+  const tasks = homeTasks(counts);
   return (
     <div className="adm-home">
       <header className="adm-pagehead">
-        <h1>{hello}</h1>
-        <p>
-          {!counts
-            ? "Loading."
-            : needs
-              ? `${needs} thing${needs === 1 ? "" : "s"} need${needs === 1 ? "s" : ""} you: ${[
-                  [counts.requests, counts.requests === 1 ? "customer request" : "customer requests"],
-                  [counts.unpaid, "unpaid"],
-                  [counts.to_pack, "to pack"],
-                  [counts.to_ship, "to ship"],
-                  [counts.out_of_stock, "out of stock"],
-                  [counts.low_stock, "low on stock"],
-                ]
-                  .filter(([n]) => n)
-                  .map(([n, t]) => `${n} ${t}`)
-                  .join(", ")}.`
-              : "All clear. Nothing needs you right now."}
-        </p>
+        <h1>{hello()}</h1>
+        <p>{needsLine(counts)}</p>
       </header>
       {err && <p className="adm-err">{err}</p>}
 
@@ -135,10 +103,10 @@ function AdminHome() {
             <p className="adm-muted">Loading.</p>
           ) : (
             <div className="adm-tasks">
-              {!tasks.some(([n]) => n) && <p className="adm-muted adm-small">All clear.</p>}
-              {tasks.filter(([n]) => n).map(([n, text, href]) => (
-                <Link key={href + text} href={href} className={`adm-task ${n ? "" : "is-zero"}`}>
-                  <b>{n ?? 0}</b>
+              {!tasks.some((t) => t.n) && <p className="adm-muted adm-small">All clear.</p>}
+              {tasks.filter((t) => t.n).map(({ n, text, href }) => (
+                <Link key={href + text} href={href} className="adm-task">
+                  <b>{n}</b>
                   <span>{text}</span>
                 </Link>
               ))}

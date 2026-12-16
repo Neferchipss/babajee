@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useStarterFill, useSubcategories, type List } from "@/components/admin/Subcategories";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { Dialog } from "@/components/admin/ui";
+import { DeleteCategoryDialog } from "@/components/admin/product/CatalogueDialogs";
 import { adminApi } from "@/lib/admin-api";
 import type { AdminCategory, AdminProduct, BoxPreset, SubGroup, Subcategory } from "@/lib/admin-data";
 import { GST_BRACKETS } from "@/lib/gst";
@@ -82,25 +83,9 @@ export default function AroniumProductGroups() {
       toastError(errText(x));
     }
   }
-  const delGroup = (c: AdminCategory | null) => {
-    if (!c) return;
-    if (count.get(c.id)) {
-      toastError(`${c.name} has ${count.get(c.id)} products. Move them to another group first (on each product), then it can be deleted.`);
-      return;
-    }
-    setAsk({
-      title: `Delete ${c.name}?`,
-      body: "Its sub-categories go with it. This can't be undone.",
-      label: "Delete",
-      danger: true,
-      run: async () => {
-        await api.deleteCategory(c.id);
-        toast(`${c.name} deleted`);
-        router.replace("/admin/products/categories", { scroll: false });
-        await load();
-      },
-    });
-  };
+  // a group with products: the dialog moves them to another group, then deletes it
+  const [delCat, setDelCat] = useState<AdminCategory | null>(null);
+  const delGroup = (c: AdminCategory | null) => c && setDelCat(c);
   const groupMenu = (c: AdminCategory | null): ArMenuItem[] =>
     menuOf(
       [
@@ -111,7 +96,7 @@ export default function AroniumProductGroups() {
         { label: "Move up", disabled: !c || cats?.indexOf(c) === 0, onClick: () => c && void move(c, -1) },
         { label: "Move down", disabled: !c || cats?.indexOf(c) === (cats?.length ?? 0) - 1, onClick: () => c && void move(c, 1) },
       ],
-      [{ label: "Delete group", disabled: !c || !!count.get(c.id), onClick: () => delGroup(c) }],
+      [{ label: "Delete group", disabled: !c, onClick: () => delGroup(c) }],
       [{ label: "Refresh", key: "F5", onClick: () => void load() }],
     );
 
@@ -122,7 +107,7 @@ export default function AroniumProductGroups() {
           { icon: "refresh", label: "Refresh", onClick: () => void load() },
           { icon: "folderAdd", label: "New group", onClick: newGroup },
           { icon: "folderEdit", label: "Edit group", disabled: !open, onClick: () => editGroup(open) },
-          { icon: "del", label: "Delete group", disabled: !open || mine.length > 0, onClick: () => delGroup(open), title: mine.length ? "Move its products to another group first" : undefined },
+          { icon: "del", label: "Delete group", disabled: !open, reason: "Pick a group first.", onClick: () => delGroup(open), title: mine.length ? `Its ${mine.length} products move to another group you pick` : undefined },
           { icon: "sort", label: "Move up", disabled: !open || at <= 0, onClick: () => open && void move(open, -1) },
           { icon: "sort", label: "Move down", disabled: !open || !cats || at >= cats.length - 1, onClick: () => open && void move(open, 1) },
           { icon: "list", label: "Products", href: "/admin/products" },
@@ -154,7 +139,7 @@ export default function AroniumProductGroups() {
                       pick(c.id);
                       tree.open(e, groupMenu(c));
                     }}
-                    title={`${count.get(c.id) ?? 0} products${c.is_visible ? "" : " · hidden"}${c.sold_in_boxes ? " · boxes" : ""}`}
+                    title={`${count.get(c.id) ?? 0} products${products.some((p) => p.category_id === c.id && p.status === "archived") ? `, ${products.filter((p) => p.category_id === c.id && p.status === "archived").length} of them archived` : ""}${c.is_visible ? "" : " · hidden"}${c.sold_in_boxes ? " · boxes" : ""}`}
                   >
                     <ArIcon name="folder" size={16} />
                     <span className={c.is_visible ? "" : "arc-grey"}>{c.name}</span>
@@ -192,10 +177,24 @@ export default function AroniumProductGroups() {
         />
       )}
       <AskDialog ask={ask} onClose={() => setAsk(null)} />
+      <DeleteCategoryDialog
+        cat={delCat}
+        categories={cats ?? []}
+        products={products.filter((p) => p.category_id === delCat?.id)}
+        api={api}
+        aronium
+        word="group"
+        onClose={() => setDelCat(null)}
+        onDone={() => {
+          setDelCat(null);
+          router.replace("/admin/products/categories", { scroll: false });
+          void load();
+        }}
+      />
 
       <ArHelp open={help} onClose={() => setHelp(false)} title="Product groups">
         <p>Each type of product (Bongs, Rolling Papers…) is a product group, and its sub-categories sit inside it. Products pick their group and sub-categories from these lists; new ones are only made here.</p>
-        <p>Right-click a group, or use the toolbar, for New group, Edit group, Move up / Move down (the order on the shop) and Delete group. A group with products can&apos;t be deleted: move them first.</p>
+        <p>Right-click a group, or use the toolbar, for New group, Edit group, Move up / Move down (the order on the shop) and Delete group. Deleting a group with products moves them to another group you pick first.</p>
         <p>On the right, the selected group&apos;s sub-categories (each has its own page on the shop), the filter groups they sit in (Material, Size…), and box size presets for groups sold in boxes.</p>
         <p>Edit group &gt; Tax sets the HSN code, and with it the GST slab, on every product in the group. Orders already placed keep what they were charged.</p>
       </ArHelp>

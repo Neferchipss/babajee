@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { Dialog } from "@/components/admin/ui";
@@ -114,6 +115,9 @@ export default function AroniumPaymentTypes() {
         ]}
       />
       {err && <p className="adm-err">{err}</p>}
+      <ArInfo>
+        The one place for the shop&apos;s ways to pay: Mark paid and the till offer them in this order. The till can keep a shorter list of its own (<Link href="/admin/settings?view=shop&t=counter">Shop settings › Counter</Link>); bank and UPI details are under <Link href="/admin/settings?view=shop&t=payments">Payments</Link>.
+      </ArInfo>
       {list && !rows.length ? (
         <ArEmpty title="No payment types" action={may ? "Add new payment type" : undefined} onAction={add} />
       ) : (

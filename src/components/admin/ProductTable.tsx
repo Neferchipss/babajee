@@ -3,6 +3,7 @@
 import { errText } from "@/lib/orders-db";
 import { Fragment, useState } from "react";
 import { mainPrice, needsOf, setMainPrice } from "@/components/admin/ProductEditor";
+import { STATUS_WORD, blockedText, factsOf, publishCheck, warnText } from "@/components/admin/editor/ProductBasics";
 import { Bin, SortTh, useSort } from "@/components/admin/ui";
 import type { adminApi } from "@/lib/admin-api";
 import type { AdminCategory, AdminProduct, AdminVariant, ProductStatus } from "@/lib/admin-data";
@@ -89,7 +90,7 @@ export default function ProductTable({
               {selecting && <th aria-label="Select" />}
               <th aria-label="Photo" />
               <SortTh k="name" label="Name" sort={sort} onSort={toggle} />
-              {showCat && <SortTh k="category" label="Type" sort={sort} onSort={toggle} />}
+              {showCat && <SortTh k="category" label="Category" sort={sort} onSort={toggle} />}
               <SortTh k="brand" label="Brand" sort={sort} onSort={toggle} />
               <SortTh k="price" label="Price (₹)" sort={sort} onSort={toggle} right />
               <SortTh k="stock" label="Stock" sort={sort} onSort={toggle} right />
@@ -178,7 +179,23 @@ export default function ProductTable({
                       </span>
                     </td>
                     <td className="c-shop">
-                      <StatusPick value={p.status} label={p.name} onPick={(st) => save(() => api.setProductStatus(p, st), `${p.name}: ${STATUS_LABEL[st]}`, () => api.setProductStatus({ ...p, status: st }, p.status))} />
+                      <StatusPick
+                        value={p.status}
+                        label={p.name}
+                        onPick={(st) => {
+                          // the one publish rule: a name and a price; a photo and an HSN code are warned about
+                          const c = publishCheck(factsOf(p));
+                          const warn = st === "published" && c.recommended.length ? ` ${warnText(c.recommended, "on its page")}` : "";
+                          return save(
+                            async () => {
+                              if (st === "published" && !c.ok) throw new Error(blockedText(c.missing, p.name));
+                              await api.setProductStatus(p, st);
+                            },
+                            `${p.name}: ${STATUS_LABEL[st]}.${warn}`,
+                            () => api.setProductStatus({ ...p, status: st }, p.status),
+                          );
+                        }}
+                      />
                     </td>
                     <td className="c-open">
                       {onDelete && (
@@ -375,6 +392,10 @@ function NewProductRow({ categories, category, showCat, onCreate }: { categories
   const target = category || cat;
   async function create() {
     if (!d.name.trim() || !target || busy) return;
+    if (visible && !(Number(d.price) > 0)) {
+      setErr(`${blockedText(["a selling price"])} Type a price, or keep it a Draft.`);
+      return;
+    }
     setBusy(true);
     setErr("");
     try {
@@ -438,7 +459,7 @@ function NewProductRow({ categories, category, showCat, onCreate }: { categories
           <StatusPick value={visible ? "published" : "draft"} label="the new product" onPick={(st) => setVisible(st === "published")} />
         </td>
         <td className="c-open">
-          <button type="button" className="apt-create" disabled={busy || !d.name.trim() || !target} onClick={() => void create()}>
+          <button type="button" className="apt-create" disabled={busy || !d.name.trim() || !target} title={!d.name.trim() ? "Type a name first" : undefined} onClick={() => void create()}>
             {busy ? "…" : "Create"}
           </button>
         </td>
@@ -452,8 +473,8 @@ function NewProductRow({ categories, category, showCat, onCreate }: { categories
   );
 }
 
-// one status for a product (Draft / Active / Archived): whether it is on the shop follows it
-export const STATUS_LABEL: Record<ProductStatus, string> = { draft: "Draft", published: "Active", archived: "Archived" };
+// one status for a product (Draft / On the shop / Archived): the same words everywhere
+export const STATUS_LABEL: Record<ProductStatus, string> = STATUS_WORD;
 function StatusPick({ value, label, onPick }: { value: ProductStatus; label: string; onPick: (s: ProductStatus) => void }) {
   return (
     <select className={`apt-status is-${value}`} value={value} aria-label={`Status of ${label}`} onChange={(e) => onPick(e.target.value as ProductStatus)}>

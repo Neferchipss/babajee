@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { useLeaveGuard } from "@/components/admin/kit";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { deleteRow, listRows, reorder, saveRow, slugify, type Faq, type PageSeo, type SitePage } from "@/lib/content";
 import { errText } from "@/lib/orders-db";
@@ -15,11 +17,29 @@ type Tab = "page" | "post" | "faqs" | "seo";
 const BASE = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 
 export default function PagesPage() {
-  return useAdminStyle() === "aronium" ? <AroniumPages /> : <PagesPageOriginal />;
+  return <Suspense>{useAdminStyle() === "aronium" ? <AroniumPages /> : <PagesPageOriginal />}</Suspense>;
 }
 
+const TABS: Tab[] = ["page", "post", "faqs", "seo"];
+const tabOf = (t: string | null | undefined): Tab => (TABS.includes(t as Tab) ? (t as Tab) : "page");
+
 function PagesPageOriginal() {
-  const [tab, setTab] = useState<Tab>("page");
+  // the tab is in the address (?tab=faqs), so a link can open it
+  const asked = useSearchParams().get("tab");
+  const [tab, setTabState] = useState<Tab>(() => tabOf(asked));
+  const setTab = (t: Tab) => {
+    setTabState(t);
+    const u = new URLSearchParams(window.location.search);
+    if (t === "page") u.delete("tab");
+    else u.set("tab", t);
+    window.history.replaceState(null, "", `${window.location.pathname}${u.size ? `?${u}` : ""}`);
+  };
+  // the menu's Storefront › FAQs while already here: switch in place
+  useEffect(() => {
+    const go = (e: Event) => setTabState(tabOf((e as CustomEvent<{ tab: string }>).detail.tab));
+    window.addEventListener("adm-nav", go);
+    return () => window.removeEventListener("adm-nav", go);
+  }, []);
   return (
     <div className="sfm">
       <header className="adm-pagehead">
@@ -106,6 +126,7 @@ function PageEditor({ p, taken, onChanged, onGone }: { p: SitePage; taken: strin
   const [confirm, setConfirm] = useState(false);
   const set = (x: Partial<SitePage>) => setD({ ...d, ...x });
   const dirty = JSON.stringify(d) !== JSON.stringify(p);
+  useLeaveGuard(dirty);
   const url = `${BASE}/${p.kind === "post" ? "blog" : "pages"}/view/?slug=${d.slug}`;
 
   async function save(x: Partial<SitePage> = {}) {
@@ -226,19 +247,30 @@ function PageEditor({ p, taken, onChanged, onGone }: { p: SitePage; taken: strin
 
 function Faqs() {
   const [list, setList] = useState<Faq[] | null>(null);
-  const load = () => listRows("faqs").then(setList);
+  // a new question being written, at the top; nothing is saved until Save
+  const [draft, setDraft] = useState<Pick<Faq, "topic" | "question" | "answer"> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = () => listRows("faqs").then((l) => setList(l.slice().sort((a, b) => a.position - b.position)));
   useEffect(() => {
     void load();
   }, []);
   const topics = useMemo(() => [...new Set((list ?? []).map((f) => f.topic))], [list]);
+  useLeaveGuard(!!draft && !!(draft.question.trim() || draft.answer.trim()));
 
-  async function add() {
+  async function add(show: boolean) {
+    if (!draft || !draft.question.trim()) return;
+    setBusy(true);
     try {
-      await saveRow("faqs", { topic: topics[0] ?? "General", question: "New question?", answer: "", position: list?.length ?? 0, is_visible: false });
+      // first in the list: one place before the current first
+      const top = Math.min(0, ...(list ?? []).map((f) => f.position)) - 1;
+      await saveRow("faqs", { topic: draft.topic.trim() || "General", question: draft.question.trim(), answer: draft.answer, position: top, is_visible: show });
+      setDraft(null);
+      toast(show ? "Question added and shown on the FAQ page" : "Question saved, hidden from the shop until you tick Shown");
       await load();
     } catch (e) {
       toastError(errText(e));
     }
+    setBusy(false);
   }
   async function move(i: number, d: number) {
     if (!list) return;
@@ -247,34 +279,78 @@ function Faqs() {
     setList(next);
     await reorder("faqs", next.map((f) => f.id)).catch(toastError);
   }
+  // delete at once, with Undo in the notice (it puts the question back as it was)
+  async function remove(f: Faq) {
+    try {
+      await deleteRow("faqs", f.id);
+      await load();
+      const { id: _id, ...back } = f;
+      void _id;
+      toast(`Deleted "${f.question}"`, { undo: () => void saveRow("faqs", back).then(load, toastError) });
+    } catch (e) {
+      toastError(errText(e));
+    }
+  }
 
   return (
     <div className="sfm-list">
       <p className="adm-muted adm-small" style={{ margin: 0 }}>
-        Shown on the shop&apos;s FAQ page at {BASE}/faq, grouped by topic.
+        Shown on the shop&apos;s FAQ page at {BASE}/faq, grouped by topic. Click into a question or answer to change it, then Save.
       </p>
       <datalist id="faq-topics">
         {topics.map((t) => (
           <option key={t} value={t} />
         ))}
       </datalist>
+      {draft ? (
+        <article className="adm-card sfm-item">
+          <b>New question</b>
+          <div className="sfm-grid">
+            <label className="adm-label">
+              Topic
+              <input className="adm-input" list="faq-topics" maxLength={60} value={draft.topic} onChange={(e) => setDraft({ ...draft, topic: e.target.value })} />
+            </label>
+            <label className="adm-label">
+              Question
+              <input className="adm-input" maxLength={300} autoFocus value={draft.question} placeholder="Do you deliver across India?" onChange={(e) => setDraft({ ...draft, question: e.target.value })} />
+            </label>
+          </div>
+          <label className="adm-label">
+            Answer
+            <textarea className="adm-input" rows={3} maxLength={4000} value={draft.answer} onChange={(e) => setDraft({ ...draft, answer: e.target.value })} />
+          </label>
+          <span className="adm-actions">
+            <button type="button" className="adm-btn pri" disabled={busy || !draft.question.trim()} title={draft.question.trim() ? undefined : "Type the question first"} onClick={() => add(true)}>
+              Save and show
+            </button>
+            <button type="button" className="adm-btn" disabled={busy || !draft.question.trim()} title={draft.question.trim() ? undefined : "Type the question first"} onClick={() => add(false)}>
+              Save hidden
+            </button>
+            <button type="button" className="adm-btn" disabled={busy} onClick={() => setDraft(null)}>
+              Cancel
+            </button>
+          </span>
+        </article>
+      ) : (
+        <button type="button" className="adm-btn pri" style={{ justifySelf: "start" }} onClick={() => setDraft({ topic: topics[0] ?? "General", question: "", answer: "" })}>
+          + Add a question
+        </button>
+      )}
       {(list ?? []).map((f, i) => (
-        <FaqRow key={f.id} f={f} first={i === 0} last={i === (list?.length ?? 0) - 1} onMove={(d) => move(i, d)} onChanged={load} />
+        <FaqRow key={f.id} f={f} first={i === 0} last={i === (list?.length ?? 0) - 1} onMove={(d) => move(i, d)} onDelete={() => remove(f)} onChanged={load} />
       ))}
-      <button type="button" className="adm-btn pri" style={{ justifySelf: "start" }} onClick={add}>
-        + Add a question
-      </button>
     </div>
   );
 }
 
-function FaqRow({ f, first, last, onMove, onChanged }: { f: Faq; first: boolean; last: boolean; onMove: (d: number) => void; onChanged: () => void }) {
+function FaqRow({ f, first, last, onMove, onDelete, onChanged }: { f: Faq; first: boolean; last: boolean; onMove: (d: number) => void; onDelete: () => void; onChanged: () => void }) {
   const [d, setD] = useState(f);
   const dirty = JSON.stringify(d) !== JSON.stringify(f);
+  useLeaveGuard(dirty);
   async function save(x: Partial<Faq> = {}) {
     try {
       await saveRow("faqs", { ...d, ...x });
-      toast("Saved");
+      toast(x.is_visible === true ? "Shown on the FAQ page" : x.is_visible === false ? "Hidden from the FAQ page" : "Saved");
       onChanged();
     } catch (e) {
       toastError(errText(e));
@@ -284,27 +360,16 @@ function FaqRow({ f, first, last, onMove, onChanged }: { f: Faq; first: boolean;
     <article className="adm-card sfm-item">
       <div className="sfm-item-head">
         <label className="adm-small sfm-show">
-          <input type="checkbox" checked={d.is_visible} onChange={(e) => save({ is_visible: e.target.checked })} /> Shown
+          <input type="checkbox" checked={d.is_visible} onChange={(e) => save({ is_visible: e.target.checked })} /> {d.is_visible ? "Shown" : "Hidden: tick to show"}
         </label>
         <span className="col-move">
-          <button type="button" aria-label="Move up" disabled={first} onClick={() => onMove(-1)}>
+          <button type="button" aria-label="Move up" title={first ? "Already first" : "Move up"} disabled={first} onClick={() => onMove(-1)}>
             ↑
           </button>
-          <button type="button" aria-label="Move down" disabled={last} onClick={() => onMove(1)}>
+          <button type="button" aria-label="Move down" title={last ? "Already last" : "Move down"} disabled={last} onClick={() => onMove(1)}>
             ↓
           </button>
-          <button
-            type="button"
-            aria-label="Delete question"
-            onClick={async () => {
-              try {
-                await deleteRow("faqs", f.id);
-                onChanged();
-              } catch (e) {
-                toastError(errText(e));
-              }
-            }}
-          >
+          <button type="button" aria-label="Delete question" title="Delete (you can undo)" onClick={onDelete}>
             ×
           </button>
         </span>
@@ -323,9 +388,11 @@ function FaqRow({ f, first, last, onMove, onChanged }: { f: Faq; first: boolean;
         Answer
         <textarea className="adm-input" rows={3} maxLength={4000} value={d.answer} onChange={(e) => setD({ ...d, answer: e.target.value })} />
       </label>
-      <button type="button" className="adm-btn pri" style={{ justifySelf: "start" }} disabled={!dirty || !d.question.trim()} onClick={() => save()}>
-        Save
-      </button>
+      {dirty && (
+        <button type="button" className="adm-btn pri" style={{ justifySelf: "start" }} disabled={!d.question.trim()} title={d.question.trim() ? undefined : "A question can't be empty"} onClick={() => save()}>
+          Save
+        </button>
+      )}
     </article>
   );
 }
@@ -361,6 +428,7 @@ function SeoRow({ path, name, have }: { path: string; name: string; have: PageSe
   // what is saved now: after a save, the button settles until the next change
   const [saved, setSaved] = useState(have);
   const dirty = JSON.stringify(d) !== JSON.stringify(saved);
+  useLeaveGuard(dirty);
   return (
     <article className="adm-card sfm-item">
       <b>

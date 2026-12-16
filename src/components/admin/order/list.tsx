@@ -1,19 +1,19 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "@/components/admin/Toaster";
 import { isoDay } from "@/lib/dates";
 import { download, itemsCsv, ordersCsv } from "@/lib/orders-csv";
 import type { OrderStatus } from "@/lib/order-status";
-import type { Order } from "@/lib/orders-db";
+import { searchOrders, type Order } from "@/lib/orders-db";
 
 // What the order lists share (admin/orders, and the Aronium-style design's
 // Documents screen): the kinds of work an order can wait on, the step that
 // moves it on, an unpaid order's clock, and the export form.
 export const openRequest = (o: Order) => (o.order_requests ?? []).find((r) => r.status === "open");
 // Each tab: its title, what it's for in a line, and the one step that moves
-// an order on from it (a button on every row; "ship" opens the order's
-// courier form, since it needs a tracking number).
+// an order on from it (a button on every row; "ship" opens the courier form
+// over the list, since it needs a tracking number).
 export type Step = { label: string; to: OrderStatus | "ship" | "open"; done: string };
 export const TABS: { id: string; label: string; note: string; step?: Step; match: (o: Order) => boolean }[] = [
   { id: "all", label: "All orders", note: "Every order, newest first. Tap one to see it all and act on it.", match: () => true },
@@ -30,8 +30,12 @@ export const TABS: { id: string; label: string; note: string; step?: Step; match
 ];
 
 // what a ticked group can be moved to, given the tab they are in (marking
-// paid is one order at a time: each needs how it was paid, 0056)
-export const BULK: Partial<Record<string, OrderStatus>> = { paid: "packed", shipped: "delivered" };
+// paid is one order at a time: each needs how it was paid, 0056). Shipping
+// asks for one courier and a tracking number each first.
+export const BULK: Partial<Record<string, OrderStatus>> = { paid: "packed", packed: "shipped", shipped: "delivered" };
+// an order the customer asked to cancel or return is answered first: bulk
+// steps leave it alone, as its row does
+export const askedFirst = (o: Order) => (openRequest(o) ? "customer request open" : "");
 
 // an unpaid order's age and the time left before it cancels itself (0055)
 const H = 3600 * 1000;
@@ -42,6 +46,46 @@ export function waiting(o: Order, hold: number) {
   const left = hold * H - age;
   const l = left <= 0 ? "due to cancel" : left < H ? `${Math.max(1, Math.round(left / 60000))} min left` : left < 48 * H ? `${Math.round(left / H)} h left` : `${Math.round(left / (24 * H))} days left`;
   return { text: `${ago} · ${l}`, urgent: left < 6 * H };
+}
+// The list loads the newest 1000 orders; a search also asks the database,
+// so an older order (by number, name, phone, email or invoice) is found too.
+// Waits for a pause in typing.
+export function useServerSearch(q: string): { found: Order[]; looking: boolean } {
+  const [found, setFound] = useState<{ q: string; list: Order[] }>({ q: "", list: [] });
+  const w = q.trim();
+  useEffect(() => {
+    if (w.length < 2) return;
+    let live = true;
+    const t = setTimeout(() => {
+      searchOrders(w)
+        .then((list) => live && setFound({ q: w, list }))
+        .catch(() => live && setFound({ q: w, list: [] }));
+    }, 350);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [w]);
+  return { found: w.length >= 2 && found.q === w ? found.list : [], looking: w.length >= 2 && found.q !== w };
+}
+// the list's tab, so "← Orders" on an order (and Back from printing) comes
+// back to the tab it was opened from, not to All
+const LIST_KEY = "bj-orders-list";
+export function rememberList(tab: string) {
+  try {
+    sessionStorage.setItem(LIST_KEY, tab);
+  } catch {}
+}
+export function useListHref(): string {
+  const [href, setHref] = useState("/admin/orders");
+  useEffect(() => {
+    try {
+      const tab = sessionStorage.getItem(LIST_KEY);
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      if (tab && tab !== "all") setHref(`/admin/orders?tab=${encodeURIComponent(tab)}`);
+    } catch {}
+  }, []);
+  return href;
 }
 export const telOf = (phone: string) => phone.replace(/[^\d+]/g, "");
 export const waOf = (phone: string) => {

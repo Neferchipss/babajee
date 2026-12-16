@@ -12,25 +12,45 @@ import { useSyncExternalStore } from "react";
 // role that doesn't include this page, a plain message instead of a
 // confusing empty screen.
 export default function RequireAdmin({ children }: { children: React.ReactNode }) {
-  const { status, profile } = useAuth();
+  const { status, profile, user } = useAuth();
   const { me } = useStaff();
   // a developer trying the screens with sample data (?demo=1, never in production)
   const demo = useSyncExternalStore(() => () => {}, isAdminDemo, () => false);
 
   if (status === "off" && !demo) {
-    return <p className="text-muted">Accounts are not connected yet.</p>;
+    return <p className="text-muted">Sign-in isn&apos;t switched on for this site yet, so the admin can&apos;t open. Ask whoever set up the website to connect it.</p>;
   }
   if (!demo && (status === "loading" || (status === "in" && (profile === null || me === null)))) {
     return <p className="text-muted">Loading.</p>;
   }
-  if (!demo && (status === "out" || profile?.role !== "admin" || !me?.role)) {
+  if (!demo && status === "out") {
+    // sign in, then come straight back to this admin page
+    const here = typeof window === "undefined" ? "/admin" : `${window.location.pathname.replace(/^.*?(\/admin)/, "$1")}${window.location.search}`;
     return (
       <div>
         <h1 className="text-3xl">Admin</h1>
-        <p className="mt-4 text-muted">You need a staff account to see this page.</p>
-        <Link href="/account" className="btn btn-primary mt-6">
-          Go to your account
+        <p className="mt-4 text-muted">Sign in with your staff account to open the admin.</p>
+        <Link href={`/account/login?next=${encodeURIComponent(here)}`} className="btn btn-primary mt-6">
+          Sign in
         </Link>
+      </div>
+    );
+  }
+  if (!demo && (profile?.role !== "admin" || !me?.role)) {
+    return (
+      <div>
+        <h1 className="text-3xl">Admin</h1>
+        <p className="mt-4 text-muted">
+          You&apos;re signed in{user?.email ? ` as ${user.email}` : ""}, but this account isn&apos;t on the shop&apos;s team. Ask the owner to add you on the Team page, or sign in with your staff account.
+        </p>
+        <div className="mt-6 flex flex-wrap gap-3">
+          <Link href="/" className="btn btn-primary">
+            Go to the shop
+          </Link>
+          <Link href="/account" className="btn">
+            Your account
+          </Link>
+        </div>
       </div>
     );
   }

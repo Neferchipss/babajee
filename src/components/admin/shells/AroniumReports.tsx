@@ -1,11 +1,13 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import ArPrintPreview from "@/components/admin/print/ArPrintPreview";
 import { companyOf, reportSheet, type Company } from "@/components/admin/print/docs";
 import { printSheets } from "@/components/admin/print/printing";
 import { toastError } from "@/components/admin/Toaster";
 import { csv, REPORTS } from "@/components/admin/reports-config";
+import { reportFromUrl, reportToUrl } from "../report-groups";
 import { isoDay } from "@/lib/dates";
 import { download } from "@/lib/orders-csv";
 import { errText, getSettings, report, type ReportKind, type ReportRow } from "@/lib/orders-db";
@@ -78,13 +80,30 @@ export default function AroniumReports() {
   );
   // the till reports' filter as it stood when each was opened
   const tillNow = useTillFilter();
+  // one click opens a report (or goes back to its tab when it's open); the
+  // address names it (?r=gst), so a link or a bookmark opens it too
   const openReport = (k: ReportKind | null) => {
     if (!k) return;
+    reportToUrl(k);
+    const have = tabs.find((t) => t.kind === k && t.from === from && t.to === to);
+    if (have) return setAt(have.id);
     seq.current += 1;
     const t = { id: seq.current, kind: k, from, to, till: tillNow };
     setTabs((x) => [...x, t]);
     setAt(t.id);
   };
+  const askedR = useSearchParams().get("r");
+  const [askedOnce, setAskedOnce] = useState(false);
+  if (!askedOnce) {
+    setAskedOnce(true);
+    if (askedR) {
+      const k = reportFromUrl(askedR);
+      // id 0: the ones opened later count up from 1
+      setKind(k);
+      setTabs([{ id: 0, kind: k, from, to, till: tillNow }]);
+      setAt(0);
+    }
+  }
   const close = (id: number) => {
     setTabs((x) => x.filter((t) => t.id !== id));
     if (at === id) setAt(null);
@@ -135,8 +154,7 @@ export default function AroniumReports() {
                         type="button"
                         className={r.id === kind ? "is-on" : ""}
                         title={r.about}
-                        onClick={() => setKind(r.id)}
-                        onDoubleClick={() => {
+                        onClick={() => {
                           setKind(r.id);
                           openReport(r.id);
                         }}

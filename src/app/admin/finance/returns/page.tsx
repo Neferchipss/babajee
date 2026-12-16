@@ -1,7 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
-import { RangePicker, useRange } from "@/components/admin/RangePicker";
+import { RangePicker } from "@/components/admin/RangePicker";
+import { lastMonth, useReturnData } from "@/lib/gst-returns-check";
+import { isoDay } from "@/lib/dates";
 import { errText } from "@/lib/orders-db";
 import { getReceipt, listReceipts } from "@/lib/stock-in/db";
 import { purchasesCsv } from "@/lib/stock-in/purchases-csv";
@@ -24,18 +27,22 @@ export default function ReturnsPage() {
 }
 
 function ReturnsOriginal() {
-  const [range, setRange] = useRange("month");
+  // the month you file: last month
+  const [range, setRange] = useState(() => ({ id: "custom", ...lastMonth() }));
   const [making, setMaking] = useState<"" | "returns" | "registers" | "purchases">("");
   const [err, setErr] = useState("");
-  const [warn, setWarn] = useState<string[]>([]);
+  const [tick, setTick] = useState(0);
+  // what to check before filing, worked out as soon as the period is picked
+  const check = useReturnData(range.from, range.to, tick);
+  const last = lastMonth();
+  const isLast = range.from === last.from && range.to === last.to;
 
   async function returns(which: "returns" | "registers") {
     setMaking(which);
     setErr("");
     try {
       const m = await import("@/lib/gst-returns-load");
-      const d = await m.loadReturns(range.from, range.to);
-      setWarn(d.warnings);
+      const d = check.data ?? (await m.loadReturns(range.from, range.to));
       save(which === "returns" ? m.returnsZip(d, range.from, range.to) : m.registersZip(d, range.from, range.to), `babajee-${which === "returns" ? "gst-returns" : "tally-registers"}-${range.from}-to-${range.to}.zip`);
     } catch (e) {
       setErr(errText(e));
@@ -63,22 +70,49 @@ function ReturnsOriginal() {
     <div className="anx">
       <header className="adm-pagehead">
         <h1>GST returns and Tally</h1>
-        <p>Pick the month, download, and hand it to the CA. Built from the invoices, credit notes and supplier bills in the shop; check with the CA before filing.</p>
+        <p>It starts on last month, the one you file. Check the list below, download, and hand it to the CA. Built from the invoices, credit notes and supplier bills in the shop; check with the CA before filing.</p>
       </header>
       <div className="anx-bar">
+        <div className="adm-chips" role="group" aria-label="Month">
+          <button type="button" className={`adm-chip ${isLast ? "is-on" : ""}`} onClick={() => setRange({ id: "custom", ...last })}>
+            Last month
+          </button>
+          <button type="button" className={`adm-chip ${range.from === isoDay(0).slice(0, 8) + "01" && range.to === isoDay(0) ? "is-on" : ""}`} onClick={() => setRange({ id: "custom", from: isoDay(0).slice(0, 8) + "01", to: isoDay(0) })}>
+            This month so far
+          </button>
+        </div>
         <RangePicker value={range} onChange={setRange} />
       </div>
       {err && <p className="adm-err">{err}</p>}
-      {warn.length > 0 && (
-        <section className="adm-card">
-          <h2>Check before filing</h2>
+      <section className="adm-card">
+        <h2>Check before filing</h2>
+        {check.checking ? (
+          <p className="adm-muted adm-small">Checking {range.from} to {range.to}…</p>
+        ) : check.err ? (
+          <p className="adm-err">{check.err}</p>
+        ) : !check.data?.checks.length ? (
+          <p className="adm-small">Nothing to fix for this period. Ready to download.</p>
+        ) : (
           <ul className="adm-small rpt-warn">
-            {warn.map((w) => (
-              <li key={w}>{w}</li>
+            {check.data.checks.map((w) => (
+              <li key={w.text}>
+                {w.text}
+                {w.fix && (
+                  <>
+                    {" "}
+                    <Link href={w.fix.href}>{w.fix.label} →</Link>
+                  </>
+                )}
+              </li>
             ))}
           </ul>
-        </section>
-      )}
+        )}
+        {!check.checking && (
+          <button type="button" className="adm-link adm-small" onClick={() => setTick((t) => t + 1)}>
+            Check again
+          </button>
+        )}
+      </section>
       <section className="adm-card rpt">
         <div className="rpt-head">
           <div>

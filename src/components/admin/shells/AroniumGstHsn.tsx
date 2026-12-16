@@ -19,6 +19,7 @@ import "./aronium-screens-c.css";
 // is set together with its HSN (Fill missing, or Set on all), never on its
 // own. A product without its own slab uses the shop's default, from Settings.
 const HSN_OK = /^(\d{4}|\d{6}|\d{8})$/;
+const PAGE = 300;
 
 export default function AroniumGstHsn() {
   const tree = useArMenu();
@@ -31,6 +32,9 @@ export default function AroniumGstHsn() {
   const [group, setGroup] = useState<string>("");
   const [sel, setSel] = useState<string | null>(null);
   const [help, setHelp] = useState(false);
+  const [limit, setLimit] = useState(PAGE);
+  // saved just now: kept in the "missing only" list so the change shows, with what was saved
+  const [saved, setSaved] = useState<Map<string, string>>(new Map());
 
   const load = () =>
     Promise.all([listCategories(), listProducts(), getSettings()]).then(
@@ -47,12 +51,13 @@ export default function AroniumGstHsn() {
   }, []);
   useArKeys({ refresh: () => void load() });
 
-  const gap = (p: AdminProduct) => !p.hsn || p.gst_rate == null;
+  // a product on the shop's default slab isn't missing anything; only an HSN code can be
+  const gap = (p: AdminProduct) => !p.hsn;
   const inGroup = useMemo(() => (products ?? []).filter((p) => !group || p.category_id === group), [products, group]);
   const shown = useMemo(() => {
     const w = q.trim().toLowerCase();
-    return inGroup.filter((p) => (!missing || gap(p)) && (!w || p.name.toLowerCase().includes(w) || p.hsn.includes(w)));
-  }, [inGroup, missing, q]);
+    return inGroup.filter((p) => (!missing || gap(p) || saved.has(p.id)) && (!w || p.name.toLowerCase().includes(w) || p.hsn.includes(w)));
+  }, [inGroup, missing, q, saved]);
   const noHsn = (products ?? []).filter((p) => !p.hsn).length;
   const noRate = (products ?? []).filter((p) => p.gst_rate == null).length;
   const cat = cats.find((c) => c.id === group) ?? null;
@@ -61,6 +66,9 @@ export default function AroniumGstHsn() {
     try {
       await updateProduct(p.id, patch);
       patchLocal(p.id, patch);
+      const said = "hsn" in patch ? (patch.hsn ? `HSN ${patch.hsn} saved` : "HSN cleared") : `GST ${patch.gst_rate == null ? `default (${shopRate}%)` : `${patch.gst_rate}%`} saved`;
+      setSaved((m) => new Map(m).set(p.id, said));
+      toast(`${p.name}: ${said}`);
     } catch (e) {
       toastError(errText(e));
     }
@@ -87,6 +95,7 @@ export default function AroniumGstHsn() {
     },
     { k: "split", label: "CGST + SGST", right: true, render: (p) => `${(p.gst_rate ?? shopRate) / 2}% + ${(p.gst_rate ?? shopRate) / 2}%` },
     { k: "igst", label: "IGST", right: true, render: (p) => `${p.gst_rate ?? shopRate}%` },
+    { k: "saved", label: "", render: (p) => (saved.has(p.id) ? <span className="arc-pos">✓ {saved.get(p.id)}</span> : "") },
   ];
 
   return (
@@ -99,13 +108,13 @@ export default function AroniumGstHsn() {
         ]}
       >
         <span className="ars-tool-switch">
-          <ArSwitch on={missing} onChange={setMissing} label="Missing HSN or slab only" />
+          <ArSwitch on={missing} onChange={setMissing} label="Missing HSN only" />
         </span>
       </ArToolbar>
       {err && <p className="adm-err">{err}</p>}
       {products && (
         <ArInfo>
-          {noHsn} of {products.length} products have no HSN code · {noRate} use the shop&apos;s default slab ({shopRate}%), set in <Link href="/admin/settings?view=shop">Shop settings</Link>. Every line of a tax invoice needs an HSN code.
+          {noHsn} of {products.length} products have no HSN code · {noRate} use the shop&apos;s default slab ({shopRate}%), set in <Link href="/admin/settings?view=shop&t=gst">Shop settings › GST</Link>. Every line of a tax invoice needs an HSN code.
         </ArInfo>
       )}
       <div className="ars-body">
@@ -143,18 +152,28 @@ export default function AroniumGstHsn() {
           {!products ? (
             <p className="arc-note arc-pane">Loading.</p>
           ) : !shown.length ? (
-            <ArEmpty title={missing ? "Every product here has an HSN code and a GST slab" : "Nothing matches"} />
+            <ArEmpty title={missing ? "Every product here has an HSN code" : "Nothing matches"} />
           ) : (
-            <ArGrid cols={cols} rows={shown.slice(0, 300)} keyOf={(p) => p.id} sel={sel} onSel={setSel} className="arc-grid" />
+            <ArGrid cols={cols} rows={shown.slice(0, limit)} keyOf={(p) => p.id} sel={sel} onSel={setSel} className="arc-grid" />
           )}
-          {shown.length > 300 && <p className="arc-note arc-pane">Showing 300 of {shown.length}. Search or pick a group to narrow it.</p>}
+          {shown.length > limit && (
+            <div className="arc-more">
+              <span className="arc-note">Showing {limit} of {shown.length}.</span>
+              <button type="button" className="arc-btn" onClick={() => setLimit((n) => n + PAGE)}>
+                Show {Math.min(PAGE, shown.length - limit)} more
+              </button>
+              <button type="button" className="arc-btn" onClick={() => setLimit(shown.length)}>
+                Show all
+              </button>
+            </div>
+          )}
         </section>
       </div>
 
       <ArHelp open={help} onClose={() => setHelp(false)} title="Product taxes (HSN)">
         <p>Each product&apos;s HSN code and GST slab. A tax invoice needs an HSN code on every line, and the slab decides what is charged and claimed.</p>
         <p>Under GST a product&apos;s slab follows its HSN code, so for a whole group the slab is set together with its HSN: Fill missing fills only the products still without one; Set on all sets every product in the group.</p>
-        <p>To change one product, edit its HSN code (saved when you leave the box) or pick its slab in the grid. Default means the shop&apos;s default slab, from Shop settings. Orders already placed keep what they were charged.</p>
+        <p>To change one product, edit its HSN code (saved when you press Enter or leave the box; a tick shows what was saved) or pick its slab in the grid. Default means the shop&apos;s default slab, from Shop settings. Orders already placed keep what they were charged.</p>
       </ArHelp>
     </ArScreen>
   );
@@ -164,6 +183,7 @@ function HsnCell({ p, onSave }: { p: AdminProduct; onSave: (hsn: string) => void
   const [hsn, setHsn] = useState(p.hsn);
   const bad = hsn !== "" && !HSN_OK.test(hsn);
   return (
+    <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
     <input
       className="adm-input arc-hsn"
       inputMode="numeric"
@@ -175,7 +195,10 @@ function HsnCell({ p, onSave }: { p: AdminProduct; onSave: (hsn: string) => void
       value={hsn}
       onChange={(e) => setHsn(e.target.value.replace(/\D/g, ""))}
       onBlur={() => !bad && hsn !== p.hsn && onSave(hsn)}
+      onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
     />
+      {bad && <small className="arc-neg">An HSN code is 4, 6 or 8 digits.</small>}
+    </span>
   );
 }
 
@@ -187,7 +210,7 @@ function GroupBand({ cat, products, onDone }: { cat: AdminCategory; products: Ad
   const [hsn, setHsn] = useState(hsns.length === 1 ? hsns[0] : "");
   const [rate, setRate] = useState<string>(rates.length === 1 ? String(rates[0]) : "");
   const [busy, setBusy] = useState(false);
-  const gaps = products.filter((p) => !p.hsn || p.gst_rate == null).length;
+  const gaps = products.filter((p) => !p.hsn).length;
   const hsnBad = hsn !== "" && !HSN_OK.test(hsn);
   // the slab follows the HSN: a slab is only set with its code
   const ready = !hsnBad && hsn !== "";

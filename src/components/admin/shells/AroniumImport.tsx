@@ -18,7 +18,8 @@ import "./aronium-screens-c.css";
 // the file, check what it will do, import), the toolbar across the top. The
 // sheet is read in the browser and matched to the shop (lib/product-import),
 // shown as grids of what will change; nothing is written until Import. New
-// products come in as drafts; empty cells are left alone.
+// products go on the shop (with a price) or in as drafts, as picked; missing
+// categories can be made; empty cells are left alone.
 type Tab = "updates" | "options" | "new" | "notes";
 type Upd = ImportPlan["updates"][number];
 type Opt = ImportPlan["newOptions"][number];
@@ -37,6 +38,9 @@ export default function AroniumImport() {
   const [result, setResult] = useState<ImportResult | null>(null);
   const [tab, setTab] = useState<Tab>("updates");
   const [help, setHelp] = useState(false);
+  const [rows, setRows] = useState<string[][] | null>(null);
+  const [live, setLive] = useState(true);
+  const [makeCats, setMakeCats] = useState(false);
 
   const load = () => Promise.all([api.listProducts(), api.listCategories()]).then(([p, c]) => (setProducts(p), setCats(c)));
   useEffect(() => {
@@ -49,9 +53,10 @@ export default function AroniumImport() {
     setErr("");
     setResult(null);
     try {
-      const rows = readSheet({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
+      const read = readSheet({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
       setFile(f.name);
-      const p = planImport(rows, products, cats);
+      setRows(read);
+      const p = planImport(read, products, cats, { makeCategories: makeCats });
       setPlan(p);
       setTab(p.updates.length ? "updates" : p.newOptions.length ? "options" : p.newProducts.length ? "new" : "notes");
     } catch (e) {
@@ -63,7 +68,7 @@ export default function AroniumImport() {
 
   async function apply() {
     if (!plan) return;
-    const res = await runImport(api, plan, (done, of) => setGoing({ done, of }));
+    const res = await runImport(api, plan, (done, of) => setGoing({ done, of }), { live });
     setGoing(null);
     setResult(res);
     setPlan(null);
@@ -104,9 +109,9 @@ export default function AroniumImport() {
   const newCols: ArCol<New>[] = [
     { k: "row", label: "Rows", render: (n) => n.rows.join(", "), sort: (n) => n.rows[0] },
     { k: "name", label: "Name", render: (n) => n.name, sort: (n) => n.name },
-    { k: "group", label: "Group", render: (n) => n.categoryName, sort: (n) => n.categoryName },
+    { k: "group", label: "Group", render: (n) => `${n.categoryName}${n.categoryId.startsWith("new:") ? " (new)" : ""}`, sort: (n) => n.categoryName },
     { k: "opts", label: "Options and prices", render: (n) => n.options.map((o) => `${o.label === "Default" ? "" : `${o.label} `}${o.variant.price != null ? `₹${o.variant.price}` : "no price"}`).join(", ") },
-    { k: "st", label: "Status", render: () => "Draft" },
+    { k: "st", label: "Status", render: (n) => (live && n.options.some((o) => (o.variant.price ?? 0) > 0) ? "On the shop" : "Draft") },
   ];
   const noteCols: ArCol<Note>[] = [
     { k: "row", label: "Row", right: true, render: (p) => p.row, sort: (p) => p.row },
@@ -168,7 +173,26 @@ export default function AroniumImport() {
           </li>
           <li className={plan && count ? "" : "is-wait"}>
             <b>Import</b>
-            <small>New products come in as drafts. Empty cells are left alone, never wiped.</small>
+            <small>Empty cells are left alone, never wiped.</small>
+            {plan && plan.newProducts.length > 0 && (
+              <label className="arc-inline">
+                <input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} />
+                Put new products on the shop (those with a sale price; the rest come in as drafts)
+              </label>
+            )}
+            {plan && plan.missingCategories.length > 0 && (
+              <label className="arc-inline">
+                <input
+                  type="checkbox"
+                  checked={makeCats}
+                  onChange={(e) => {
+                    setMakeCats(e.target.checked);
+                    if (rows && products) setPlan(planImport(rows, products, cats, { makeCategories: e.target.checked }));
+                  }}
+                />
+                Create missing groups: {plan.missingCategories.join(", ")}
+              </label>
+            )}
             <div className="arc-inline">
               <button type="button" className="arc-btn is-pri" disabled={!count || busy} onClick={apply}>
                 {going ? `Saving ${going.done} of ${going.of}` : `Import ${count} change${count === 1 ? "" : "s"}`}
@@ -197,7 +221,7 @@ export default function AroniumImport() {
           {tab === "notes" &&
             (plan.problems.length ? (
               <>
-                <p className="arc-note arc-pane">A row with a mistake is skipped; a stock note only leaves that stock alone.</p>
+                <p className="arc-note arc-pane">A row with a mistake is skipped. A stock count for an option that isn&apos;t counted starts it counting.</p>
                 <ArGrid cols={noteCols} rows={plan.problems.map((p, i) => ({ ...p, i }))} keyOf={(p) => String(p.i)} className="arc-grid" />
               </>
             ) : (
@@ -210,7 +234,9 @@ export default function AroniumImport() {
         <div className="arc-pane">
           <ArSection title="Import finished" />
           <p>
-            {result.ok} saved{result.failed.length ? `, ${result.failed.length} didn't go in:` : "."}
+            {result.ok} saved{result.live ? `, ${result.live} new on the shop` : ""}
+            {result.drafts.length ? `, ${result.drafts.length} new as drafts` : ""}
+            {result.failed.length ? `, ${result.failed.length} didn't go in:` : "."}
           </p>
           {result.failed.length > 0 && (
             <ArGrid
@@ -223,18 +249,20 @@ export default function AroniumImport() {
               className="arc-grid"
             />
           )}
-          <div className="arc-inline">
-            <Link className="arc-btn" href="/admin/products?need=hidden">
-              See the new drafts
-            </Link>
-          </div>
+          {result.drafts.length > 0 && (
+            <div className="arc-inline">
+              <Link className="arc-btn" href="/admin/products?need=hidden">
+                See the drafts
+              </Link>
+            </div>
+          )}
         </div>
       )}
 
       <ArHelp open={help} onClose={() => setHelp(false)} title="Import products">
         <p>Add products, or update prices, stock, codes, GST and more, from a sheet with one row per option.</p>
         <p>Open the file, check the four tabs (what will be updated, new options, new products, and notes on rows that can&apos;t go in), then press Import. Nothing is saved before that.</p>
-        <p>New products come in as drafts, so they stay off the shop until you show them. A cell left empty never wipes what&apos;s there. Stock and buying prices are set as an adjustment marked &ldquo;Sheet import&rdquo;.</p>
+        <p>New products go on the shop if they have a sale price and &ldquo;Put new products on the shop&rdquo; is ticked; otherwise they come in as drafts. Groups the sheet names that don&apos;t exist yet can be made with &ldquo;Create missing groups&rdquo;. A cell left empty never wipes what&apos;s there. Stock and buying prices are set as an adjustment marked &ldquo;Sheet import&rdquo;; an option that wasn&apos;t counting stock starts counting.</p>
       </ArHelp>
     </ArScreen>
   );

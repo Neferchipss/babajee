@@ -38,7 +38,7 @@
   background: #484e55;
 }
 .art-step button:disabled {
-  color: #777;
+  color: #a9a9a9;
   cursor: default;
 }
 .art-step input {

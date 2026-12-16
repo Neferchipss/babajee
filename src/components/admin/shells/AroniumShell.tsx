@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import ProfileMenu from "@/components/ProfileMenu";
 import { canOpen } from "@/lib/staff";
+import { AdminSearch } from "../AdminSearch";
 import LowStockWatch from "../LowStockWatch";
 import { I, useAdminNav, type Page } from "../nav-data";
 import { ARONIUM_MENU, locate, SHOP_MENU, type ArEntry } from "./aronium-menu";
@@ -12,7 +13,7 @@ import { ARONIUM_MENU, locate, SHOP_MENU, type ArEntry } from "./aronium-menu";
 // Charcoal and square: a title bar reading "Management • <screen>" with a back
 // arrow and a close cross (and your account, to sign out), Aronium's own menu
 // down the left (aronium-menu.tsx: its thirteen screens in its order, the open
-// one in solid blue; compact, icons only, until opened out with » at its foot, as Aronium's), the online shop's extras under
+// one in solid blue; open with names unless folded to icons with « at its foot, and remembered), the online shop's extras under
 // it, and the open screen's pages as tabs above the page. On a phone the menu
 // slides in from the left.
 const FOLD_KEY = "bj-aronium-fold";
@@ -28,10 +29,10 @@ export default function AroniumShell({ children }: { children: React.ReactNode }
   // the shell only draws in the browser (after sign-in), so the saved fold can be read at once
   const [fold, setFold] = useState(() => {
     try {
-      // compact (icons only) unless this person has opened it out
-      return typeof window === "undefined" || localStorage.getItem(FOLD_KEY) !== "0";
+      // open with names, unless this person folded it to icons
+      return typeof window !== "undefined" && localStorage.getItem(FOLD_KEY) === "1";
     } catch {
-      return true;
+      return false;
     }
   });
   // the phone menu: open on this page only, so moving to another page closes it
@@ -86,6 +87,9 @@ export default function AroniumShell({ children }: { children: React.ReactNode }
           <span aria-hidden="true"> • </span>
           <span>{entry.label}</span>
         </h1>
+        <div className="ar-search">
+          <AdminSearch />
+        </div>
         <Link href={`/admin/help?from=${encodeURIComponent(path)}`} className="ar-help" aria-label="Documentation: how to use this admin" title="Documentation">
           <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
             <circle cx="10" cy="10" r="7.5" />

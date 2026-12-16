@@ -22,3 +22,11 @@
 .inv-history { overflow-x: auto; }
 .inv-history .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .inv-history td small { white-space: nowrap; }
+/* "N options aren't counted yet. Count them all" */
+.inv-countall { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--adm-muted); font-size: 0.9rem; }
+.inv-countall .adm-btn { min-height: 32px; padding: 0 12px; }
+/* Aronium Stock: the row's own button, the one-product note, Count them all */
+.ars-stock .ars-rowbtn { min-height: 26px; padding: 0 10px; border: 1px solid currentColor; border-radius: 3px; background: transparent; color: inherit; font: inherit; font-size: 0.82rem; font-weight: 600; white-space: nowrap; cursor: pointer; opacity: 0.85; }
+.ars-stock .ars-rowbtn:hover, .ars-stock tr.is-sel .ars-rowbtn { opacity: 1; background: #2b6cd4; border-color: #2b6cd4; color: #fff; }
+.ars-stock .ars-focus, .ars-stock .ars-countall { margin: 0; padding: 6px 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 0.88rem; }
+.ars-stock .ars-focus button { background: none; border: 0; padding: 0; color: #2b6cd4; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }

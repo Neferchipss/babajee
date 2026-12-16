@@ -439,3 +439,12 @@
     print-color-adjust: exact;
   }
 }
+
+/* packing slip: the ship-to block reads as a label */
+.prt-slip .slip-to {
+  font-size: 1.15em;
+  line-height: 1.45;
+}
+.prt-slip .slip-to b {
+  font-size: 1.1em;
+}
