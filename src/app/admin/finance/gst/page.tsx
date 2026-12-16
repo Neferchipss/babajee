@@ -6,7 +6,7 @@ import { toast, toastError } from "@/components/admin/Toaster";
 import type { AdminCategory, AdminProduct } from "@/lib/admin-data";
 import { adminApi } from "@/lib/admin-api";
 import { applyTax, overwrites, taxChanges, taxSaid, undoTax, type TaxPatch } from "@/lib/gst-bulk";
-import { Confirm } from "@/components/admin/kit";
+import { Confirm, useLeaveGuard } from "@/components/admin/kit";
 import { GST_BRACKETS } from "@/lib/gst";
 import { errText, getSettings } from "@/lib/orders-db";
 import AroniumGstHsn from "@/components/admin/shells/AroniumGstHsn";
@@ -224,6 +224,8 @@ function ProductRow({ p, shopRate, onSaved }: { p: AdminProduct; shopRate: numbe
   const [hsn, setHsn] = useState(p.hsn);
   const [saved, setSaved] = useState("");
   const bad = hsn !== "" && !HSN_OK.test(hsn);
+  // a code that can't be saved yet: leaving the page asks first
+  useLeaveGuard(bad);
 
   async function save(patch: Partial<Pick<AdminProduct, "hsn" | "gst_rate">>) {
     try {

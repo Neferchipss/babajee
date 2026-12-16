@@ -1320,6 +1320,23 @@
 .arp-grid .arp-price .ape-inline::placeholder {
   color: var(--ar-link);
 }
+.arp-grid .arp-tax {
+  background: transparent;
+  color: inherit;
+  border: 1px solid transparent;
+  font: inherit;
+  text-align: right;
+  min-height: 32px;
+  cursor: pointer;
+}
+.arp-grid .arp-tax:hover,
+.arp-grid .arp-tax:focus {
+  border-color: var(--ar-blue);
+  background: #1b1b1b;
+}
+.arp-grid .arp-tax option {
+  background: #1b1b1b;
+}
 .arp-grid .arp-cell .art-switch {
   margin: 0;
   gap: 6px;

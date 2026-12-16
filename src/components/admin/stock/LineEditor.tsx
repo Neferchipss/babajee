@@ -6,6 +6,7 @@ import { GST_BRACKETS } from "@/lib/gst";
 import type { Candidate } from "@/lib/stock-in/match";
 import { paisa, priceOf, priceTyping } from "@/lib/stock-in/price";
 import { toast } from "@/components/admin/Toaster";
+import { startingPrice } from "@/lib/stock-in/last-price";
 import "./stockin.css";
 
 // unit_price is NaN until a price has been typed: "not entered" is not the same as 0
@@ -37,6 +38,21 @@ export const lineName = (c: Candidate | undefined) => (c ? (c.option ? `${c.prod
 export const FIND_ID = "sti-find-q";
 const priceId = (variant_id: string) => `sti-price-${variant_id}`;
 const focusSoon = (id: string) => setTimeout(() => (document.getElementById(id) as HTMLInputElement | null)?.select?.(), 0);
+
+// A new line starts at the option's last buying price, when one is known: the
+// price box holds it selected, so typing the bill's price replaces it. Shared
+// by both designs' bill forms.
+export function fillStartingPrice(variant_id: string, pack: number, onChange: (f: (prev: Line[]) => Line[]) => void, inputId: string) {
+  void startingPrice(variant_id, pack).then((p) => {
+    if (p == null) return;
+    onChange((ls) => ls.map((l) => (l.variant_id === variant_id && !priceEntered(l) ? { ...l, unit_price: p } : l)));
+    // still in its price box with nothing typed: select the filled price
+    setTimeout(() => {
+      const el = document.getElementById(inputId) as HTMLInputElement | null;
+      if (el && document.activeElement === el && el.value === String(p)) el.select();
+    }, 0);
+  });
+}
 export default function LineEditor({
   catalogue,
   lines,
@@ -68,7 +84,10 @@ export default function LineEditor({
   const add = (c: Candidate) => {
     const at = lines.findIndex((l) => l.variant_id === c.variant_id);
     if (at >= 0) onChange(lines.map((l, i) => (i === at ? { ...l, qty: l.qty + 1 } : l)));
-    else onChange([...lines, { variant_id: c.variant_id, qty: 1, unit_price: NaN, gst_rate: gstOf(c.variant_id) }]);
+    else {
+      onChange([...lines, { variant_id: c.variant_id, qty: 1, unit_price: NaN, gst_rate: gstOf(c.variant_id) }]);
+      fillStartingPrice(c.variant_id, c.pack ?? 1, onChange, priceId(c.variant_id));
+    }
     setQ("");
     focusSoon(priceId(c.variant_id));
   };
@@ -142,7 +161,7 @@ export default function LineEditor({
             <b>{formatPrice(t.total, { paise: true })}</b>
           </div>
           {lines.some((l) => !priceEntered(l)) && <p className="adm-small sti-voidnote">Type a price for every line.</p>}
-          <p className="adm-muted adm-small">Check this against the paper bill.</p>
+          <p className="adm-muted adm-small">Prices start at the last buying price, when there is one. Check them and the total against the paper bill.</p>
         </div>
       )}
     </div>

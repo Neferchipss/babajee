@@ -6,7 +6,8 @@ import type { HomeCounts } from "@/lib/orders-db";
 // online shop's extras that Aronium, a counter till, doesn't have. An entry's
 // tabs are the pages that belong with it, shown across the top as Aronium
 // shows "Users | Security".
-export type ArTab = { label: string; href: string; count?: keyof HomeCounts; warn?: boolean };
+// quick: also listed under its entry in the menu, one click from anywhere
+export type ArTab = { label: string; href: string; count?: keyof HomeCounts; warn?: boolean; quick?: boolean };
 export type ArEntry = { label: string; href: string; icon: string; tabs?: ArTab[]; also?: string[] };
 
 // Aronium's glyphs, drawn solid in a 20 × 20 box
@@ -50,13 +51,14 @@ export const ARONIUM_MENU: ArEntry[] = [
       { label: "On the way", href: "/admin/orders?tab=shipped", count: "in_transit" },
       { label: "Customer requests", href: "/admin/orders?tab=requests", count: "requests", warn: true },
       { label: "Delivery problems", href: "/admin/orders?tab=problems" },
+      { label: "Delivered", href: "/admin/orders?tab=delivered" },
+      { label: "Cancelled & refunded", href: "/admin/orders?tab=closed" },
       { label: "Counter sales", href: "/admin/orders?tab=counter" },
-      { label: "Purchases", href: "/admin/inventory/purchases" },
       { label: "Invoices", href: "/admin/finance/invoices" },
-      { label: "New sale", href: "/admin/orders/new" },
+      { label: "New order", href: "/admin/orders/new" },
       { label: "Carts", href: "/admin/orders/carts" },
     ],
-    also: ["/admin/orders/view", "/admin/orders/print", "/admin/inventory/purchases/bill"],
+    also: ["/admin/orders/view", "/admin/orders/print"],
   },
   {
     label: "Products",
@@ -64,14 +66,15 @@ export const ARONIUM_MENU: ArEntry[] = [
     icon: G.products,
     tabs: [
       { label: "Products", href: "/admin/products" },
+      { label: "Add a product", href: "/admin/products/new", quick: true },
       { label: "Drafts", href: "/admin/products?need=hidden" },
       { label: "Archived", href: "/admin/products?need=archived" },
-      { label: "Product groups", href: "/admin/products/categories" },
-      { label: "Collections", href: "/admin/products/collections" },
-      { label: "Reviews", href: "/admin/products/reviews" },
-      { label: "Import", href: "/admin/products/import" },
+      { label: "Product groups", href: "/admin/products/categories", quick: true },
+      { label: "Collections", href: "/admin/products/collections", quick: true },
+      { label: "Reviews", href: "/admin/products/reviews", quick: true },
+      { label: "Import", href: "/admin/products/import", quick: true },
     ],
-    also: ["/admin/products/edit", "/admin/products/new"],
+    also: ["/admin/products/edit"],
   },
   { label: "Price lists", href: "/admin/price-lists", icon: G.pricelists },
   {
@@ -80,9 +83,12 @@ export const ARONIUM_MENU: ArEntry[] = [
     icon: G.stock,
     tabs: [
       { label: "Stock", href: "/admin/inventory/stock" },
-      { label: "Low stock", href: "/admin/inventory/stock?show=low", count: "low_stock", warn: true },
+      { label: "Low stock", href: "/admin/inventory/stock?show=low", count: "low_stock", warn: true, quick: true },
       { label: "Stock history", href: "/admin/inventory/history" },
+      // buying stock in (purchase bills)
+      { label: "Purchases", href: "/admin/inventory/purchases" },
     ],
+    also: ["/admin/inventory/purchases/bill"],
   },
   { label: "Reporting", href: "/admin/analytics/reports", icon: G.reporting },
   {
@@ -96,7 +102,16 @@ export const ARONIUM_MENU: ArEntry[] = [
     ],
     also: ["/admin/customers/view"],
   },
-  { label: "Promotions", href: "/admin/promotions", icon: G.promotions },
+  {
+    label: "Promotions",
+    href: "/admin/promotions",
+    icon: G.promotions,
+    tabs: [
+      { label: "Promotions", href: "/admin/promotions" },
+      // opens the % off sale panel straight away
+      { label: "% off sale", href: "/admin/promotions?sale=1", quick: true },
+    ],
+  },
   {
     label: "Users & security",
     href: "/admin/settings/team",
@@ -115,8 +130,10 @@ export const ARONIUM_MENU: ArEntry[] = [
     icon: G.tax,
     tabs: [
       { label: "Tax rates", href: "/admin/tax-rates" },
-      { label: "Product taxes (HSN)", href: "/admin/finance/gst" },
-      { label: "Tax returns", href: "/admin/finance/returns" },
+      { label: "Product taxes (HSN)", href: "/admin/finance/gst", quick: true },
+      { label: "Tax returns", href: "/admin/finance/returns", quick: true },
+      // also under Orders (Documents): beside the returns they feed
+      { label: "Invoices", href: "/admin/finance/invoices", quick: true },
     ],
   },
   // the shop's settings, one topic at a time; Shipping opens its topic directly
@@ -126,7 +143,7 @@ export const ARONIUM_MENU: ArEntry[] = [
     icon: G.company,
     tabs: [
       { label: "Shop settings", href: "/admin/settings" },
-      { label: "Shipping and couriers", href: "/admin/settings?t=delivery" },
+      { label: "Shipping and couriers", href: "/admin/settings?t=delivery", quick: true },
     ],
   },
 ];
@@ -139,10 +156,10 @@ export const SHOP_MENU: ArEntry[] = [
     icon: G.storefront,
     tabs: [
       { label: "Colours and homepage", href: "/admin/storefront" },
-      { label: "Banners", href: "/admin/storefront/banners" },
-      { label: "Pages and blog", href: "/admin/storefront/pages" },
-      { label: "FAQs", href: "/admin/storefront/pages?tab=faqs" },
-      { label: "Menus", href: "/admin/storefront/menus" },
+      { label: "Banners", href: "/admin/storefront/banners", quick: true },
+      { label: "Pages and blog", href: "/admin/storefront/pages", quick: true },
+      { label: "FAQs", href: "/admin/storefront/pages?tab=faqs", quick: true },
+      { label: "Menus", href: "/admin/storefront/menus", quick: true },
     ],
   },
   // the admin's own look, picked per person

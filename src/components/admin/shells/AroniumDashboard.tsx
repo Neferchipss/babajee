@@ -4,7 +4,8 @@ import { plainError } from "@/lib/plain-error";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import FitText from "./FitText";
-import { hello, homeTasks, needsLine } from "../home-tasks";
+import { catalogueNote, hello, homeTasks, needsLine } from "../home-tasks";
+import { adminHref } from "@/lib/admin-style";
 import { analytics, homeCounts, listOrders, salesByCategory, type Analytics, type CategorySales, type HomeCounts, type Order } from "@/lib/orders-db";
 import { isoDay } from "@/lib/dates";
 
@@ -84,6 +85,7 @@ export default function AroniumDashboard() {
   const customers = [...byCustomer].sort((a, b) => b[1] - a[1]).slice(0, 5);
   const products = (range?.top_products ?? []).slice(0, topN);
   const tasks = homeTasks(counts).filter((t) => t.n);
+  const note = catalogueNote(counts);
   // nothing sold in the range: one short line instead of four empty tiles
   const quiet = !products.length && !hours.some((h) => h > 0) && !groups.length && !customers.length && !(range?.gross ?? 0);
 
@@ -101,13 +103,18 @@ export default function AroniumDashboard() {
           <ul className="ard-tasks">
             {tasks.map((t) => (
               <li key={t.href}>
-                <Link href={t.href}>
+                <Link href={adminHref(t.href)}>
                   <b>{t.n}</b>
                   <span>{t.text}</span>
                 </Link>
               </li>
             ))}
           </ul>
+        )}
+        {note && (
+          <p className="ard-note">
+            <Link href={adminHref(note.href)}>Catalogue: {note.text}. Add prices →</Link>
+          </p>
         )}
       </section>
       <div className="ard-row ard-top">

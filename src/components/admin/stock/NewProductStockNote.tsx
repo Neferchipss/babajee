@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { isAdminDemo } from "@/lib/admin-api";
+import { adminHref } from "@/lib/admin-style";
 
 // A product counts stock from 0 when it's created, so until stock is added
 // it shows as sold out on the shop. These say so, with a link that opens the
@@ -9,9 +9,10 @@ import { isAdminDemo } from "@/lib/admin-api";
 
 type Opt = { id: string; track_stock: boolean; stock_qty: number; unit_variant_id?: string | null };
 
-// Stock › the product, its add-stock form open (on that option, if given)
+// Stock › the product, its add-stock form open (on that option, if given);
+// ?demo and ?look ride along
 export function addStockHref(productId: string, variantId?: string) {
-  return `/admin/inventory/stock?product=${productId}&manage=${productId}${variantId ? `&opt=${variantId}` : ""}${isAdminDemo() ? "&demo=1" : ""}`;
+  return adminHref(`/admin/inventory/stock?product=${productId}&manage=${productId}${variantId ? `&opt=${variantId}` : ""}`);
 }
 
 // counted, but nothing in stock: sold out on the shop

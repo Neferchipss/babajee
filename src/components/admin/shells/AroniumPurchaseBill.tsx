@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { isAdminDemo } from "@/lib/admin-api";
+import { adminHref } from "@/lib/admin-style";
 import { useEffect, useState } from "react";
 import { PreviewLayer } from "@/components/admin/print/ArPrintPreview";
 import { billSheet, companyOf, type Company } from "@/components/admin/print/docs";
@@ -146,7 +146,7 @@ export default function AroniumPurchaseBill() {
   const print = () => printSheets([doc()]);
   // a posted bill or opening count opens again on Purchases, to correct
   const canFix = !void_ && r.kind !== "quick";
-  const fix = () => canFix && router.push(`/admin/inventory/purchases?fix=${r.id}${isAdminDemo() ? "&demo=1" : ""}`);
+  const fix = () => canFix && router.push(adminHref(`/admin/inventory/purchases?fix=${r.id}`));
   const fixWhy = "Opens it with the same lines to change; posting voids this one and posts the corrected one";
 
   return (

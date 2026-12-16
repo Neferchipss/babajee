@@ -24,7 +24,7 @@ import { plainError } from "@/lib/plain-error";
 const TOPICS = [
   ["business", "Business details"],
   ["payments", "Payments and bank"],
-  ["delivery", "Delivery and couriers"],
+  ["delivery", "Shipping and couriers"],
   ["gst", "GST"],
   ["orders", "Orders, returns and carts"],
   ["stock", "Low stock"],

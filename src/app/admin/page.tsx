@@ -6,9 +6,9 @@ import { Delta, money, StatusPill, when } from "@/components/admin/ui";
 import { analytics, homeCounts, listOrders, openFollowUps, type Analytics, type FollowUp, type HomeCounts, type Order } from "@/lib/orders-db";
 import { isoDay } from "@/lib/dates";
 import { can, roleLabel, useStaff, type StaffRole } from "@/lib/staff";
-import { useAdminStyle } from "@/lib/admin-style";
+import { adminHref, useAdminStyle } from "@/lib/admin-style";
 import AroniumDashboard from "@/components/admin/shells/AroniumDashboard";
-import { hello, homeTasks, needsLine } from "@/components/admin/home-tasks";
+import { catalogueNote, hello, homeTasks, needsLine } from "@/components/admin/home-tasks";
 import { plainError } from "@/lib/plain-error";
 
 // Admin home: today's numbers against yesterday, the work waiting on the
@@ -37,7 +37,7 @@ function StaffHome({ role }: { role: StaffRole | null }) {
       </header>
       <div className="staff-home">
         {links.map(([href, label, about]) => (
-          <Link key={href} href={href} className="adm-card">
+          <Link key={href} href={adminHref(href)} className="adm-card">
             <b>{label}</b>
             <span className="adm-muted adm-small">{about}</span>
           </Link>
@@ -73,6 +73,7 @@ function AdminHome() {
   }, []);
 
   const tasks = homeTasks(counts);
+  const note = catalogueNote(counts);
   return (
     <div className="adm-home">
       <header className="adm-pagehead">
@@ -91,7 +92,7 @@ function AdminHome() {
           before={yday && yday.sessions ? (yday.orders / yday.sessions) * 100 : undefined}
           fmt={(n) => `${n.toFixed(1)}%`}
         />
-        <Link href="/admin/analytics" className="adm-metric adm-metric-link">
+        <Link href={adminHref("/admin/analytics")} className="adm-metric adm-metric-link">
           <span className="lab">Today vs yesterday</span>
           <span className="go">Full analytics →</span>
         </Link>
@@ -106,11 +107,16 @@ function AdminHome() {
             <div className="adm-tasks">
               {!tasks.some((t) => t.n) && <p className="adm-muted adm-small">All clear.</p>}
               {tasks.filter((t) => t.n).map(({ n, text, href }) => (
-                <Link key={href + text} href={href} className="adm-task">
+                <Link key={href + text} href={adminHref(href)} className="adm-task">
                   <b>{n}</b>
                   <span>{text}</span>
                 </Link>
               ))}
+              {note && (
+                <Link href={adminHref(note.href)} className="adm-muted adm-small adm-task-note">
+                  Catalogue: {note.text}. Add prices →
+                </Link>
+              )}
             </div>
           )}
           {follow.length > 0 && (
@@ -118,7 +124,7 @@ function AdminHome() {
               <h2 style={{ marginTop: 18 }}>Follow-ups</h2>
               <div className="adm-tasks">
                 {follow.map((f) => (
-                  <Link key={f.id} href={`/admin/customers/view?id=${f.profile_id}`} className="adm-task">
+                  <Link key={f.id} href={adminHref(`/admin/customers/view?id=${f.profile_id}`)} className="adm-task">
                     <span>
                       <strong>{f.name}</strong>
                       <br />
@@ -136,14 +142,14 @@ function AdminHome() {
         <section className="adm-card">
           <header>
             <h2>Latest orders</h2>
-            <Link href="/admin/orders">All orders</Link>
+            <Link href={adminHref("/admin/orders")}>All orders</Link>
           </header>
           {recent.length === 0 ? (
             <p className="adm-muted adm-small">No orders yet. They appear here the moment a customer checks out.</p>
           ) : (
             <div className="adm-tasks">
               {recent.map((o) => (
-                <Link key={o.id} href={`/admin/orders/view?id=${o.id}`} className="adm-task">
+                <Link key={o.id} href={adminHref(`/admin/orders/view?id=${o.id}`)} className="adm-task">
                   <span>
                     <strong>{o.order_number}</strong> · {o.contact_name}
                     <br />

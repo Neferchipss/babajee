@@ -5,7 +5,7 @@ import { toast } from "@/components/admin/Toaster";
 import { isoDay } from "@/lib/dates";
 import { download, itemsCsv, ordersCsv } from "@/lib/orders-csv";
 import type { OrderStatus } from "@/lib/order-status";
-import { searchOrders, type Order } from "@/lib/orders-db";
+import { orderMatches, searchOrders, type Order } from "@/lib/orders-db";
 
 // What the order lists share (admin/orders, and the Aronium-style design's
 // Documents screen): the kinds of work an order can wait on, the step that
@@ -30,19 +30,10 @@ export const TABS: { id: string; label: string; note: string; step?: Step; match
 ];
 
 // A search looks through every order, whatever the tab: a match in another
-// tab is shown with where it sits. Phone numbers are compared by their digits.
+// tab is shown with where it sits. The rule is the database search's own
+// (orderMatches): number, name, 3+ phone digits, email, invoice, city.
 export function searchHit(o: Order, q: string): boolean {
-  const s = q.trim().toLowerCase();
-  if (!s) return true;
-  const digits = s.replace(/\D/g, "");
-  return (
-    o.order_number.toLowerCase().includes(s) ||
-    o.contact_name.toLowerCase().includes(s) ||
-    (digits.length >= 3 && o.contact_phone.replace(/\D/g, "").includes(digits)) ||
-    o.contact_email.toLowerCase().includes(s) ||
-    (o.invoice_number ?? "").toLowerCase().includes(s) ||
-    (o.address_city ?? "").toLowerCase().includes(s)
-  );
+  return orderMatches(o, q);
 }
 // the step that moves an order on from its own tab (not Requests/Problems,
 // which open the order or its request)

@@ -7,6 +7,8 @@ import { listProducts, type AdminProduct } from "@/lib/admin-data";
 import { listCustomers, listOrders, type Customer, type Order } from "@/lib/orders-db";
 import { adminHref } from "@/lib/admin-style";
 import { can, canOpen, useStaff, type StaffRole } from "@/lib/staff";
+import { ALL_SECTIONS } from "./nav-data";
+import { ARONIUM_MENU, SHOP_MENU } from "./shells/aronium-menu";
 
 // One search box across the admin: orders (number, name, phone, email, city,
 // pincode), products (name, category, options, SKU), customers and the admin
@@ -15,9 +17,12 @@ import { can, canOpen, useStaff, type StaffRole } from "@/lib/staff";
 
 type Hit = { key: string; group: string; href: string; title: string; meta?: string; order?: Order };
 
-// names: the page's other names, both designs' (Aronium calls Orders
-// "Documents"); a name typed in full ranks the page first
-const PAGES: { title: string; href: string; words: string; names?: string[] }[] = [
+// names: the page's other names (Aronium calls Orders "Documents"); a name
+// typed in full ranks the page first. Every menu and tab label of both
+// designs is added below from the menus themselves, so a new menu entry is
+// found by its own name without being listed here.
+type PageHit = { title: string; href: string; words: string; names?: string[] };
+const BASE_PAGES: PageHit[] = [
   { title: "Home", href: "/admin", words: "home today dashboard", names: ["Dashboard"] },
   { title: "Orders", href: "/admin/orders", words: "orders unpaid pack ship documents sales", names: ["Documents", "View documents", "All orders"] },
   { title: "Customer requests", href: "/admin/orders?tab=requests", words: "customer requests cancel return refund asked", names: ["Requests"] },
@@ -84,6 +89,21 @@ function load(role: StaffRole | null): Promise<Data> {
 }
 
 const fold = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "");
+
+// the menus' own names, Legacy's tree and Aronium's entries and tabs
+const MENU_NAMES: [string, string][] = [
+  ...ALL_SECTIONS.flatMap((s) => [[s.label, s.href] as [string, string], ...(s.pages ?? []).map((p) => [p.label, p.href] as [string, string])]),
+  ...[...ARONIUM_MENU, ...SHOP_MENU].flatMap((e) => [[e.label, e.href] as [string, string], ...(e.tabs ?? []).map((t) => [t.label, t.href] as [string, string])]),
+];
+const PAGES: PageHit[] = (() => {
+  const out = BASE_PAGES.map((p) => ({ ...p, names: [...(p.names ?? [])] }));
+  for (const [label, href] of MENU_NAMES) {
+    const hit = out.find((p) => p.href === href);
+    if (!hit) out.push({ title: label, href, words: "", names: [] });
+    else if (![hit.title, ...hit.names].some((n) => fold(n) === fold(label))) hit.names.push(label);
+  }
+  return out;
+})();
 const digits = (s: string) => s.replace(/\D/g, "");
 
 // every word typed must appear somewhere; a run of digits also matches a
@@ -162,7 +182,7 @@ export function AdminSearch() {
   const { me } = useStaff();
   const role = me?.role ?? null;
 
-  const hits = useMemo(() => search(q, data).filter((h) => h.group !== "Pages" || canOpen(role, h.href.split("?")[0])), [q, data, role]);
+  const hits = useMemo(() => search(q, data).filter((h) => h.group !== "Pages" || canOpen(role, h.href.split(/[?#]/)[0])), [q, data, role]);
   const cur = Math.min(at, Math.max(hits.length - 1, 0));
 
   function warm() {

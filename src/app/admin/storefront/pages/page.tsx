@@ -2,7 +2,8 @@
 
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
-import { Failed, useLeaveGuard } from "@/components/admin/kit";
+import { confirmLeave, Failed, useLeaveGuard, useTabbedForms } from "@/components/admin/kit";
+import { askDiscard } from "@/components/admin/ui";
 import { plainError } from "@/lib/plain-error";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { deleteRow, listRows, reorder, saveRow, slugify, type Faq, type PageSeo, type SitePage } from "@/lib/content";
@@ -27,7 +28,10 @@ function PagesPageOriginal() {
   // the tab is in the address (?tab=faqs), so a link can open it
   const asked = useSearchParams().get("tab");
   const [tab, setTabState] = useState<Tab>(() => tabOf(asked));
+  useTabbedForms();
   const setTab = (t: Tab) => {
+    // another tab drops what's typed here: ask first
+    if (t !== tab && !confirmLeave()) return;
     setTabState(t);
     const u = new URLSearchParams(window.location.search);
     if (t === "page") u.delete("tab");
@@ -101,7 +105,7 @@ function Writing({ kind }: { kind: "page" | "post" }) {
         <ul className="sfm-pages-list">
           {list.map((p) => (
             <li key={p.id}>
-              <button type="button" className={p.id === open ? "is-on" : ""} onClick={() => setOpen(p.id)}>
+              <button type="button" className={p.id === open ? "is-on" : ""} onClick={() => p.id !== open && confirmLeave() && setOpen(p.id)}>
                 <span>{p.title}</span>
                 <small className="adm-muted">
                   /{kind === "post" ? "blog" : "pages"}/view/?slug={p.slug} · {p.is_visible ? "live" : "draft"}
@@ -269,7 +273,7 @@ function Faqs() {
   useLeaveGuard(!!draft && !!(draft.question.trim() || draft.answer.trim()));
 
   async function add(show: boolean) {
-    if (!draft || !draft.question.trim()) return;
+    if (!draft || !draft.question.trim() || (show && !draft.answer.trim())) return;
     setBusy(true);
     try {
       // first in the list: one place before the current first
@@ -333,13 +337,13 @@ function Faqs() {
             <textarea className="adm-input" rows={3} maxLength={4000} value={draft.answer} onChange={(e) => setDraft({ ...draft, answer: e.target.value })} />
           </label>
           <span className="adm-actions">
-            <button type="button" className="adm-btn pri" disabled={busy || !draft.question.trim()} title={draft.question.trim() ? undefined : "Type the question first"} onClick={() => add(true)}>
+            <button type="button" className="adm-btn pri" disabled={busy || !draft.question.trim() || !draft.answer.trim()} title={!draft.question.trim() ? "Type the question first" : !draft.answer.trim() ? "Type the answer first" : undefined} onClick={() => add(true)}>
               Save and show
             </button>
             <button type="button" className="adm-btn" disabled={busy || !draft.question.trim()} title={draft.question.trim() ? undefined : "Type the question first"} onClick={() => add(false)}>
               Save hidden
             </button>
-            <button type="button" className="adm-btn" disabled={busy} onClick={() => setDraft(null)}>
+            <button type="button" className="adm-btn" disabled={busy} onClick={() => askDiscard(!!(draft.question.trim() || draft.answer.trim())) && setDraft(null)}>
               Cancel
             </button>
           </span>
@@ -376,7 +380,8 @@ function FaqRow({ f, first, last, onMove, onDelete, onChanged }: { f: Faq; first
       await saveRow("faqs", row);
       setSaved((v) => (only ? { ...v, ...x } : { ...d, ...x }));
       if (!only) setD((v) => ({ ...v, ...x }));
-      toast(x.is_visible === true ? "Shown on the FAQ page" : x.is_visible === false ? "Hidden from the FAQ page" : "Saved");
+      // the tick saves at once, with Undo (as banners and menu links)
+      toast(x.is_visible === true ? "Shown on the FAQ page" : x.is_visible === false ? "Hidden from the FAQ page" : "Saved", only ? { undo: () => void save({ is_visible: !x.is_visible }) } : undefined);
       onChanged();
     } catch (e) {
       if (only) setD((v) => ({ ...v, is_visible: saved.is_visible }));
@@ -387,7 +392,14 @@ function FaqRow({ f, first, last, onMove, onDelete, onChanged }: { f: Faq; first
     <article className="adm-card sfm-item">
       <div className="sfm-item-head">
         <label className="adm-small sfm-show">
-          <input type="checkbox" checked={d.is_visible} onChange={(e) => save({ is_visible: e.target.checked })} /> {d.is_visible ? "Shown" : "Hidden: tick to show"}
+          <input
+            type="checkbox"
+            checked={d.is_visible}
+            disabled={!d.is_visible && !saved.answer.trim()}
+            title={!d.is_visible && !saved.answer.trim() ? "Type and save an answer first" : undefined}
+            onChange={(e) => save({ is_visible: e.target.checked })}
+          />{" "}
+          {d.is_visible ? "Shown" : saved.answer.trim() ? "Hidden: tick to show" : "Hidden: needs an answer before it can show"}
         </label>
         <span className="col-move">
           <button type="button" aria-label="Move up" title={first ? "Already first" : "Move up"} disabled={first} onClick={() => onMove(-1)}>
@@ -416,7 +428,14 @@ function FaqRow({ f, first, last, onMove, onDelete, onChanged }: { f: Faq; first
         <textarea className="adm-input" rows={3} maxLength={4000} value={d.answer} onChange={(e) => setD({ ...d, answer: e.target.value })} />
       </label>
       {dirty && (
-        <button type="button" className="adm-btn pri" style={{ justifySelf: "start" }} disabled={!d.question.trim()} title={d.question.trim() ? undefined : "A question can't be empty"} onClick={() => save()}>
+        <button
+          type="button"
+          className="adm-btn pri"
+          style={{ justifySelf: "start" }}
+          disabled={!d.question.trim() || (d.is_visible && !d.answer.trim())}
+          title={!d.question.trim() ? "A question can't be empty" : d.is_visible && !d.answer.trim() ? "A shown question needs an answer: type one, or untick Shown" : undefined}
+          onClick={() => save()}
+        >
           Save
         </button>
       )}

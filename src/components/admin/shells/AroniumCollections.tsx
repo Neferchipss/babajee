@@ -49,6 +49,8 @@ export default function AroniumCollections() {
   const [newName, setNewName] = useState("");
   const [busy, setBusy] = useState(false);
   const [del, setDel] = useState<Collection | null>(null);
+  // a new collection typed beside the list (no panel)
+  const [quick, setQuick] = useState("");
   const [find, setFind] = useState("");
   const [help, setHelp] = useState(false);
 
@@ -98,8 +100,9 @@ export default function AroniumCollections() {
   // a new collection: Add and show (on the shop straight away, as the
   // ordinary page's), or Add, kept off the shop to fill first
   async function add(name = newName, showNew = true) {
-    if (!name.trim()) return;
+    if (!name.trim()) return false;
     setBusy(true);
+    let ok = false;
     try {
       const id = await createCollection(name, rows.length);
       if (showNew) await updateCollection(id, { is_visible: true });
@@ -108,10 +111,12 @@ export default function AroniumCollections() {
       setNewName("");
       setAdding(false);
       toast(showNew ? `${name.trim()} added and on the shop. Add its products here, or from a product's Sub-categories & tags tab.` : `${name.trim()} added, off the shop until you switch it on.`);
+      ok = true;
     } catch (x) {
       toastError(errText(x));
     }
     setBusy(false);
+    return ok;
   }
   async function reorder(k: number, d: number) {
     if (k + d < 0 || k + d >= rows.length) return;
@@ -217,7 +222,20 @@ export default function AroniumCollections() {
         ]}
       />
       {err && <p className="adm-err">{err}</p>}
-      <ArSection title="Collections" n={rows.length} />
+      <ArSection title="Collections" n={rows.length}>
+        {/* a new collection, named right here: type and press Enter (as the ordinary page) */}
+        <form
+          className="ard4-find"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const name = quick.trim();
+            if (!name || busy) return;
+            void add(name, true).then((ok) => ok && setQuick(""));
+          }}
+        >
+          <input className="adm-input" value={quick} maxLength={60} placeholder="+ New collection: type a name, Enter" aria-label="New collection name" title="Added and shown on the shop; fill it below" onChange={(e) => setQuick(e.target.value)} />
+        </form>
+      </ArSection>
       {list === null && !err ? (
         <p className="ard4-loading">Loading…</p>
       ) : !rows.length ? (

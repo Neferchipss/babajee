@@ -12,7 +12,7 @@ import { errText } from "@/lib/orders-db";
 import { getReceipt, voidReceipt, type Receipt } from "@/lib/stock-in/db";
 import "@/components/admin/stock/stockin.css";
 import AroniumPurchaseBill from "@/components/admin/shells/AroniumPurchaseBill";
-import { useAdminStyle } from "@/lib/admin-style";
+import { adminHref, useAdminStyle } from "@/lib/admin-style";
 
 const money = (n: number) => formatPrice(n, { paise: true });
 
@@ -32,7 +32,7 @@ function BillByStyle() {
   const id = useSearchParams().get("id");
   const router = useRouter();
   useEffect(() => {
-    if (!id) router.replace(`/admin/inventory/purchases${isAdminDemo() ? "?demo=1" : ""}`);
+    if (!id) router.replace(adminHref("/admin/inventory/purchases"));
   }, [id, router]);
   if (!id) return <p className="adm-muted">Opening Purchases.</p>;
   return style === "aronium" ? <AroniumPurchaseBill /> : <BillOriginal />;

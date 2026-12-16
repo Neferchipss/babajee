@@ -54,6 +54,13 @@ export async function issueCreditNotes(ids: string[]): Promise<CreditNoteRow[]> 
   if (e2) throw e2;
   return ((data ?? []) as Record<string, unknown>[]).map((r) => ({ ...r, amount: toNumber(r.amount), tax: toNumber(r.tax), cess: toNumber(r.cess ?? 0), shipping: toNumber(r.shipping) }) as CreditNoteRow);
 }
+// which of these orders already have a credit note, without issuing any
+export async function ordersWithCreditNotes(ids: string[]): Promise<Set<string>> {
+  if (!ids.length) return new Set();
+  const { data, error } = await (await db()).from("credit_notes").select("order_id").in("order_id", ids);
+  if (error) return new Set();
+  return new Set(((data ?? []) as { order_id: string }[]).map((r) => String(r.order_id)));
+}
 // IST day range [from, to] as timestamps, for invoice and credit-note dates
 export const istRange = (from: string, to: string) => [new Date(`${from}T00:00:00+05:30`).toISOString(), new Date(new Date(`${to}T00:00:00+05:30`).getTime() + 86400000).toISOString()];
 // orders whose invoice is dated in the range, in full, oldest first (paged past

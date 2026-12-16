@@ -7,7 +7,7 @@ import { companyOf, reportSheet, type Company } from "@/components/admin/print/d
 import { printSheets } from "@/components/admin/print/printing";
 import { toastError } from "@/components/admin/Toaster";
 import { csv, REPORTS } from "@/components/admin/reports-config";
-import { reportFromUrl, reportToUrl } from "../report-groups";
+import { groupedReports, reportFromUrl, reportToUrl } from "../report-groups";
 import { isoDay } from "@/lib/dates";
 import { download } from "@/lib/orders-csv";
 import { getSettings, report, type ReportKind, type ReportRow } from "@/lib/orders-db";
@@ -26,17 +26,8 @@ import "./aronium-screens-b.css";
 // broken over pages with the header row repeated, and the totals. Print and
 // PDF in the Filter panel print the same pages straight away; Excel is the
 // CSV. The reports are Babajee's own (reports-config.tsx).
-const GROUPS: { name: string; ids: ReportKind[] }[] = [
-  { name: "Sales", ids: ["products", "channels", "daily", "hourly", "hourly_groups", "items", "users", "pay_types", "pay_users", "pay_customers", "customers", "worst_sellers", "finance", "refunds", "discounts", "item_discounts"] },
-  // the till's own (0086)
-  { name: "Counter (till)", ids: ["till_refunds", "unpaid", "collected", "floats", "cash_moves", "voids"] },
-  { name: "Customers", ids: ["new_customers", "marketing"] },
-  { name: "Stock control", ids: ["stock"] },
-  { name: "Tax", ids: ["gst"] },
-  { name: "Delivery", ids: ["couriers", "places", "late"] },
-  { name: "Returns", ids: ["returns", "return_reasons"] },
-  { name: "Online shop", ids: ["product_funnel", "exit_pages"] },
-];
+// the same groups as the Legacy design's reports (report-groups.ts)
+const GROUPS = groupedReports().map(([name, list]) => ({ name, ids: list.map((r) => r.id as ReportKind) }));
 type Opened = { id: number; kind: ReportKind; from: string; to: string; till: TillFilterValue };
 const labelOf = (k: ReportKind) => REPORTS.find((r) => r.id === k)?.label ?? k;
 
@@ -133,7 +124,18 @@ export default function AroniumReports() {
       </div>
 
       {current ? (
-        <ReportView key={current.id} t={current} company={company} />
+        <ReportView
+          key={current.id}
+          t={current}
+          company={company}
+          onDates={(f, t2) => {
+            // the open report's own dates change in place (no second tab), and
+            // become the dates for the next report opened
+            setFrom(f);
+            setTo(t2);
+            setTabs((x) => x.map((t) => (t.id === current.id ? { ...t, from: f, to: t2 } : t)));
+          }}
+        />
       ) : (
         <div className="ars-rep-body">
           <section className="ars-rep-main">
@@ -215,7 +217,7 @@ export default function AroniumReports() {
 }
 
 // one opened report, in Aronium's print preview
-function ReportView({ t, company }: { t: Opened; company: Company | null }) {
+function ReportView({ t, company, onDates }: { t: Opened; company: Company | null; onDates: (from: string, to: string) => void }) {
   const def = REPORTS.find((r) => r.id === t.kind)!;
   const [res, setRes] = useState<{ rows?: ReportRow[]; err?: string } | null>(null);
   const [tick, setTick] = useState(0);
@@ -232,5 +234,15 @@ function ReportView({ t, company }: { t: Opened; company: Company | null }) {
   }, [t, tick]);
   useArKeys({ refresh: () => setTick((x) => x + 1) });
   const doc = useMemo(() => (res?.rows ? reportSheet({ label: def.label, kind: t.kind, cols: def.cols, rows: res.rows, from: t.from, to: t.to, company }) : null), [res, def, t, company]);
-  return <ArPrintPreview className="ars-rep-view" fill docs={doc ? [doc] : null} loading={!res} error={res?.err} />;
+  return (
+    <>
+      <div className="ars-daterange ars-rep-dates">
+        <ArIcon name="calendar" size={22} />
+        <input className="adm-input" type="date" value={t.from} max={t.to} onChange={(e) => e.target.value && (setRes(null), onDates(e.target.value, t.to))} aria-label="From" />
+        <span>-</span>
+        <input className="adm-input" type="date" value={t.to} min={t.from} onChange={(e) => e.target.value && (setRes(null), onDates(t.from, e.target.value))} aria-label="To" />
+      </div>
+      <ArPrintPreview className="ars-rep-view" fill docs={doc ? [doc] : null} loading={!res} error={res?.err} />
+    </>
+  );
 }

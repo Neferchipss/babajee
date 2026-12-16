@@ -98,9 +98,10 @@ function InvoicesPageOriginal() {
               </>
             )}
           </span>
-          {d.missing.length > 0 && (
-            <button type="button" className="adm-btn pri" disabled={issuing} onClick={() => setAsking(d.missing)}>
-              {issuing ? "Issuing…" : `Issue ${d.missing.length === 1 ? "it" : `all ${d.missing.length}`}`}
+          {/* one press issues every one missing, whatever its date; Show all lists them first */}
+          {d.ever.ids.length > 0 && (
+            <button type="button" className="adm-btn pri" disabled={issuing} title={issuing ? "Issuing" : undefined} onClick={() => setAsking(d.ever.ids)}>
+              {issuing ? "Issuing…" : `Issue ${d.ever.ids.length === 1 ? "it" : `all ${d.ever.ids.length}`}`}
             </button>
           )}
         </p>

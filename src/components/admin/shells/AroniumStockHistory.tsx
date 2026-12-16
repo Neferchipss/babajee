@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { adminHref } from "@/lib/admin-style";
 import { useEffect, useMemo, useState } from "react";
 import { REASON } from "@/components/admin/editor/Details";
 import { errText, stockHistory, type StockMove } from "@/lib/orders-db";
@@ -76,8 +77,8 @@ export default function AroniumStockHistory() {
   const menu = (m: StockMove | null): ArMenuItem[] =>
     menuOf(
       [
-        { label: "Open product stock", disabled: !m?.product_id, onClick: () => m?.product_id && router.push(`/admin/inventory/stock?product=${m.product_id}`) },
-        { label: m?.order_id ? "Open order" : "Open document", disabled: !m || !docOf(m), onClick: () => m && docOf(m) && router.push(docOf(m)!) },
+        { label: "Open product stock", disabled: !m?.product_id, onClick: () => m?.product_id && router.push(adminHref(`/admin/inventory/stock?product=${m.product_id}`)) },
+        { label: m?.order_id ? "Open order" : "Open document", disabled: !m || !docOf(m), onClick: () => m && docOf(m) && router.push(adminHref(docOf(m)!)) },
       ],
       [{ label: "Refresh", key: "F5", onClick: () => void load() }],
     );
@@ -116,7 +117,7 @@ export default function AroniumStockHistory() {
           { icon: "refresh", label: "Refresh", onClick: () => void load() },
           { icon: "box", label: "Stock", href: "/admin/inventory/stock", title: "Change stock" },
           { icon: "truck", label: "Purchase bills", href: "/admin/inventory/purchases", title: "Stock in from a bill" },
-          { icon: "open", label: "Open document", disabled: !picked || !docOf(picked), onClick: () => picked && docOf(picked) && router.push(docOf(picked)!) },
+          { icon: "open", label: "Open document", disabled: !picked || !docOf(picked), onClick: () => picked && docOf(picked) && router.push(adminHref(docOf(picked)!)) },
           { icon: "help", label: "Help", onClick: () => setHelp(true) },
         ]}
       />
@@ -160,7 +161,7 @@ export default function AroniumStockHistory() {
       ) : !shown.length ? (
         <ArEmpty title={moves.length ? "Nothing matches" : "No stock changes yet"} />
       ) : (
-        <ArGrid cols={cols} rows={shown} keyOf={(m) => String(m.id)} sel={sel} onSel={setSel} onOpen={(m) => docOf(m) && router.push(docOf(m)!)} menu={menu} className="arc-grid" />
+        <ArGrid cols={cols} rows={shown} keyOf={(m) => String(m.id)} sel={sel} onSel={setSel} onOpen={(m) => docOf(m) && router.push(adminHref(docOf(m)!))} menu={menu} className="arc-grid" />
       )}
       {moves && more && (
         <div className="arc-more">

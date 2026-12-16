@@ -3,7 +3,8 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { lineName, lineTotals, priceEntered, type Line } from "@/components/admin/stock/LineEditor";
+import { fillStartingPrice, lineName, lineTotals, priceEntered, type Line } from "@/components/admin/stock/LineEditor";
+import { adminHref } from "@/lib/admin-style";
 import SheetImport from "@/components/admin/stock/SheetImport";
 import { RangePicker, rangeLabel, useRange } from "@/components/admin/RangePicker";
 import { PreviewLayer } from "@/components/admin/print/ArPrintPreview";
@@ -54,7 +55,7 @@ export default function AroniumPurchases() {
   // closing the form also drops ?new= / ?fix= from the address
   const setDraft = (d: Draft) => {
     setDraftState(d);
-    if (!d && (params.get("new") || params.get("fix"))) router.replace(`/admin/inventory/purchases${demoQ}`);
+    if (!d && (params.get("new") || params.get("fix"))) router.replace(adminHref("/admin/inventory/purchases"));
   };
   // ?fix=<id>: the bill's lines, ready to correct
   const fixId = params.get("fix");
@@ -134,7 +135,7 @@ export default function AroniumPurchases() {
   const sum = live.reduce((a, b) => ({ taxable: a.taxable + Number(b.taxable), gst: a.gst + Number(b.gst) }), { taxable: 0, gst: 0 });
   const picked = shown.find((b) => b.id === sel) ?? null;
   const items = picked && detail?.id === picked.id ? detail.lines : [];
-  const open = (id: string) => router.push(`/admin/inventory/purchases/bill?id=${id}`);
+  const open = (id: string) => router.push(adminHref(`/admin/inventory/purchases/bill?id=${id}`));
   // Print / Print preview / Save as PDF: the ticked bills, else the selected
   // one, each as its own A4 purchase document, all in one print job
   const targets = (b: ReceiptRow | null) => {
@@ -166,7 +167,7 @@ export default function AroniumPurchases() {
     add: () => !draft && setDraft({ kind: "bill" }),
     refresh: () => loadBills(),
     edit: () => !draft && sel && open(sel),
-    del: () => !draft && picked && picked.status === "posted" && router.push(`/admin/inventory/purchases/bill?id=${picked.id}&void=1`),
+    del: () => !draft && picked && picked.status === "posted" && router.push(adminHref(`/admin/inventory/purchases/bill?id=${picked.id}&void=1`)),
   });
 
   if (draft)
@@ -193,7 +194,7 @@ export default function AroniumPurchases() {
     stdMenu({
       add: () => setDraft({ kind: "bill" }),
       edit: () => b && open(b.id),
-      del: () => b && b.status === "posted" && router.push(`/admin/inventory/purchases/bill?id=${b.id}&void=1`),
+      del: () => b && b.status === "posted" && router.push(adminHref(`/admin/inventory/purchases/bill?id=${b.id}&void=1`)),
       refresh: loadBills,
       has: !!b,
       extra: [
@@ -214,7 +215,7 @@ export default function AroniumPurchases() {
           { icon: "preview", label: "Print preview", disabled: !picked && !ticked.size, onClick: () => previewBills(picked) },
           { icon: "pdf", label: "Save as PDF", disabled: !picked && !ticked.size, onClick: () => printBills(picked), title: "Pick “Save as PDF” as the printer" },
           { icon: "edit", label: "Open", disabled: !picked, onClick: () => picked && open(picked.id), title: picked ? "Open the bill. A posted bill is corrected with Correct bill on it." : "Click a bill first" },
-          { icon: "del", label: "Delete", disabled: !picked || picked.status !== "posted", title: "Void the bill: its stock is taken back out", onClick: () => picked && router.push(`/admin/inventory/purchases/bill?id=${picked.id}&void=1`) },
+          { icon: "del", label: "Delete", disabled: !picked || picked.status !== "posted", title: "Void the bill: its stock is taken back out", onClick: () => picked && router.push(adminHref(`/admin/inventory/purchases/bill?id=${picked.id}&void=1`)) },
           { icon: "box", label: "Opening stock", onClick: () => setDraft({ kind: "opening" }) },
           { icon: "excel", label: "Upload a sheet", onClick: () => setDraft({ kind: "bill", sheet: true }) },
           { icon: "folder", label: "Suppliers", href: `/admin/inventory/suppliers${demoQ}` },
@@ -443,12 +444,27 @@ function PurchaseDoc({ title, kind, fix, startWithSheet, suppliers, onSupplier, 
   const menu = useArMenu();
   // a new bill starts with the last bill's supplier, once the list is in
   const [seeded, setSeeded] = useState(!!fix || opening);
+  // the supplier it started with (the last bill's, or the bill being corrected)
+  const [startSupplier, setStartSupplier] = useState(fix?.supplier_id ?? "");
   if (!seeded && suppliers.length) {
     setSeeded(true);
     const last = lastSupplier();
-    if (!supplier && suppliers.some((s) => s.id === last)) setSupplier(last);
+    if (!supplier && suppliers.some((s) => s.id === last)) {
+      setSupplier(last);
+      setStartSupplier(last);
+    }
   }
-  const dirty = !busy && (fix ? JSON.stringify(lines) !== JSON.stringify(fix.lines.map((l) => ({ variant_id: l.variant_id, qty: l.qty, unit_price: Number(l.unit_price), gst_rate: Number(l.gst_rate) }))) || billNo !== fix.bill_no : lines.length > 0 || billNo.trim() !== "");
+  // typed work: every field counts (lines, bill no., supplier, a new
+  // supplier's name, date, notes, Paid)
+  const dirty =
+    !busy &&
+    ((fix ? JSON.stringify(lines) !== JSON.stringify(fix.lines.map((l) => ({ variant_id: l.variant_id, qty: l.qty, unit_price: Number(l.unit_price), gst_rate: Number(l.gst_rate) }))) : lines.length > 0) ||
+      billNo.trim() !== (fix?.bill_no ?? "").trim() ||
+      supplier !== startSupplier ||
+      newName.trim() !== "" ||
+      date !== (fix?.bill_date ?? today()) ||
+      notes.trim() !== (fix?.notes ?? "").trim() ||
+      paid);
   useLeaveGuard(dirty);
   const leave = () => askDiscard(dirty) && onCancel();
 
@@ -491,7 +507,10 @@ function PurchaseDoc({ title, kind, fix, startWithSheet, suppliers, onSupplier, 
     if (!c) return;
     const at = lines.findIndex((l) => l.variant_id === id);
     if (at >= 0) setLines(lines.map((l, i) => (i === at ? { ...l, qty: l.qty + 1 } : l)));
-    else setLines([...lines, { variant_id: id, qty: 1, unit_price: NaN, gst_rate: gstOf(id) }]);
+    else {
+      setLines([...lines, { variant_id: id, qty: 1, unit_price: NaN, gst_rate: gstOf(id) }]);
+      fillStartingPrice(id, c.pack ?? 1, setLines, `pd-price-${id}`);
+    }
     setSel(id);
     focusSoon(`pd-price-${id}`);
   };
@@ -744,7 +763,7 @@ function PurchaseDoc({ title, kind, fix, startWithSheet, suppliers, onSupplier, 
             </div>
             <DocTotals rows={[["Total before tax:", money(t.taxable)], ["Tax:", money(t.gst)]]} total={money(t.total)}>
               {lines.some((l) => !priceEntered(l)) && <span className="arx-red">Type a price for every line.</span>}
-              {lines.length > 0 && <span>Check this against the paper bill.</span>}
+              {lines.length > 0 && <span>Prices start at the last buying price, when there is one. Check them and the total against the paper bill.</span>}
             </DocTotals>
           </div>
         </div>

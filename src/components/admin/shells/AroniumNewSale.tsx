@@ -12,6 +12,7 @@ import { STATES } from "@/lib/addresses";
 import { round2 as r2 } from "@/lib/currency";
 import { bill, gstLabel } from "@/lib/gst";
 import { createOrder, customerAccount, customerAddresses, errText, getSettings, listCustomers, type Customer, type CustomerAddress, type StoreSettings } from "@/lib/orders-db";
+import { adminHref } from "@/lib/admin-style";
 import { menuOf, useArMenu } from "./aronium-kit";
 import { DocFooter, DocHead, DocNotes, DocStrip, DocTabs, DocTotals, dmy, dmyTime, HF, HV, MiniBar, PaidSwitch, ProductTree, type PickRow } from "./aronium-docs";
 
@@ -141,15 +142,26 @@ export default function AroniumNewSale() {
   function add(key: string) {
     const p = picks?.get(key);
     if (!p) return;
+    // picked again: one more, never past what's in stock
+    const had = lines.find((l) => l.variant === p.variant);
+    if (had && had.qty >= (had.stock ?? 99)) toast(`Only ${had.stock ?? 99} of ${had.name} in stock`);
     setLines((ls) => {
       const same = ls.find((l) => l.variant === p.variant);
-      if (same) return ls.map((l) => (l === same ? { ...l, qty: Math.min(99, l.qty + 1) } : l));
+      if (same) return ls.map((l) => (l === same ? { ...l, qty: Math.max(l.qty, Math.min(same.stock ?? 99, l.qty + 1)) } : l));
       return [...ls, { ...p, qty: 1, typed: "" }];
     });
     setSel(p.variant);
   }
   const patch = (v: string, p: Partial<Line>) => setLines((ls) => ls.map((x) => (x.variant === v ? { ...x, ...p } : x)));
-  const remove = (v: string | null) => v && (setLines((ls) => ls.filter((x) => x.variant !== v)), setSel(null));
+  // a line taken off can be put back from the notice (Undo)
+  const remove = (v: string | null) => {
+    const at = lines.findIndex((x) => x.variant === v);
+    if (!v || at < 0) return;
+    const was = lines[at];
+    setLines((ls) => ls.filter((x) => x.variant !== v));
+    setSel(null);
+    toast(`${was.name} taken off`, { undo: () => setLines((ls) => (ls.some((x) => x.variant === v) ? ls : [...ls.slice(0, at), was, ...ls.slice(at)])) });
+  };
 
   const priceOf = (l: Line) => (l.typed.trim() !== "" ? Number(l.typed) : l.price);
   const live = lines.filter((l) => l.qty > 0);
@@ -166,7 +178,7 @@ export default function AroniumNewSale() {
         : !pickup && (!addr.line1.trim() || !addr.city.trim() || !addr.state || !addr.pincode.trim())
           ? "Add a full delivery address, or tick Collects from the shop (Customer & delivery)."
           : !gstinOk
-            ? "The buyer's GSTIN doesn't look right."
+            ? "Fix the buyer's GSTIN (15 characters, like 27ABCDE1234F1Z5), or clear it (Business buyer tab)."
             : paid && !method
               ? "Pick how it was paid (beside Paid)."
               : "";
@@ -196,7 +208,7 @@ export default function AroniumNewSale() {
       if (o.payErr) toastError(new Error(`Order ${o.number} created, but not marked paid: ${o.payErr} Mark it paid on the order.`));
       else toast(`Order ${o.number} created${asPaid ? ` as paid by ${method}` : ""}`);
       setMade(true);
-      router.push(`/admin/orders/view?id=${o.id}`);
+      router.push(adminHref(`/admin/orders/view?id=${o.id}`));
     } catch (e) {
       setErr(errText(e));
       toastError(e);
@@ -217,7 +229,7 @@ export default function AroniumNewSale() {
 
   return (
     <div className="arx">
-      <DocStrip listHref="/admin/orders" tab={`${yy}-200-??????`} closeHref="/admin/orders" />
+      <DocStrip listHref={adminHref("/admin/orders")} tab={`New order · ${yy}-200-??????`} closeHref={adminHref("/admin/orders")} />
       {err && <p className="adm-err">{err}</p>}
       <DocHead>
         <HF label="Number">
@@ -301,7 +313,7 @@ export default function AroniumNewSale() {
             <MiniBar
               tools={[
                 { icon: "edit", label: "Edit", disabled: !sel, onClick: () => sel && document.getElementById(`ns-qty-${sel}`)?.focus() },
-                { icon: "clear", label: "Delete", disabled: !sel, onClick: () => remove(sel) },
+                { icon: "clear", label: "Delete", disabled: !sel, onClick: () => remove(sel), title: sel ? "Takes the line off (Undo on the notice)" : "Pick a line first" },
               ]}
             >
               <span className="arx-sub">

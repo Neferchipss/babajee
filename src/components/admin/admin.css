@@ -4347,3 +4347,10 @@ html[data-mode="light"] .lb--admin {
     --adm-min: 42px;
   }
 }
+
+/* the home's quieter catalogue line (options with no price), under the jobs */
+.adm-task-note {
+  display: block;
+  padding: 10px 4px 2px;
+  text-decoration: none;
+}

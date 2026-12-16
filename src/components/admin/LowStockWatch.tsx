@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { toast } from "@/components/admin/Toaster";
-import { isAdminDemo } from "@/lib/admin-api";
+import { adminHref } from "@/lib/admin-style";
 import { lowStock, type LowItem } from "@/lib/orders-db";
 import { addStockHref } from "@/components/admin/stock/NewProductStockNote";
 
@@ -54,7 +54,7 @@ export default function LowStockWatch({ onCount }: { onCount: (n: number) => voi
       // straight to Stock, filtered to what the alert is about (both designs
       // read ?show=); one option opens its add-stock form (?manage=)
       const one = fresh.length === 1 ? fresh[0] : null;
-      const href = one ? addStockHref(one.product_id, one.variant_id) : `/admin/inventory/stock?show=${fresh.every((i) => i.out) ? "out" : "low"}${isAdminDemo() ? "&demo=1" : ""}`;
+      const href = one ? addStockHref(one.product_id, one.variant_id) : adminHref(`/admin/inventory/stock?show=${fresh.every((i) => i.out) ? "out" : "low"}`);
       toast(`${title}: ${fresh.slice(0, 2).map(line).join("; ")}${fresh.length > 2 ? "…" : ""}`, { link: { label: one ? "Add stock" : "See them on Stock", href } });
       try {
         if ("Notification" in window && Notification.permission === "granted") {

@@ -204,11 +204,11 @@ function ProductsAdmin() {
   // delete these products: the dialog checks first, and archives any that can't go
   const [deleting, setDeleting] = useState<AdminProduct[] | null>(null);
 
-  async function bulk(status: ProductStatus) {
+  async function bulk(status: ProductStatus, only?: AdminProduct) {
     setBulkBusy(true);
     try {
       // the one publish rule: any without a selling price are skipped and named
-      const r = await setStatusMany(api, rows.filter((x) => selected.has(x.id)), status);
+      const r = await setStatusMany(api, only ? [only] : rows.filter((x) => selected.has(x.id)), status);
       toast(r.message, {
         tone: r.skipped.length ? "info" : "ok",
         undo: r.changed.length
@@ -222,7 +222,7 @@ function ProductsAdmin() {
             }
           : undefined,
       });
-      setSelected(new Set(rows.filter((x) => r.skipped.includes(x.name) && selected.has(x.id)).map((x) => x.id)));
+      if (!only) setSelected(new Set(rows.filter((x) => r.skipped.includes(x.name) && selected.has(x.id)).map((x) => x.id)));
       await load();
     } catch (e) {
       setErr(errText(e));
@@ -400,6 +400,7 @@ function ProductsAdmin() {
                 checked={selected.has(p.id)}
                 api={api}
                 onDelete={mayDelete ? () => setDeleting([p]) : undefined}
+                onPublish={bulkBusy ? undefined : () => void bulk("published", p)}
                 onSave={async (work) => {
                   try {
                     await work();
@@ -470,9 +471,12 @@ function Card({
   checked,
   onClick,
   onSave,
+  onPublish,
   api,
 }: {
   api: ReturnType<typeof adminApi>;
+  // a draft put on the shop straight from its card (as Aronium's row switch)
+  onPublish?: () => void;
   product: AdminProduct;
   // units sold, all time
   sold: number;
@@ -534,6 +538,11 @@ function Card({
         </span>
       )}
       <EditableName className="apc-name" value={p.name} onSave={(name) => onSave(() => api.updateProduct(p.id, { name }))} />
+      {p.status === "draft" && !selecting && (
+        <button type="button" className="apc-live" disabled={!onPublish} title={onPublish ? "Needs a selling price" : "Busy saving; a moment"} onClick={onPublish}>
+          Put on the shop
+        </button>
+      )}
       <span className="apc-meta">
         {[`${sold} sold`, p.variants.length > 1 && `${p.variants.length} options`, p.status === "draft" && "Draft", p.status === "archived" && "Archived"].filter(Boolean).join(" · ")}
       </span>

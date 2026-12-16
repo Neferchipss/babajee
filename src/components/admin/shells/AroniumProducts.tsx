@@ -13,6 +13,7 @@ import { DeleteCategoryDialog, DeleteProductsDialog } from "@/components/admin/p
 import { adminApi } from "@/lib/admin-api";
 import { type AdminCategory, type AdminProduct, type ProductStatus } from "@/lib/admin-data";
 import { isoDay } from "@/lib/dates";
+import { GST_BRACKETS } from "@/lib/gst";
 import { download } from "@/lib/orders-csv";
 import { errText, getSettings, unitsSold } from "@/lib/orders-db";
 import { slugify } from "@/lib/slug";
@@ -121,6 +122,8 @@ export default function AroniumProducts({ startAdding = false }: { startAdding?:
     setEdDirty(false);
     setOpenId(null);
     setAdding(false);
+    // opened from the menu's Add a product: back to the list's own address
+    if (window.location.pathname.endsWith("/new")) window.history.replaceState(null, "", `/admin/products${window.location.search}`);
   };
   // a new group, named in place (no trip to Product groups)
   const [newGroup, setNewGroup] = useState<string | null>(null);
@@ -297,6 +300,27 @@ export default function AroniumProducts({ startAdding = false }: { startAdding?:
             const back = await api.getProduct(p.id);
             if (back) replace(back);
             toast(`Undone: ${p.name} back to ${money(mainPrice(p))}`);
+          } catch (e) {
+            toastError(e);
+          }
+        },
+      });
+    } catch (e) {
+      toastError(e);
+    }
+  }
+  // the GST slab picked on the row
+  async function taxRow(p: AdminProduct, rate: number | null) {
+    try {
+      await api.updateProduct(p.id, { gst_rate: rate });
+      const fresh = await api.getProduct(p.id);
+      if (fresh) replace(fresh);
+      toast(`${p.name}: GST ${rate == null ? "the shop's rate" : `${rate}%`}`, {
+        undo: async () => {
+          try {
+            await api.updateProduct(p.id, { gst_rate: p.gst_rate });
+            const back = await api.getProduct(p.id);
+            if (back) replace(back);
           } catch (e) {
             toastError(e);
           }
@@ -544,7 +568,17 @@ export default function AroniumProducts({ startAdding = false }: { startAdding?:
                         <td className="r arp-cell" onDoubleClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
                           <EditablePrice className="arp-price" value={mainPrice(p)} label={`${p.name} price`} onSave={(price) => void priceRow(p, price)} />
                         </td>
-                        <td className="r">{p.gst_rate == null ? "" : `${p.gst_rate}%`}</td>
+                        {/* the GST slab, picked right on the row (saved at once, with Undo) */}
+                        <td className="r arp-cell" onDoubleClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                          <select className="arp-tax" aria-label={`${p.name} GST`} title="GST on sales; empty: the shop's rate" value={p.gst_rate == null ? "" : String(p.gst_rate)} onChange={(e) => void taxRow(p, e.target.value === "" ? null : Number(e.target.value))}>
+                            <option value="">Shop</option>
+                            {GST_BRACKETS.map((b) => (
+                              <option key={b} value={String(b)}>
+                                {b}%
+                              </option>
+                            ))}
+                          </select>
+                        </td>
                         <td className={`r ${st !== null && st <= 0 ? "arp-out" : ""}`}>{st ?? ""}</td>
                         <td className="arp-cell" onDoubleClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
                           {p.status === "archived" ? (
@@ -612,8 +646,8 @@ export default function AroniumProducts({ startAdding = false }: { startAdding?:
       )}
 
       {/* New product: Aronium's slide-in, empty, in the group picked in the tree (or none: it asks); made on Save */}
-      {/* once the groups are in, so it starts in a real one */}
-      {adding && cats.length > 0 && (
+      {/* once the list is in; a shop with no groups yet makes its first from the editor's Group list (+ New group…) */}
+      {adding && rows !== null && (
         <AroniumProductEditor
           key="new"
           product={blankProduct(cat, nextCode)}
@@ -632,7 +666,12 @@ export default function AroniumProducts({ startAdding = false }: { startAdding?:
             },
             done: async (id) => {
               // opened from the menu's Add a product: the list's own address from here on
-              if (window.location.pathname.endsWith("/new")) window.history.replaceState(null, "", `/admin/products${window.location.search}`);
+              // (the list page mounts afresh there, so the address carries the new product to open)
+              if (window.location.pathname.endsWith("/new")) {
+                const u = new URLSearchParams(window.location.search);
+                u.set("product", id);
+                window.history.replaceState(null, "", `/admin/products?${u}`);
+              }
               await load();
               setAdding(false);
               setSel(id);

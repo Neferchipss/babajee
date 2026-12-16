@@ -19,7 +19,7 @@ import { getReceipt, getReceiptFlags, listReceipts, listSuppliers, postReceipt, 
 import type { Candidate } from "@/lib/stock-in/match";
 import "@/components/admin/stock/stockin.css";
 import AroniumPurchases from "@/components/admin/shells/AroniumPurchases";
-import { useAdminStyle } from "@/lib/admin-style";
+import { adminHref, useAdminStyle } from "@/lib/admin-style";
 
 // The same wording and check as Settings › Store, and the database checks too.
 const today = () => new Date().toLocaleDateString("en-CA");
@@ -51,7 +51,7 @@ function StockInPageOriginal() {
   const [draft, setDraftState] = useState<Draft>(asked === "opening" ? { kind: "opening" } : asked === "sheet" ? { kind: "bill", sheet: true } : asked === "bill" ? { kind: "bill" } : null);
   const setDraft = (d: Draft) => {
     setDraftState(d);
-    if (!d && (params.get("new") || params.get("fix"))) router.replace(`/admin/inventory/purchases${isAdminDemo() ? "?demo=1" : ""}`);
+    if (!d && (params.get("new") || params.get("fix"))) router.replace(adminHref("/admin/inventory/purchases"));
   };
   const fixId = params.get("fix");
   useEffect(() => {
@@ -215,13 +215,27 @@ function NewBill({ kind, fix, startWithSheet, suppliers, onSupplier, onCancel, o
   const [dup, setDup] = useState(false);
   // a new bill starts with the last bill's supplier, once the list is in
   const [seeded, setSeeded] = useState(!!fix || opening);
+  // the supplier it started with (the last bill's, or the bill being corrected)
+  const [startSupplier, setStartSupplier] = useState(fix?.supplier_id ?? "");
   if (!seeded && suppliers.length) {
     setSeeded(true);
     const last = lastSupplier();
-    if (!supplier && suppliers.some((s) => s.id === last)) setSupplier(last);
+    if (!supplier && suppliers.some((s) => s.id === last)) {
+      setSupplier(last);
+      setStartSupplier(last);
+    }
   }
-  // typed work: Cancel, closing the tab or another page asks first
-  const dirty = !busy && (fix ? JSON.stringify(lines) !== JSON.stringify(fix.lines.map((l) => ({ variant_id: l.variant_id, qty: l.qty, unit_price: Number(l.unit_price), gst_rate: Number(l.gst_rate) }))) || billNo !== fix.bill_no : lines.length > 0 || billNo.trim() !== "");
+  // typed work: Cancel, closing the tab or another page asks first. Every
+  // field counts (lines, bill no., supplier, a new supplier's name, date, notes, Paid)
+  const dirty =
+    !busy &&
+    ((fix ? JSON.stringify(lines) !== JSON.stringify(fix.lines.map((l) => ({ variant_id: l.variant_id, qty: l.qty, unit_price: Number(l.unit_price), gst_rate: Number(l.gst_rate) }))) : lines.length > 0) ||
+      billNo.trim() !== (fix?.bill_no ?? "").trim() ||
+      supplier !== startSupplier ||
+      newName.trim() !== "" ||
+      date !== (fix?.bill_date ?? today()) ||
+      notes.trim() !== (fix?.notes ?? "").trim() ||
+      paid);
   useLeaveGuard(dirty);
 
   useEffect(() => {

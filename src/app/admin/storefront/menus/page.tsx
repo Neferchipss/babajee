@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Failed, useLeaveGuard } from "@/components/admin/kit";
 import { plainError } from "@/lib/plain-error";
+import { askDiscard } from "@/components/admin/ui";
 import { PagePicker, usePageLinks, type PageLink } from "@/components/admin/page-links";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { deleteRow, listRows, reorder, saveRow, type MenuLink } from "@/lib/content";
@@ -106,13 +107,13 @@ function MenusPageOriginal() {
                   <button type="button" className="adm-btn" disabled={busy || !ready} title={ready ? undefined : why} onClick={() => add(false)}>
                     Save hidden
                   </button>
-                  <button type="button" className="adm-btn" onClick={() => setDraft(null)}>
+                  <button type="button" className="adm-btn" onClick={() => askDiscard(!!(writing.label.trim() || writing.href.trim())) && setDraft(null)}>
                     Cancel
                   </button>
                 </span>
               </div>
             ) : (
-              <button type="button" className="adm-btn" style={{ justifySelf: "start" }} onClick={() => setDraft({ location: loc, label: "", href: "" })}>
+              <button type="button" className="adm-btn" style={{ justifySelf: "start" }} onClick={() => askDiscard(!!(draft && (draft.label.trim() || draft.href.trim()))) && setDraft({ location: loc, label: "", href: "" })}>
                 + Add a link
               </button>
             )}

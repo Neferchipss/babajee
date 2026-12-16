@@ -18,7 +18,7 @@ export type Article = {
 };
 export type Chapter = { id: string; title: string; articles: Article[] };
 
-const TILL_TOOLS = [{ icon: "search", label: "Search" }, { icon: "edit", label: "Customer" }, { icon: "percent", label: "Discount" }, { icon: "tag", label: "Price" }, { icon: "add", label: "New sale" }, { icon: "history", label: "Refund" }, { icon: "box", label: "Cash drawer" }, { icon: "save", label: "F9 Save sale" }, { icon: "paid", label: "F10 Payment" }, { icon: "paid", label: "F12 Cash" }];
+const TILL_TOOLS = [{ icon: "search", label: "Search" }, { icon: "edit", label: "Customer" }, { icon: "percent", label: "Discount" }, { icon: "tag", label: "Price" }, { icon: "add", label: "Park sale" }, { icon: "history", label: "Refund" }, { icon: "box", label: "Cash drawer" }, { icon: "save", label: "F9 Park sale" }, { icon: "paid", label: "F10 Payment" }, { icon: "paid", label: "F12 Cash" }];
 
 // the menu, as drawn in the pictures, with one entry open
 const MENU = ["Dashboard", "Till", "Documents", "Products", "Price lists", "Stock", "Reporting", "Customers & suppliers", "Promotions", "Users & security", "Payment types", "Countries", "Tax rates", "My company"];
@@ -27,7 +27,7 @@ const side = (on: string, n?: number): Fig["side"] => ({
   items: MENU.map((m) => (m === on ? `*${m}${n ? `#${n}` : ""}` : m)),
   shop: SHOP.map((m) => (m === on ? `*${m}${n ? `#${n}` : ""}` : m)),
 });
-const DOC_TABS = (on: string) => ["View documents", "Payment pending", "To pack", "Ready to dispatch", "Customer requests", "Purchases", "Invoices", "New sale", "Carts"].map((t) => (t === on ? `*${t}` : t));
+const DOC_TABS = (on: string) => ["View documents", "Payment pending", "To pack", "Ready to dispatch", "Customer requests", "Delivered", "Cancelled & refunded", "Invoices", "New order", "Carts"].map((t) => (t === on ? `*${t}` : t));
 const DOC_TOOLS = (marks: Record<string, number> = {}, off: string[] = []) =>
   [
     ["add", "Add"],
@@ -221,7 +221,7 @@ export const GUIDE: Chapter[] = [
         intro: "Aronium's sales screen, for customers who walk in to the shop's counter. A counter sale is paid and handed over on the spot: it has no address or delivery, its stock comes off, and its GST invoice is issued like any paid order's. Online orders don't change. How the till works (ways to pay, the cash drawer, discounts, prices, stock, the receipt) is set in Settings › Counter (till), or ≡ › Till settings.",
         steps: [
           {
-            t: "The buttons across the top: **Search**, **Customer**, **Discount**, **Price**, **New sale**, **Refund**, **Cash drawer**, then **F9 Save sale**, the green **F10 Payment**, and a button for each of the first three ways to pay (**F12** is cash). **Transfer** and **Dine-in** are greyed: they're for restaurants.",
+            t: "The buttons across the top: **Search**, **Customer**, **Discount**, **Price**, **Park sale** (puts the ticket aside and starts a new one), **Refund**, **Cash drawer**, then **F9 Park sale**, the green **F10 Payment**, and a button for each of the first three ways to pay (**F12** is cash). **Transfer** and **Dine-in** are greyed: they're for restaurants.",
             fig: { caption: "The till", bar: { title: "Till" }, side: side("Till"), tools: TILL_TOOLS, strip: ["✱#1", "Barcode", "#", "Tag", "Search products by name"], grid: { cols: ["Item", "Qty × price", "Amount"], rows: [["Glass bong 12 in", "1 × 2,400.00", "2,400.00"], ["Rolling papers · King size", "3 × 60.00", "180.00"]], sel: 1 } },
           },
           { t: "On the right, the products as buttons: tap a group, then a product (a product with options shows its options). **⌂** goes back to the groups; the arrows page through. The four buttons beside the search box search everything, barcodes, codes or names." },
@@ -258,7 +258,7 @@ export const GUIDE: Chapter[] = [
         intro: "Every order, laid out as Aronium's Documents screen: a toolbar, a filter panel, the orders in a grid, and under it the selected order's items. The tabs are the kinds of work an order can wait on.",
         steps: [
           {
-            t: "The **tabs**: View documents (every order), Payment pending, To pack, Ready to dispatch and Customer requests (each with how many are waiting), then Purchases, Invoices, New sale and Carts.",
+            t: "The **tabs**: View documents (every order), Payment pending, To pack, Ready to dispatch and Customer requests (each with how many are waiting), then Delivered, Cancelled & refunded, Invoices, New order and Carts. Purchases are under Stock.",
             fig: { caption: "Documents", bar: { title: "Documents" }, side: side("Documents"), tabs: DOC_TABS("View documents"), tools: DOC_TOOLS(), grid: ORDERS_GRID() },
           },
           {
@@ -268,7 +268,7 @@ export const GUIDE: Chapter[] = [
           { t: "The grid shows Number, Date, Customer, City, Status, Paid (what was received), Items, Invoice and Total. An unpaid order also shows how long it has waited and how long until it cancels itself, and the last time someone contacted the customer." },
           { t: "Select an order and its lines fill **Order items** underneath: Code, Name, Option, Quantity, Price, Tax and Total." },
           {
-            t: "The toolbar: **Add** (a new order: see New sale), **Open**, the selected order's **next step** (Mark paid, Packed, Ship, Delivered, Review or Sort it out, depending on where it is), **Print** (its invoice, in a new tab), **Excel** (export), **Refresh** and **Carts**.",
+            t: "The toolbar: **Add** (a new order: see New order), **Open**, the selected order's **next step** (Mark paid, Packed, Ship, Delivered, Review or Sort it out, depending on where it is), **Print** (its invoice, in a new tab), **Excel** (export), **Refresh** and **Carts**.",
             fig: { caption: "The next step button follows the selected order", tools: DOC_TOOLS({ "Mark paid": 1, Print: 2, Excel: 3 }), grid: ORDERS_GRID(0) },
           },
           { t: "On To pack and On the way you can tick several orders and move them together: the next-step button becomes **Mark 3 packed** (or delivered)." },
@@ -302,13 +302,13 @@ export const GUIDE: Chapter[] = [
       },
       {
         id: "new-sale",
-        title: "New sale (taking an order yourself)",
+        title: "New order (taking an order yourself)",
         paths: ["/admin/orders/new"],
         intro: "For a sale taken by phone, on WhatsApp or at the counter. It opens as Aronium's new Sales document and lands in Documents like any other order.",
         steps: [
           {
-            t: "Open **Documents › New sale** (or **Add** on Documents). The header: Number (given on Save), **Customer** with a search, Date, and the **Paid** switch for payment already received.",
-            fig: { caption: "A new sale", bar: { title: "Documents" }, tabs: ["View documents", "*New sale"], strip: ["Number: given on save", "Customer: Find a customer#1", "Date: 24-11-2026", "Paid ○#4"], side: { items: ["✱ ▥ # ⌂", "Find a product#2", "▸ Rolling Papers", "▸ Grinders", "▸ Bongs"] }, grid: { cols: ["Code", "Name", "Quantity#3", "Price", "Tax", "Total"], rows: [["RP-001", "King size papers", "2", "₹120", "18%", "₹240"]] } },
+            t: "Open **Documents › New order** (or **Add** on Documents). The header: Number (given on Save), **Customer** with a search, Date, and the **Paid** switch for payment already received.",
+            fig: { caption: "A new order", bar: { title: "Documents" }, tabs: ["View documents", "*New order"], strip: ["Number: given on save", "Customer: Find a customer#1", "Date: 24-11-2026", "Paid ○#4"], side: { items: ["✱ ▥ # ⌂", "Find a product#2", "▸ Rolling Papers", "▸ Grinders", "▸ Bongs"] }, grid: { cols: ["Code", "Name", "Quantity#3", "Price", "Tax", "Total"], rows: [["RP-001", "King size papers", "2", "₹120", "18%", "₹240"]] } },
           },
           { t: "**Document items**: on the left the product picker (search by name, barcode or code, or open the **Products** tree by group); click a product to add it. On the right the lines: change the quantity, or type a price for one without one." },
           { t: "**Customer & delivery**: the customer's name, phone and email, and the delivery address (pick a saved one, or type it). For a walk-in customer, type their details here." },
@@ -324,7 +324,7 @@ export const GUIDE: Chapter[] = [
         steps: [
           {
             t: "The toolbar: **Add**, **Print**, **Print preview**, **Save as PDF**, **Edit** (opens the bill), **Delete** (voids a posted bill), then Babajee's **Opening stock**, **Upload a sheet** and **Suppliers**.",
-            fig: { caption: "Purchases", bar: { title: "Documents" }, tabs: DOC_TABS("Purchases"), tools: [{ icon: "add", label: "Add#1" }, { icon: "print", label: "Print" }, { icon: "preview", label: "Print preview" }, { icon: "pdf", label: "Save as PDF" }, { icon: "edit", label: "Edit" }, { icon: "del", label: "Delete" }, { icon: "box", label: "Opening stock" }, { icon: "excel", label: "Upload a sheet" }, { icon: "folder", label: "Suppliers" }], grid: { cols: ["Number", "External document", "Supplier", "Date", "Total", "Status"], rows: [["P-0012", "DT/4471", "Demo Traders", "20-11-2026", "₹14,160", "Posted"]] } },
+            fig: { caption: "Purchases", bar: { title: "Stock" }, tabs: ["Stock", "Low stock", "Stock history", "*Purchases"], tools: [{ icon: "add", label: "Add#1" }, { icon: "print", label: "Print" }, { icon: "preview", label: "Print preview" }, { icon: "pdf", label: "Save as PDF" }, { icon: "edit", label: "Edit" }, { icon: "del", label: "Delete" }, { icon: "box", label: "Opening stock" }, { icon: "excel", label: "Upload a sheet" }, { icon: "folder", label: "Suppliers" }], grid: { cols: ["Number", "External document", "Supplier", "Date", "Total", "Status"], rows: [["P-0012", "DT/4471", "Demo Traders", "20-11-2026", "₹14,160", "Posted"]] } },
           },
           {
             t: "**Add** asks **Select document type**: **100 - Purchase** (a supplier bill), **100 - Purchase, from a sheet** (upload the supplier's .xlsx, .xls or .csv), or **Opening stock** (stock you already had, no bill). Greyed types are Aronium's; counts are made on Stock › Quick inventory.",
@@ -693,7 +693,7 @@ export const GUIDE: Chapter[] = [
         paths: ["/admin/settings"],
         intro: "The shop's settings, one topic at a time: the same page as the Legacy design's Store settings.",
         steps: [
-          { t: "Pick a topic: **Business details** (what prints on invoices), **Payments and bank**, **Delivery and couriers**, **GST**, **Orders, returns and carts**, **Low stock**, **Counter (till)** or **Data export**. Change what you need, then **Save** at the bottom; each topic saves on its own and a dot marks one with unsaved changes." },
+          { t: "Pick a topic: **Business details** (what prints on invoices), **Payments and bank**, **Shipping and couriers**, **GST**, **Orders, returns and carts**, **Low stock**, **Counter (till)** or **Data export**. Change what you need, then **Save** at the bottom; each topic saves on its own and a dot marks one with unsaved changes." },
           { t: "**My company › Shipping and couriers** in the menu opens the delivery topic straight away: shipping charge, free delivery, couriers and delivery problems, all saved by one **Save**." },
           { t: "A mistake shows by the field and by **Save**. In Payments and bank, a mistyped IFSC or UPI doesn't hold back the rest: the rest saves and that field stays unsaved." },
           { t: "Leaving with unsaved changes asks first. The admin's design is picked on **Admin theme**, in the Online shop group." },
@@ -778,7 +778,7 @@ export const GUIDE: Chapter[] = [
         title: "Take an order by phone or WhatsApp",
         intro: "The customer calls or messages to order. You enter it yourself as a new sale.",
         steps: [
-          { t: "Open **Documents › New sale** (or Documents › **Add**)." },
+          { t: "Open **Documents › New order** (or Documents › **Add**)." },
           { t: "In **Customer**, find them by name, phone or email. A new customer: type their name, phone and address on **Customer & delivery**." },
           { t: "On **Document items**, click each product in the picker on the left, and set how many on the right. Check the shipping charge." },
           { t: "A business buyer? Add their GSTIN on **Business buyer (GSTIN)**." },
@@ -801,7 +801,7 @@ export const GUIDE: Chapter[] = [
           { t: "Paid in full by one way? Skip the panel: press that way's button on the top bar (**F12** for cash) and the sale is done at once." },
           { t: "Press **Done**. The receipt prints if Settings say so; otherwise the bar above the ticket has **Receipt**, **GST invoice** and **Open** for the last sale." },
         ],
-        tips: ["Busy counter? **F9 Save sale** parks the ticket; serve the next person and resume it from ≡ › View open sales."],
+        tips: ["Busy counter? **F9 Park sale** puts the ticket aside; serve the next person and resume it from ≡ › View open sales."],
       },
       {
         id: "t-drawer",
@@ -932,7 +932,7 @@ export const GUIDE: Chapter[] = [
         title: "Put stock in from a supplier bill",
         intro: "Stock arrives with a bill.",
         steps: [
-          { t: "Open **Documents › Purchases** (or **Stock in** on Stock), then **Add › 100 - Purchase**." },
+          { t: "Open **Stock › Purchases** (or **Stock in** on Stock), then **Add › 100 - Purchase**." },
           { t: "Choose the **Supplier** (or New supplier…) and type the bill number as **External document**, with its date." },
           { t: "Click each product in the picker on the left; set how many (loose or boxes) and the price before tax. Got the supplier's sheet? **Fill from a sheet**." },
           { t: "Check the total against the paper bill, then **Post bill**. Stock goes up, each option's buying price is updated, and the GST is recorded for the return (claimable if the supplier has a GSTIN)." },

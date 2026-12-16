@@ -7,7 +7,7 @@ import AddressMap from "@/components/admin/AddressMap";
 import { EditForm, RefundForm, type EditInput, type RefundInput } from "@/components/admin/OrderForms";
 import { LogContactForm, MarkPaidForm } from "@/components/admin/PaymentForms";
 import { toast, toastError } from "@/components/admin/Toaster";
-import { Dialog, money, StatusPill, when } from "@/components/admin/ui";
+import { askDiscard, Dialog, money, StatusPill, when } from "@/components/admin/ui";
 import { useLeaveGuard } from "@/components/admin/kit";
 import { invoiceSrc, printFrame } from "@/components/admin/print/printing";
 import { useAuth } from "@/lib/auth";
@@ -16,13 +16,13 @@ import { gstLabel } from "@/lib/gst";
 import { trackLink } from "@/lib/tracking";
 import { addOrderComment, contactsFor, type OrderContact, cameBack, deliveryFailed, DELIVERY_DEFAULTS, getDeliveryRules, sendAgain, editOrder, errText, getOrder, getSettings, paymentsFor, refundOrder, refundsOf, resolveRequest, setOrderNotes, setStep, settleBalance, setBuyerGstin, updateOrder, undoRefund, type Order, type OrderRequest, type Payment, type Refund } from "@/lib/orders-db";
 import { Confirm } from "@/components/admin/order/Confirm";
-import { Roadmap, STEP_DO, STEP_LABEL, StepForm } from "@/components/admin/order/Steps";
+import { CourierInput, Roadmap, STEP_DO, STEP_LABEL, StepForm } from "@/components/admin/order/Steps";
 import { TrackingForm } from "@/components/admin/order/Ship";
 import { useListHref } from "@/components/admin/order/list";
 import { OrderProfit } from "@/components/admin/order/OrderProfit";
 import { BuyerGstin } from "@/components/admin/order/BuyerGstin";
 import AroniumOrderDoc from "@/components/admin/shells/AroniumOrderDoc";
-import { useAdminStyle } from "@/lib/admin-style";
+import { adminHref, useAdminStyle } from "@/lib/admin-style";
 
 // One order: what to do next at the top, then the items, the money, the
 // timeline (with staff comments), and the customer on the side.
@@ -120,6 +120,7 @@ function OrderViewOriginal() {
     try {
       await updateOrder(o.id, a.to, opts);
       setAsking(null);
+      setFormDirty(false);
       await load();
       toast(`${o.order_number} ${a.to === "cancelled" ? "cancelled" : `marked as ${STEP_DO[a.to] ?? a.to}`}`);
     } catch (e) {
@@ -184,7 +185,7 @@ function OrderViewOriginal() {
   if (o === null)
     return (
       <div>
-        <Link href={listHref} className="adm-back">
+        <Link href={adminHref(listHref)} className="adm-back">
           ← Orders
         </Link>
         <p className="adm-muted">This order doesn&apos;t exist, or was removed.</p>
@@ -258,7 +259,7 @@ function OrderViewOriginal() {
 
   return (
     <div className="ov">
-      <Link href={listHref} className="adm-back">
+      <Link href={adminHref(listHref)} className="adm-back">
         ← Orders
       </Link>
 
@@ -271,7 +272,7 @@ function OrderViewOriginal() {
               {refunds.amount > 0 && o.status !== "refunded" && <span className="adm-pill off">Partly refunded</span>}
               {o.is_test && <span className="adm-pill off">Test</span>}
               {o.channel === "counter" && (
-                <Link className="adm-pill" href={`/admin/counter/receipt?id=${o.id}&back=${encodeURIComponent(`/admin/orders/view?id=${o.id}`)}`} title="Sold at the counter: print its till receipt">
+                <Link className="adm-pill" href={adminHref(`/admin/counter/receipt?id=${o.id}&back=${encodeURIComponent(adminHref(`/admin/orders/view?id=${o.id}`))}`)} title="Sold at the counter: print its till receipt">
                   Counter sale · receipt
                 </Link>
               )}
@@ -331,13 +332,13 @@ function OrderViewOriginal() {
             {STEPS.includes(o.status) && <span className="adm-muted adm-small">Or tap a step on the road, forward or back.</span>}
             <span className="ov-gap" />
             {o.paid_total != null && o.status !== "cancelled" && (
-              <Link href={`/admin/orders/print?ids=${o.id}&doc=invoice`} className="adm-btn" target="_blank">
+              <Link href={adminHref(`/admin/orders/print?ids=${o.id}&doc=invoice`)} className="adm-btn" target="_blank">
                 {/* issued when the order was paid (0051); an older order gets its number on first print */}
                 {o.invoice_number ? `Invoice ${o.invoice_number}` : "Issue invoice"}
               </Link>
             )}
             {o.invoice_number && (o.order_refunds ?? []).length > 0 && (
-              <Link href={`/admin/orders/print?ids=${o.id}&doc=cn`} className="adm-btn" target="_blank">
+              <Link href={adminHref(`/admin/orders/print?ids=${o.id}&doc=cn`)} className="adm-btn" target="_blank">
                 Credit notes
               </Link>
             )}
@@ -620,7 +621,7 @@ function OrderViewOriginal() {
             <h2>Customer</h2>
             <div className="ov-who">
               {o.profile_id ? (
-                <Link href={`/admin/customers/view?id=${o.profile_id}`} className="ov-name-link">
+                <Link href={adminHref(`/admin/customers/view?id=${o.profile_id}`)} className="ov-name-link">
                   {o.contact_name}
                 </Link>
               ) : (
@@ -702,8 +703,8 @@ function OrderViewOriginal() {
         </div>
       </div>
 
-      <Dialog open={asking !== null} onClose={() => setAsking(null)}>
-        {asking && <Confirm action={asking} order={o} busy={busy} onCancel={() => setAsking(null)} onConfirm={(opts) => run(asking, opts)} />}
+      <Dialog open={asking !== null} onClose={() => (setAsking(null), setFormDirty(false))} dirty={asking !== null && formDirty}>
+        {asking && <Confirm action={asking} order={o} busy={busy} onDirty={setFormDirty} onCancel={() => (setAsking(null), setFormDirty(false))} onConfirm={(opts) => run(asking, opts)} />}
       </Dialog>
       <Dialog open={paying} onClose={() => (setPaying(false), setFormDirty(false))} dirty={paying && formDirty}>
         {paying && (
@@ -737,13 +738,14 @@ function OrderViewOriginal() {
           />
         )}
       </Dialog>
-      <Dialog open={stepping !== null} onClose={() => setStepping(null)}>
+      <Dialog open={stepping !== null} onClose={() => (setStepping(null), setFormDirty(false))} dirty={stepping !== null && formDirty}>
         {stepping && (
           <StepForm
             order={o}
             to={stepping}
             busy={busy}
-            onCancel={() => setStepping(null)}
+            onDirty={setFormDirty}
+            onCancel={() => (setStepping(null), setFormDirty(false))}
             onRefund={canRefund ? () => (setStepping(null), startCancelRefund()) : undefined}
             onConfirm={(opts) =>
               act(
@@ -791,7 +793,7 @@ function OrderViewOriginal() {
           </form>
         )}
       </Dialog>
-      <Dialog open={failing} onClose={() => setFailing(false)}>
+      <Dialog open={failing} onClose={() => setFailing(false)} dirty={!!failNote.trim()}>
         {failing && (
           <form
             method="dialog"
@@ -817,7 +819,7 @@ function OrderViewOriginal() {
               <input className="adm-input" value={failNote} onChange={(e) => setFailNote(e.target.value)} placeholder="Courier tried twice, gate locked" />
             </label>
             <div className="adm-actions" style={{ justifyContent: "flex-end" }}>
-              <button type="button" className="adm-btn" onClick={() => setFailing(false)}>
+              <button type="button" className="adm-btn" onClick={() => askDiscard(!!failNote.trim()) && setFailing(false)}>
                 Back
               </button>
               <button className="adm-btn pri" disabled={busy}>
@@ -827,7 +829,7 @@ function OrderViewOriginal() {
           </form>
         )}
       </Dialog>
-      <Dialog open={resending} onClose={() => setResending(false)}>
+      <Dialog open={resending} onClose={() => setResending(false)} dirty={!!reTracking.trim() || reCarrier !== (o.shipments?.[0]?.carrier ?? "")}>
         {resending && (
           <form
             method="dialog"
@@ -842,14 +844,14 @@ function OrderViewOriginal() {
             </p>
             <label className="adm-label">
               Courier
-              <input className="adm-input" value={reCarrier} onChange={(e) => setReCarrier(e.target.value)} placeholder="Delhivery" />
+              <CourierInput id="ov-resend-couriers" value={reCarrier} onChange={setReCarrier} />
             </label>
             <label className="adm-label">
               New tracking number (optional)
               <input className="adm-input" value={reTracking} onChange={(e) => setReTracking(e.target.value)} />
             </label>
             <div className="adm-actions" style={{ justifyContent: "flex-end" }}>
-              <button type="button" className="adm-btn" onClick={() => setResending(false)}>
+              <button type="button" className="adm-btn" onClick={() => askDiscard(!!reTracking.trim() || reCarrier !== (o.shipments?.[0]?.carrier ?? "")) && setResending(false)}>
                 Back
               </button>
               <button className="adm-btn pri" disabled={busy}>
@@ -883,7 +885,7 @@ function OrderViewOriginal() {
           </form>
         )}
       </Dialog>
-      <Dialog open={declining !== null} onClose={() => setDeclining(null)}>
+      <Dialog open={declining !== null} onClose={() => setDeclining(null)} dirty={!!reply.trim()}>
         {declining && (
           <form
             method="dialog"
@@ -908,7 +910,7 @@ function OrderViewOriginal() {
               />
             </label>
             <div className="adm-actions" style={{ justifyContent: "flex-end" }}>
-              <button type="button" className="adm-btn" onClick={() => setDeclining(null)}>
+              <button type="button" className="adm-btn" onClick={() => askDiscard(!!reply.trim()) && setDeclining(null)}>
                 Back
               </button>
               <button className="adm-btn bad" disabled={busy || !reply.trim()}>
@@ -918,13 +920,15 @@ function OrderViewOriginal() {
           </form>
         )}
       </Dialog>
-      <Dialog open={tracking} onClose={() => setTracking(false)}>
+      <Dialog open={tracking} onClose={() => (setTracking(false), setFormDirty(false))} dirty={tracking && formDirty}>
         {tracking && (
           <TrackingForm
             order={o}
-            onCancel={() => setTracking(false)}
+            onDirty={setFormDirty}
+            onCancel={() => (setTracking(false), setFormDirty(false))}
             onDone={() => {
               setTracking(false);
+              setFormDirty(false);
               toast(`Tracking saved on ${o.order_number}`);
               void load();
             }}

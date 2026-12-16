@@ -23,8 +23,11 @@ export const I = (d: string) => (
   </svg>
 );
 
-const ALL_SECTIONS: Section[] = [
+// exported for the search, which knows every page by its menu names
+export const ALL_SECTIONS: Section[] = [
   { label: "Home", href: "/admin", icon: I("M3.5 9 10 3.5 16.5 9v7.5h-4.5v-5h-4v5H3.5z") },
+  // the counter till, one click from anywhere
+  { label: "Till", href: "/admin/counter", icon: I("M3 9h14v8H3zM5.5 3h9v6h-9zM6 12h2M9 12h2M12 12h2M6 14.5h8") },
   {
     label: "Orders",
     href: "/admin/orders",
@@ -42,7 +45,6 @@ const ALL_SECTIONS: Section[] = [
       { label: "Counter sales", href: "/admin/orders?tab=counter" },
       { label: "Carts", href: "/admin/orders/carts" },
       { label: "New order", href: "/admin/orders/new" },
-      { label: "Ring up a sale (till)", href: "/admin/counter" },
     ],
   },
   {

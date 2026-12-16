@@ -62,31 +62,60 @@ type Tool = { icon: string; label: string; onClick?: () => void; href?: string; 
 
 // the band of big buttons across the top of a screen
 export function ArToolbar({ tools, children }: { tools: (Tool | null | false)[]; children?: React.ReactNode }) {
-  // a button that can't be used says why, in words along the bar (its
-  // reason, or its title when that's all it has), not only in a tooltip
-  const reasonOf = (x: Tool) => (x.disabled ? x.reason || x.title || "" : "");
-  const why = [...new Set((tools.filter(Boolean) as Tool[]).map(reasonOf).filter(Boolean))];
+  const id = React.useId();
+  const list = tools.filter(Boolean) as Tool[];
+  // a button that can't be used says why: its own reason (the button's title
+  // and description for a screen reader), and in words after the band as
+  // "Edit, Delete: Pick a row in the list first", since a phone has no tooltips.
+  // A title alone describes what the button does, so it isn't a reason.
+  const reasonOf = (x: Tool) => (x.disabled ? x.reason || x.title || "Not available for what's picked now" : "");
+  const why: { reason: string; labels: string[] }[] = [];
+  for (const x of list)
+    if (x.disabled && x.reason) {
+      const g = why.find((w) => w.reason === x.reason);
+      if (g) g.labels.push(x.label);
+      else why.push({ reason: x.reason, labels: [x.label] });
+    }
+  const whyId = (x: Tool) => {
+    const k = why.findIndex((w) => w.reason === x.reason);
+    return x.disabled && x.reason && k >= 0 ? `${id}-why-${k}` : undefined;
+  };
   return (
     <div className="art-bar" role="toolbar">
-      {tools.filter(Boolean).map((t) => {
-        const x = t as Tool;
+      {list.map((x) => {
         const inner = (
           <>
             <ArIcon name={x.icon} />
             <span>{x.label}</span>
           </>
         );
+        // the visible label stays the button's name; the reason is its description
         return x.href && !x.disabled ? (
-          <Link key={x.label} href={x.href} className="art-btn" target={x.target} title={x.title}>
+          <Link key={x.label} href={x.href} className="art-btn" target={x.target} aria-label={x.label} title={x.title}>
             {inner}
           </Link>
         ) : (
-          <button key={x.label} type="button" className="art-btn" disabled={x.disabled} onClick={x.onClick} title={x.disabled ? reasonOf(x) || undefined : x.title}>
+          <button key={x.label} type="button" className="art-btn" disabled={x.disabled} onClick={x.onClick} aria-label={x.label} title={x.disabled ? reasonOf(x) : x.title} aria-describedby={whyId(x)}>
             {inner}
           </button>
         );
       })}
-      {why.length > 0 && <span className="art-why">{why.join(" ")}</span>}
+      {why.length > 0 && (
+        <ul className="art-why">
+          {why.map((w, k) => (
+            <li key={w.reason} id={`${id}-why-${k}`}>
+              {/* a reason that already names its button ("Refund: …") isn't prefixed again */}
+              {w.labels.length === 1 && w.reason.toLowerCase().startsWith(w.labels[0].toLowerCase()) ? (
+                w.reason
+              ) : (
+                <>
+                  <b>{w.labels.join(", ")}:</b> {w.reason}
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
       {children}
     </div>
   );
@@ -110,7 +139,7 @@ export function ArSection({ title, n, children }: { title: string; n?: number; c
 export function ArSwitch({ on, onChange, label, disabled, title }: { on: boolean; onChange?: (v: boolean) => void; label: string; disabled?: boolean; title?: string }) {
   return (
     <label className={`art-switch ${disabled ? "is-off" : ""}`} title={title}>
-      <button type="button" role="switch" aria-checked={on} disabled={disabled} className={on ? "is-on" : ""} onClick={() => onChange?.(!on)}>
+      <button type="button" role="switch" aria-checked={on} disabled={disabled} title={disabled ? title : undefined} className={on ? "is-on" : ""} onClick={() => onChange?.(!on)}>
         <i />
       </button>
       <span>{label}</span>

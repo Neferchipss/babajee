@@ -9,7 +9,7 @@ import { plainError } from "@/lib/plain-error";
 import { ArEmpty, ArGrid, ArScreen, ArSection, ArSwitch, ArToolbar, stdMenu, Tick, useArKeys, type ArCol } from "./aronium-kit";
 import { ArField, ArHelp, ArInfo, ArPanel } from "./aronium-help";
 import { ArConfirm, ArSubTabs } from "./aronium-d-kit";
-import { Failed } from "../kit";
+import { confirmLeave, Failed, useTabbedForms } from "../kit";
 
 // Storefront • Pages, blog and FAQs, as Aronium lists: Pages | Blog | FAQs |
 // Search listings as tabs under the toolbar, each its own grid. A page or a
@@ -32,7 +32,10 @@ export default function AroniumPages() {
   // the tab is in the address (?tab=faqs), so the menu and links can open it
   const asked = useSearchParams().get("tab");
   const [tab, setTabState] = useState<Tab>(() => tabOf(asked));
+  useTabbedForms();
   const setTab = (t: Tab) => {
+    // another tab drops an open, changed panel: ask first
+    if (t !== tab && !confirmLeave()) return;
     setTabState(t);
     const u = new URLSearchParams(window.location.search);
     if (t === "page") u.delete("tab");
@@ -360,7 +363,7 @@ function Faqs({ sub, onHelp }: { sub: React.ReactNode; onHelp: () => void }) {
       refresh: () => void load(),
       has: !!f,
       extra: [
-        { label: f?.is_visible ? "Hide" : "Show", onClick: () => f && show(f, !f.is_visible), disabled: !f },
+        { label: f?.is_visible ? "Hide" : "Show", onClick: () => f && show(f, !f.is_visible), disabled: !f || (!f.is_visible && !f.answer.trim()), reason: f ? "Type an answer first: open the question" : undefined },
         { label: "Move up", onClick: () => move(k, -1), disabled: !f || k === 0 },
         { label: "Move down", onClick: () => move(k, 1), disabled: !f || k === rows.length - 1 },
       ],
@@ -377,7 +380,7 @@ function Faqs({ sub, onHelp }: { sub: React.ReactNode; onHelp: () => void }) {
           { icon: "del", label: "Delete", disabled: !picked, reason: "Pick a row in the list first", onClick: () => picked && void remove(picked) },
           { icon: "export", label: "Move up", disabled: !picked || i === 0, reason: !picked ? "Pick a row in the list first" : "Already first", onClick: () => move(i, -1) },
           { icon: "import", label: "Move down", disabled: !picked || i === rows.length - 1, reason: !picked ? "Pick a row in the list first" : "Already last", onClick: () => move(i, 1) },
-          { icon: "preview", label: picked?.is_visible ? "Hide" : "Show", disabled: !picked, reason: "Pick a row in the list first", onClick: () => picked && show(picked, !picked.is_visible) },
+          { icon: "preview", label: picked?.is_visible ? "Hide" : "Show", disabled: !picked || (!picked.is_visible && !picked.answer.trim()), reason: !picked ? "Pick a row in the list first" : "Type an answer first: open the question", onClick: () => picked && show(picked, !picked.is_visible) },
           { icon: "help", label: "Help", onClick: onHelp },
         ]}
       />
@@ -408,15 +411,18 @@ function Faqs({ sub, onHelp }: { sub: React.ReactNode; onHelp: () => void }) {
           className="ars-grid"
         />
       )}
-      {edit && <FaqPanel key={edit.id || "new"} f={edit} topics={topics} onDirty={(v) => (editDirty.current = v)} onClose={() => ((editDirty.current = false), setEdit(null))} onSaved={load} />}
+      {edit && <FaqPanel key={edit.id || "new"} f={edit} topics={topics} onDirty={(v) => (editDirty.current = v)} onShow={(on) => show(edit, on)} onClose={() => ((editDirty.current = false), setEdit(null))} onSaved={load} />}
     </>
   );
 }
 
-function FaqPanel({ f, topics, onDirty, onClose, onSaved }: { f: Faq; topics: string[]; onDirty: (dirty: boolean) => void; onClose: () => void; onSaved: () => Promise<unknown> }) {
+function FaqPanel({ f, topics, onDirty, onShow, onClose, onSaved }: { f: Faq; topics: string[]; onDirty: (dirty: boolean) => void; onShow: (on: boolean) => Promise<void>; onClose: () => void; onSaved: () => Promise<unknown> }) {
   const fresh = !f.id;
   const [d, setD] = useState(f);
-  const dirty = fresh ? !!(d.question.trim() || d.answer.trim()) : d.topic !== f.topic || d.question !== f.question || d.answer !== f.answer || d.is_visible !== f.is_visible;
+  // Shown saves at once on a saved question (with Undo), as on banners and menu links
+  const dirty = fresh ? !!(d.question.trim() || d.answer.trim()) : d.topic !== f.topic || d.question !== f.question || d.answer !== f.answer;
+  // a question on the FAQ page needs an answer
+  const noAnswer = d.is_visible && !d.answer.trim();
   useEffect(() => {
     onDirty(dirty);
   }, [dirty, onDirty]);
@@ -428,7 +434,7 @@ function FaqPanel({ f, topics, onDirty, onClose, onSaved }: { f: Faq; topics: st
         await saveRow("faqs", { ...row, question: d.question.trim() });
         toast(d.is_visible ? "Question added and shown on the FAQ page" : "Question saved, hidden until you show it");
       } else {
-        await saveRow("faqs", d);
+        await saveRow("faqs", { id: d.id, topic: d.topic, question: d.question, answer: d.answer });
         toast("Saved");
       }
       await onSaved();
@@ -442,8 +448,8 @@ function FaqPanel({ f, topics, onDirty, onClose, onSaved }: { f: Faq; topics: st
       open
       title={fresh ? "New question" : f.question}
       width="mid"
-      canSave={dirty && !!d.question.trim()}
-      saveReason={!d.question.trim() ? "Type the question first" : "Nothing changed yet"}
+      canSave={dirty && !!d.question.trim() && !noAnswer}
+      saveReason={!d.question.trim() ? "Type the question first" : noAnswer && dirty ? (fresh ? "Type the answer first, or switch Shown off to save it hidden" : "A shown question needs an answer") : "Nothing changed yet"}
       saveLabel={fresh ? (d.is_visible ? "Save and show" : "Save hidden") : "Save"}
       onSave={save}
       onClose={onClose}
@@ -464,7 +470,16 @@ function FaqPanel({ f, topics, onDirty, onClose, onSaved }: { f: Faq; topics: st
         <textarea className="adm-input" rows={6} maxLength={4000} value={d.answer} onChange={(e) => setD({ ...d, answer: e.target.value })} />
       </ArField>
       <div className="ara-toggles">
-        <ArSwitch on={d.is_visible} label={d.is_visible ? "Shown on the FAQ page" : "Hidden from the FAQ page"} onChange={(on) => setD({ ...d, is_visible: on })} />
+        <ArSwitch
+          on={d.is_visible}
+          label={d.is_visible ? "Shown on the FAQ page" : "Hidden from the FAQ page"}
+          disabled={!fresh && !d.is_visible && !f.answer.trim()}
+          title={!fresh && !d.is_visible && !f.answer.trim() ? "Type and save an answer first" : undefined}
+          onChange={(on) => {
+            setD((x) => ({ ...x, is_visible: on }));
+            if (!fresh) void onShow(on);
+          }}
+        />
       </div>
     </ArPanel>
   );

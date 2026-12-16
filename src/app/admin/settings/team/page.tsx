@@ -219,7 +219,7 @@ function TeamPageOriginal() {
                 </option>
               ))}
             </select>
-            <button className="adm-btn pri" disabled={busy || !email.trim()}>
+            <button className="adm-btn pri" disabled={busy || !email.trim()} title={!email.trim() ? "Type their email first" : undefined}>
               Add
             </button>
           </div>

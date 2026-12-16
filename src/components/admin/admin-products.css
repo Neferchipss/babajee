@@ -2833,3 +2833,65 @@ select.ape-line-input {
 .ape-full { margin-left: auto; text-decoration: none; }
 .ape .prd-stocklist { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .ape .prd-stocklist li { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--adm-line); }
+
+/* going from one option to two: both names at once */
+.ape-naming {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ape-naming b {
+  flex-basis: 100%;
+  font-size: 0.85rem;
+}
+.ape-naming .adm-input {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.ape-naming .ape-chip {
+  margin: 0;
+  min-height: 36px;
+}
+.ape-naming .ape-chip.is-pri {
+  background: var(--ap-good);
+  color: #111;
+  border-color: transparent;
+}
+.ape-naming .ape-chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.ape-naming small {
+  flex-basis: 100%;
+}
+
+/* a draft's card: Put on the shop, one click (as Aronium's row switch) */
+.apc-live {
+  justify-self: start;
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--ap-good);
+  background: transparent;
+  color: var(--ap-good);
+  font: 600 0.8rem/1 inherit;
+  font-family: inherit;
+  cursor: pointer;
+}
+.apc-live:hover {
+  background: var(--ap-good);
+  color: #111;
+}
+.apc-live:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+/* contrast (round 3 check): the no-photo letter, the draft tag and the
+   one-click Put on the shop button all read at 4.5:1 or better (3:1 for the
+   big letter) */
+.apc-initial { color: #7a6243; }
+.apc-status { background: #d9dbdf; }
+.apc-live { color: #0b6b48; border-color: #0b6b48; }
+.apc-live:hover { background: #0b6b48; color: #fff; }

@@ -6,8 +6,9 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import CustomerActivity from "@/components/admin/CustomerActivity";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { money, StatusPill, when } from "@/components/admin/ui";
+import { Confirm, useLeaveGuard } from "@/components/admin/kit";
 import { useAuth } from "@/lib/auth";
-import { customerAccount, customerDetail, customerSaved, errText, getCustomer, setCustomerTags, updateCustomer, type Customer, type CustomerAccount, type CustomerAddress, type CustomerNote, type CustomerSaved, type Order } from "@/lib/orders-db";
+import { customerAccount, customerDetail, customerSaved, errText, getCustomer, issueCreditNotes, issueInvoicesNamed, ordersWithCreditNotes, setCustomerTags, updateCustomer, type Customer, type CustomerAccount, type CustomerAddress, type CustomerNote, type CustomerSaved, type Order } from "@/lib/orders-db";
 import { deviceOf, loginEvents, type LoginEvent } from "@/lib/logins";
 import SupportHistory from "@/components/admin/SupportHistory";
 import { ageOf, dobLabel } from "@/lib/age";
@@ -15,7 +16,6 @@ import { useAdminStyle } from "@/lib/admin-style";
 import AroniumCustomerView from "@/components/admin/shells/AroniumCustomerView";
 import CustomerCredit from "@/components/admin/counter/CustomerCredit";
 import { AddressEditor, ContactEditor } from "@/components/admin/customer/contact";
-import { useLeaveGuard } from "@/components/admin/kit";
 
 // One customer: what they have spent, their orders, saved addresses and the
 // staff's private notes about them.
@@ -34,6 +34,11 @@ function CustomerViewOriginal() {
   const [saved, setSaved] = useState<CustomerSaved[]>([]);
   // their latest sign-ins and failed attempts (0040)
   const [logins, setLogins] = useState<LoginEvent[] | null>(null);
+  // orders that already have a credit note (only those get a Credit note link)
+  const [noted, setNoted] = useState<Set<string>>(new Set());
+  // issuing a tax document asks first, as on Invoices: it can't be undone
+  const [issuing, setIssuing] = useState<{ order: Order; doc: "invoice" | "cn" } | null>(null);
+  const [issueBusy, setIssueBusy] = useState(false);
 
   const load = useCallback(
     () =>
@@ -41,6 +46,8 @@ function CustomerViewOriginal() {
         .then(([one, detail]) => {
           setC(one);
           setD(detail);
+          const refunded = detail.orders.filter((o) => o.invoice_number && (o.order_refunds ?? []).length > 0).map((o) => o.id);
+          ordersWithCreditNotes(refunded).then(setNoted);
         })
         .catch((e) => setErr(errText(e))),
     [id],
@@ -167,23 +174,73 @@ function CustomerViewOriginal() {
                     </Link>
                     <span className="cus-order-end">
                       <StatusPill status={o.status} />
-                      {/* straight to the printable invoice (paid orders only; opening it issues the number) */}
-                      {o.paid_total != null && o.status !== "cancelled" && (
+                      {/* the printable invoice once it has a number; a paid order without one asks before issuing it */}
+                      {o.invoice_number ? (
                         <Link className="adm-link cus-doc" href={`/admin/orders/print?ids=${o.id}&doc=invoice`} target="_blank">
                           Invoice
                         </Link>
+                      ) : (
+                        o.paid_total != null &&
+                        o.status !== "cancelled" && (
+                          <button type="button" className="adm-link cus-doc" onClick={() => setIssuing({ order: o, doc: "invoice" })}>
+                            Issue invoice
+                          </button>
+                        )
                       )}
-                      {o.invoice_number && (o.order_refunds ?? []).length > 0 && (
-                        <Link className="adm-link cus-doc" href={`/admin/orders/print?ids=${o.id}&doc=cn`} target="_blank">
-                          Credit note
-                        </Link>
-                      )}
+                      {o.invoice_number &&
+                        (o.order_refunds ?? []).length > 0 &&
+                        (noted.has(o.id) ? (
+                          <Link className="adm-link cus-doc" href={`/admin/orders/print?ids=${o.id}&doc=cn`} target="_blank">
+                            Credit note
+                          </Link>
+                        ) : (
+                          <button type="button" className="adm-link cus-doc" onClick={() => setIssuing({ order: o, doc: "cn" })}>
+                            Issue credit note
+                          </button>
+                        ))}
                     </span>
                   </div>
                 ))}
               </div>
             )}
           </section>
+
+          <Confirm
+            open={!!issuing}
+            danger={false}
+            title={issuing?.doc === "cn" ? `Issue a credit note for ${issuing.order.order_number}, dated today?` : `Issue an invoice for ${issuing?.order.order_number ?? ""}, dated today?`}
+            body={
+              <p>
+                {issuing?.doc === "cn"
+                  ? "Credit notes are tax documents. It gets the next credit note number and today's date, can't be changed or deleted afterwards, and counts in this month's GST return."
+                  : "Invoices are tax documents. It gets the next invoice number and today's date, can't be changed or deleted afterwards, and counts in this month's GST return, not the month the order was placed."}
+              </p>
+            }
+            confirmLabel={issuing?.doc === "cn" ? "Issue credit note" : "Issue invoice"}
+            busy={issueBusy}
+            onConfirm={async () => {
+              if (!issuing) return;
+              const { order, doc } = issuing;
+              setIssueBusy(true);
+              try {
+                if (doc === "cn") {
+                  const notes = await issueCreditNotes([order.id]);
+                  if (!notes.some((n) => n.order_id === order.id)) throw new Error(`No credit note was issued for ${order.order_number}. Open the order to check its refund.`);
+                  toast(`Credit note issued for ${order.order_number}, dated today`, { link: { label: "Print it", href: `/admin/orders/print?ids=${order.id}&doc=cn` } });
+                } else {
+                  const { issued } = await issueInvoicesNamed([order.id]);
+                  if (!issued) throw new Error(`No invoice was issued for ${order.order_number}. Open the order to check it's paid and not cancelled.`);
+                  toast(`Invoice issued for ${order.order_number}, dated today`, { link: { label: "Print it", href: `/admin/orders/print?ids=${order.id}&doc=invoice` } });
+                }
+                setIssuing(null);
+                await load();
+              } catch (e) {
+                toastError(e);
+              }
+              setIssueBusy(false);
+            }}
+            onCancel={() => setIssuing(null)}
+          />
 
           <CustomerActivity id={id} orders={d?.orders ?? []} saved={saved} />
 
@@ -196,10 +253,14 @@ function CustomerViewOriginal() {
             <CustomerTags
               key={c.id + c.tags.join("|")}
               tags={c.tags}
-              onChange={(tags) =>
+              onChange={(tags, undo) =>
                 setCustomerTags(c.id, tags)
                   .then(load)
-                  .then(() => toast("Tags saved"))
+                  .then(() =>
+                    undo
+                      ? toast(`Tag "${undo.tag}" removed`, { undo: () => void setCustomerTags(c.id, undo.before).then(load).then(() => toast("Tag put back"), toastError) })
+                      : toast("Tags saved"),
+                  )
                   .catch((x) => (setErr(errText(x)), toastError(x)))
               }
             />
@@ -271,14 +332,16 @@ function CustomerViewOriginal() {
 }
 
 // Tags as chips: type and press Enter or a comma to add, × to take one off.
-function CustomerTags({ tags, onChange }: { tags: string[]; onChange: (tags: string[]) => void }) {
+function CustomerTags({ tags, onChange }: { tags: string[]; onChange: (tags: string[], undo?: { tag: string; before: string[] }) => void }) {
   const [list, setList] = useState(tags);
   const [draft, setDraft] = useState("");
   // Backspace in the empty box marks the last tag; a second Backspace removes it
   const [armed, setArmed] = useState(false);
   const commit = (next: string[]) => {
     setList(next);
-    onChange(next);
+    // one tag taken off: the notice offers Undo
+    const gone = list.filter((x) => !next.includes(x));
+    onChange(next, gone.length === 1 && next.length === list.length - 1 ? { tag: gone[0], before: list } : undefined);
   };
   function add(raw: string) {
     const fresh = raw

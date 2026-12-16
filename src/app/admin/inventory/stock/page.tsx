@@ -3,12 +3,12 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { Chips, Confirm, Empty, Failed, Loading, PageHead, Toggle } from "@/components/admin/kit";
+import { Chips, Empty, Failed, Loading, PageHead, Toggle } from "@/components/admin/kit";
 import BuyingPrice from "@/components/admin/stock/BuyingPrice";
 import CountAll from "@/components/admin/stock/CountAll";
 import ProductStock from "@/components/admin/stock/ProductStock";
 import { toast, toastError } from "@/components/admin/Toaster";
-import { Dialog } from "@/components/admin/ui";
+import { askDiscard, Dialog } from "@/components/admin/ui";
 import { adminApi, isAdminDemo } from "@/lib/admin-api";
 import type { AdminCategory, AdminProduct, AdminVariant } from "@/lib/admin-data";
 import { formatPrice } from "@/lib/currency";
@@ -16,7 +16,7 @@ import { errText, type Purchase } from "@/lib/orders-db";
 import "@/components/admin/admin-products.css";
 import "./stock.css";
 import AroniumStock from "@/components/admin/shells/AroniumStock";
-import { useAdminStyle } from "@/lib/admin-style";
+import { adminHref, useAdminStyle } from "@/lib/admin-style";
 
 // Inventory > Stock (UI redesign, stage 3): the one place stock and buying
 // prices change. Every option, its count (boxes shown as full boxes + loose
@@ -66,12 +66,15 @@ function Stock() {
   const [cat, setCat] = useState("");
   const [q, setQ] = useState("");
   const [busyId, setBusyId] = useState("");
-  const [stopping, setStopping] = useState<Row | null>(null);
+  // something typed in the add-stock form and not saved yet
+  const [typed, setTyped] = useState(false);
   const [pricing, setPricing] = useState<Row | null>(null);
   const focus = params.get("product") ?? "";
   const managing = products?.find((p) => p.id === params.get("manage")) ?? null;
-  // the option whose row was opened (boxes are added from it)
+  // the option whose row was opened (boxes are added from it), and a box size
+  // to start on (the row's "Add boxes")
   const opt = params.get("opt") ?? undefined;
+  const unit = params.get("unit") ?? undefined;
 
   const load = useCallback(async () => {
     try {
@@ -136,24 +139,33 @@ function Stock() {
   const value = counted.reduce((n, r) => n + Math.max(0, r.v.stock_qty) * (costs.get(r.v.id)?.purchase ?? 0), 0);
   const money = (n: number) => formatPrice(n, { paise: true });
   const demoQ = isAdminDemo() ? "&demo=1" : "";
-  const manage = (p: AdminProduct | null, v?: AdminVariant) =>
-    router.replace(p ? `/admin/inventory/stock?manage=${p.id}${v ? `&opt=${v.id}` : ""}${focus ? `&product=${focus}` : ""}${demoQ}` : `/admin/inventory/stock?${focus ? `product=${focus}` : ""}${demoQ}`, { scroll: false });
+  // the address keeps ?demo and ?look (a design preview stays one)
+  const manage = (p: AdminProduct | null, v?: AdminVariant, box?: AdminVariant) =>
+    router.replace(adminHref(p ? `/admin/inventory/stock?manage=${p.id}${v ? `&opt=${v.id}` : ""}${box ? `&unit=${box.id}` : ""}${focus ? `&product=${focus}` : ""}` : `/admin/inventory/stock${focus ? `?product=${focus}` : ""}`), { scroll: false });
+  // Done, or Escape (the Dialog asks first for Escape): typed work asks before it goes
+  const closeManage = () => {
+    if (!askDiscard(typed)) return;
+    setTyped(false);
+    manage(null);
+  };
 
   async function counting(r: Row, on: boolean, note = "") {
     setBusyId(r.v.id);
     try {
       const m = await import("@/lib/stock-in/db");
       await m.setCounting(r.v.id, on, note);
-      // put back with one click (the history keeps both lines)
-      toast(on ? `Counting ${r.p.name}${r.v.label !== "Default" ? ` · ${r.v.label}` : ""}` : "Stopped counting", { undo: () => void counting(r, !on, "Undone") });
+      // one click either way, put back with Undo (the history keeps both lines)
+      const who = `${r.p.name}${r.v.label !== "Default" ? ` · ${r.v.label}` : ""}`;
+      toast(on ? `Counting ${who}` : `Stopped counting ${who}. Its number is kept; checkout no longer limits sales to it.`, { undo: () => void counting(r, !on, "Undone") });
       await load();
     } catch (e) {
       toastError(errText(e));
     }
     setBusyId("");
-    setStopping(null);
   }
 
+  // the biggest box an option comes in (its row's "Add boxes")
+  const bigBox = (r: Row) => [...r.boxes].sort((a, b) => b.pack_of - a.pack_of)[0] ?? null;
   // full boxes and loose pieces, for an option that comes in boxes
   const asBoxes = (r: Row) => {
     const sizes = [...new Set(r.boxes.map((b) => b.pack_of))].sort((a, b) => b - a);
@@ -206,7 +218,7 @@ function Stock() {
           {focus && (
             <p className="inv-focus">
               Showing one product.{" "}
-              <button type="button" className="prd-linkbtn" onClick={() => router.replace(`/admin/inventory/stock${demoQ ? "?demo=1" : ""}`)}>
+              <button type="button" className="prd-linkbtn" onClick={() => router.replace(adminHref("/admin/inventory/stock"))}>
                 Show all
               </button>
             </p>
@@ -282,13 +294,18 @@ function Stock() {
                           {buy != null ? money(buy) : <span className="adm-muted">Not set</span>}
                         </td>
                         <td>
-                          <Toggle on={r.v.track_stock} label={r.v.track_stock ? "Counted" : "Off"} disabled={busyId === r.v.id} onChange={(on) => (on ? void counting(r, true) : setStopping(r))} />
+                          <Toggle on={r.v.track_stock} label={r.v.track_stock ? "Counted" : "Off"} disabled={busyId === r.v.id} onChange={(on) => void counting(r, on)} />
                         </td>
                         <td>
                           <span className="inv-actions">
                             <button type="button" className="adm-btn" onClick={() => manage(r.p, r.v)}>
                               Add or adjust
                             </button>
+                            {bigBox(r) && (
+                              <button type="button" className="adm-btn" title={`Add stock in boxes of ${bigBox(r)!.pack_of}`} onClick={() => manage(r.p, r.v, bigBox(r)!)}>
+                                Add boxes
+                              </button>
+                            )}
                             <button type="button" className="adm-btn" onClick={() => setPricing(r)}>
                               {buy != null ? "Buying price" : "Set buying price"}
                             </button>
@@ -304,16 +321,16 @@ function Stock() {
         </>
       )}
 
-      <Dialog open={!!managing} onClose={() => manage(null)} wide>
+      <Dialog open={!!managing} onClose={() => (setTyped(false), manage(null))} wide dirty={typed}>
         {managing && (
           <div className="inv-manage">
             <div className="prd-card-head">
               <h2>{managing.name}</h2>
-              <button type="button" className="adm-btn" onClick={() => manage(null)}>
+              <button type="button" className="adm-btn" onClick={closeManage}>
                 Done
               </button>
             </div>
-            <ProductStock key={`${managing.id}-${opt ?? ""}`} product={managing} focus={opt} rules={{ rate: managing.gst_rate ?? shopRate }} onChanged={() => void load()} />
+            <ProductStock key={`${managing.id}-${opt ?? ""}-${unit ?? ""}`} product={managing} focus={opt} unit={unit} rules={{ rate: managing.gst_rate ?? shopRate }} onChanged={() => void load()} onDirty={setTyped} />
           </div>
         )}
       </Dialog>
@@ -328,15 +345,6 @@ function Stock() {
           await load();
           toast("Buying price saved");
         }}
-      />
-      <Confirm
-        open={!!stopping}
-        title={`Stop counting ${stopping?.p.name ?? ""}${stopping && stopping.v.label !== "Default" ? ` · ${stopping.v.label}` : ""}?`}
-        body="Its number is kept, but checkout stops limiting sales to it and it leaves the low-stock alerts. You can switch counting back on any time."
-        confirmLabel="Stop counting"
-        danger={false}
-        onConfirm={() => stopping && void counting(stopping, false)}
-        onCancel={() => setStopping(null)}
       />
     </div>
   );

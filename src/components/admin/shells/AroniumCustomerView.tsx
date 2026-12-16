@@ -3,7 +3,7 @@
 import CustomerCredit from "@/components/admin/counter/CustomerCredit";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AddressEditor, ContactEditor } from "@/components/admin/customer/contact";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { askDiscard, money, when } from "@/components/admin/ui";
@@ -70,9 +70,20 @@ export default function AroniumCustomerView() {
   }, [id]);
 
   const gstOk = !acct || acct.gstin === "" || GSTIN_RE.test(acct.gstin);
-  const dirty = !!acct && JSON.stringify(acct) !== was;
-  // leaving with the account changed but not saved asks first
-  useLeaveGuard(dirty);
+  const acctDirty = !!acct && JSON.stringify(acct) !== was;
+  // a phone or email typed under Contact: the toolbar Save saves it too
+  const [contactDirty, setContactDirty] = useState(false);
+  const contactSave = useRef<(() => Promise<void>) | null>(null);
+  const registerContact = useCallback((f: (() => Promise<void>) | null) => {
+    contactSave.current = f;
+  }, []);
+  const dirty = acctDirty || contactDirty;
+  // leaving with the account changed but not saved asks first (Contact guards its own typing)
+  useLeaveGuard(acctDirty);
+  async function saveAll() {
+    if (acctDirty) await saveAccount();
+    if (contactDirty && contactSave.current) await contactSave.current();
+  }
   async function saveAccount() {
     if (!acct || !gstOk) return;
     try {
@@ -86,6 +97,7 @@ export default function AroniumCustomerView() {
     }
   }
   const saveWhy = !gstOk ? "Fix the GSTIN first" : !dirty ? "Nothing changed yet" : undefined;
+  const acctWhy = !gstOk ? "Fix the GSTIN first" : !acctDirty ? "Nothing changed in the account yet" : undefined;
   useArKeys({ refresh: () => void load() });
 
   if (c === undefined) return <p className="arc-note arc-pane">{err || "Loading."}</p>;
@@ -157,7 +169,7 @@ export default function AroniumCustomerView() {
       <ArToolbar
         tools={[
           { icon: "refresh", label: "Refresh", onClick: () => void load() },
-          { icon: "save", label: "Save", disabled: !!saveWhy, onClick: saveAccount, title: saveWhy },
+          { icon: "save", label: "Save", disabled: !!saveWhy, onClick: () => void saveAll(), title: saveWhy ?? (acctDirty && contactDirty ? "Saves the account and the contact" : contactDirty ? "Saves the phone and email" : "Saves the account") },
           { icon: "add", label: "New order", href: `/admin/orders/new?customer=${c.id}` },
           !!c.phone && { icon: "info", label: "Call", onClick: () => go(`tel:${c.phone.replace(/\s/g, "")}`) },
           !!wa && { icon: "open", label: "WhatsApp", onClick: () => go(`https://wa.me/${wa}`) },
@@ -216,92 +228,95 @@ export default function AroniumCustomerView() {
         ))}
       </div>
 
-      {tab === "general" && (
-        <div className="arc-pane">
-          <ArSection title="General info" />
-          {acct ? (
-            <div className="arc-form">
+      {/* General stays mounted while another tab shows, so typing there is kept */}
+      <div className="arc-pane" hidden={tab !== "general"}>
+        <ArSection title="General info" />
+        {acct ? (
+          <div className="arc-form">
+            <label>
+              <span>First name</span>
+              <input className="adm-input" value={acct.first_name} onChange={(e) => set({ first_name: e.target.value })} />
+            </label>
+            <label>
+              <span>Last name</span>
+              <input className="adm-input" value={acct.last_name} onChange={(e) => set({ last_name: e.target.value })} />
+            </label>
+            <label>
+              <span>Gender</span>
+              <select className="adm-input is-mid" value={acct.gender} onChange={(e) => set({ gender: e.target.value as CustomerAccount["gender"] })}>
+                <option value="">Not said</option>
+                <option value="female">Female</option>
+                <option value="male">Male</option>
+                <option value="other">Other</option>
+              </select>
+            </label>
+            <label>
+              <span>Buying as</span>
+              <select className="adm-input is-mid" value={acct.customer_type} onChange={(e) => set({ customer_type: e.target.value as CustomerAccount["customer_type"] })}>
+                <option value="individual">Individual</option>
+                <option value="business">Business</option>
+              </select>
+            </label>
+            <label>
+              <span>Tax number (GSTIN)</span>
+              <input className="adm-input is-mid" value={acct.gstin} maxLength={15} aria-invalid={!gstOk} placeholder="For a GST invoice" onChange={(e) => set({ gstin: e.target.value.toUpperCase().replace(/\s/g, "") })} />
+            </label>
+            {!gstOk && <small>A GSTIN is 15 characters, like 27ABCDE1234F1Z5.</small>}
+            {(acct.customer_type === "business" || acct.gstin) && (
               <label>
-                <span>First name</span>
-                <input className="adm-input" value={acct.first_name} onChange={(e) => set({ first_name: e.target.value })} />
+                <span>Business name</span>
+                <input className="adm-input" value={acct.business_name} placeholder="Optional" onChange={(e) => set({ business_name: e.target.value })} />
               </label>
+            )}
+            <label>
+              <span>Status</span>
+              <select className="adm-input is-mid" value={acct.status} onChange={(e) => set({ status: e.target.value as CustomerAccount["status"] })}>
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+                <option value="blocked">Blocked: can&apos;t order</option>
+              </select>
+            </label>
+            {acct.status !== "active" && (
               <label>
-                <span>Last name</span>
-                <input className="adm-input" value={acct.last_name} onChange={(e) => set({ last_name: e.target.value })} />
+                <span>Why (staff only)</span>
+                <input className="adm-input" value={acct.status_note} maxLength={300} onChange={(e) => set({ status_note: e.target.value })} />
               </label>
-              <label>
-                <span>Gender</span>
-                <select className="adm-input is-mid" value={acct.gender} onChange={(e) => set({ gender: e.target.value as CustomerAccount["gender"] })}>
-                  <option value="">Not said</option>
-                  <option value="female">Female</option>
-                  <option value="male">Male</option>
-                  <option value="other">Other</option>
-                </select>
-              </label>
-              <label>
-                <span>Buying as</span>
-                <select className="adm-input is-mid" value={acct.customer_type} onChange={(e) => set({ customer_type: e.target.value as CustomerAccount["customer_type"] })}>
-                  <option value="individual">Individual</option>
-                  <option value="business">Business</option>
-                </select>
-              </label>
-              <label>
-                <span>Tax number (GSTIN)</span>
-                <input className="adm-input is-mid" value={acct.gstin} maxLength={15} aria-invalid={!gstOk} placeholder="For a GST invoice" onChange={(e) => set({ gstin: e.target.value.toUpperCase().replace(/\s/g, "") })} />
-              </label>
-              {!gstOk && <small>A GSTIN is 15 characters, like 27ABCDE1234F1Z5.</small>}
-              {(acct.customer_type === "business" || acct.gstin) && (
-                <label>
-                  <span>Business name</span>
-                  <input className="adm-input" value={acct.business_name} placeholder="Optional" onChange={(e) => set({ business_name: e.target.value })} />
-                </label>
-              )}
-              <label>
-                <span>Status</span>
-                <select className="adm-input is-mid" value={acct.status} onChange={(e) => set({ status: e.target.value as CustomerAccount["status"] })}>
-                  <option value="active">Active</option>
-                  <option value="inactive">Inactive</option>
-                  <option value="blocked">Blocked: can&apos;t order</option>
-                </select>
-              </label>
-              {acct.status !== "active" && (
-                <label>
-                  <span>Why (staff only)</span>
-                  <input className="adm-input" value={acct.status_note} maxLength={300} onChange={(e) => set({ status_note: e.target.value })} />
-                </label>
-              )}
-              {acct.status === "blocked" && <small>Blocked: they can&apos;t order for themselves; the shop still can, from New order.</small>}
-              <div className="arc-row">
-                <span />
-                <span>
-                  <button type="button" className="arc-btn is-pri" disabled={!!saveWhy} title={saveWhy} onClick={saveAccount}>
-                    ✓ Save
-                  </button>
-                  {dirty && <span className="arc-note"> Not saved yet</span>}
-                </span>
-              </div>
+            )}
+            {acct.status === "blocked" && <small>Blocked: they can&apos;t order for themselves; the shop still can, from New order.</small>}
+            <div className="arc-row">
+              <span />
+              <span>
+                <button type="button" className="arc-btn is-pri" disabled={!!acctWhy} title={acctWhy} onClick={saveAccount}>
+                  ✓ Save
+                </button>
+                {acctDirty && <span className="arc-note"> Not saved yet</span>}
+              </span>
             </div>
-          ) : (
-            <p className="arc-note">The account&apos;s names and status show here once the database has them.</p>
-          )}
-          <ArSection title="Tags" />
-          <ArTags
-            key={c.id + c.tags.join("|")}
-            tags={c.tags}
-            onChange={(tags) =>
-              setCustomerTags(c.id, tags)
-                .then(load)
-                .then(() => toast("Tags saved"))
-                .catch((x) => (setErr(errText(x)), toastError(x)))
-            }
-          />
-          <p className="arc-note">For grouping customers: wholesale, regular, café owner. Only staff see them.</p>
-          <ArSection title="Contact" />
-          <ContactEditor key={c.phone + c.email} c={c} aronium onSaved={load} />
-          <ArSection title="Addresses" n={d?.addresses.length ?? 0} />
-          <AddressEditor c={c} addresses={d?.addresses ?? []} aronium onChanged={load} />
-        </div>
-      )}
+          </div>
+        ) : (
+          <p className="arc-note">The account&apos;s names and status show here once the database has them.</p>
+        )}
+        <ArSection title="Tags" />
+        <ArTags
+          key={c.id + c.tags.join("|")}
+          tags={c.tags}
+          onChange={(tags, undo) =>
+            setCustomerTags(c.id, tags)
+              .then(load)
+              .then(() =>
+                undo
+                  ? toast(`Tag "${undo.tag}" removed`, { undo: () => void setCustomerTags(c.id, undo.before).then(load).then(() => toast("Tag put back"), toastError) })
+                  : toast("Tags saved"),
+              )
+              .catch((x) => (setErr(errText(x)), toastError(x)))
+          }
+        />
+        <p className="arc-note">For grouping customers: wholesale, regular, café owner. Only staff see them.</p>
+        <ArSection title="Contact" />
+        <ContactEditor key={c.phone + c.email} c={c} aronium onSaved={load} onDirty={setContactDirty} register={registerContact} />
+        <ArSection title="Addresses" n={d?.addresses.length ?? 0} />
+        <AddressEditor c={c} addresses={d?.addresses ?? []} aronium onChanged={load} />
+      </div>
 
       {tab === "orders" &&
         (orders.length ? (
@@ -360,7 +375,7 @@ export default function AroniumCustomerView() {
       </ArHelp>
       {dirty && (
         <div className="arc-pane">
-          <ArInfo>Account changed: press Save to keep it.</ArInfo>
+          <ArInfo>{acctDirty && contactDirty ? "Account and contact changed" : contactDirty ? "Phone or email changed" : "Account changed"}: press Save to keep it.</ArInfo>
         </div>
       )}
     </ArScreen>
@@ -369,14 +384,16 @@ export default function AroniumCustomerView() {
 
 // Tags as Aronium's inline add row: type and press Enter (or a comma) or +
 // Add, × to take one off
-function ArTags({ tags, onChange }: { tags: string[]; onChange: (tags: string[]) => void }) {
+function ArTags({ tags, onChange }: { tags: string[]; onChange: (tags: string[], undo?: { tag: string; before: string[] }) => void }) {
   const [list, setList] = useState(tags);
   const [draft, setDraft] = useState("");
   // Backspace in the empty box marks the last tag; a second Backspace removes it
   const [armed, setArmed] = useState(false);
   const commit = (next: string[]) => {
     setList(next);
-    onChange(next);
+    // one tag taken off: the notice offers Undo
+    const gone = list.filter((x) => !next.includes(x));
+    onChange(next, gone.length === 1 && next.length === list.length - 1 ? { tag: gone[0], before: list } : undefined);
   };
   function add(raw: string) {
     const fresh = raw

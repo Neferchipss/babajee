@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { Dialog, money } from "@/components/admin/ui";
@@ -43,7 +44,25 @@ export default function AroniumPromotions() {
   const [editing, setEditing] = useState<{ start: Row[] } | null>(null);
   const [del, setDel] = useState<Row | null>(null);
   const [help, setHelp] = useState(false);
-  const [selling, setSelling] = useState(false);
+  // ?sale=1 (the menu's "% off sale") opens the sale panel straight away
+  const router = useRouter();
+  const params = useSearchParams();
+  const want = params.get("sale") === "1";
+  const [selling, setSellingState] = useState(want);
+  const [wanted, setWanted] = useState(want);
+  if (want !== wanted) {
+    setWanted(want);
+    if (want) setSellingState(true);
+  }
+  const setSelling = (on: boolean) => {
+    setSellingState(on);
+    // closing drops ?sale=1, so the menu entry opens the panel again next time
+    if (!on && want) {
+      const rest = new URLSearchParams(params.toString());
+      rest.delete("sale");
+      router.replace(`/admin/promotions${rest.size ? `?${rest}` : ""}`);
+    }
+  };
   const [toolDirty, setToolDirty] = useState(false);
   const [sales, setSales] = useState<Map<string, SaleBefore> | null>(null);
   const [endAll, setEndAll] = useState(false);
@@ -97,9 +116,11 @@ export default function AroniumPromotions() {
         done += got.done;
         failed.push(...got.failed);
       }
+      const cleared: Row[] = [];
       for (const r of mrp) {
         try {
           await api.upsertVariant(r.p.id, { id: r.v.id, compare_at: null });
+          cleared.push(r);
           done++;
         } catch {
           failed.push(label(r));
@@ -108,8 +129,15 @@ export default function AroniumPromotions() {
       await load();
       const one = list.length === 1 && done === 1 ? list[0] : null;
       const head = one ? (tool(one) && !keep ? `${label(one)}: sale ended, back to ${money(backTo(one))}` : `${label(one)}: offer ended, still ${money(one.v.price)}`) : `Ended on ${done} of ${list.length} item${list.length === 1 ? "" : "s"}`;
+      // an MRP taken off can be put back while the notice shows
+      const undo = cleared.length
+        ? () =>
+            void Promise.all(cleared.map((r) => api.upsertVariant(r.p.id, { id: r.v.id, compare_at: r.v.compare_at })))
+              .then(load)
+              .then(() => toast(cleared.length === 1 ? `${label(cleared[0])}: MRP shown again` : `MRP shown again on ${cleared.length} items`), toastError)
+        : undefined;
       if (failed.length) toastError(new Error(batchSaid(head, failed, "try them again")));
-      else toast(head);
+      else toast(head, { undo });
     } catch (e) {
       toastError(e);
     }

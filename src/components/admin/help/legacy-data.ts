@@ -143,7 +143,7 @@ export const LEGACY: LChapter[] = [
               ["Ticket (left)", "Tap a line to select it. **✕ Delete**, **Quantity** (or + and −). **Void order** (tap twice), **Lock**, **Repeat round** (the last sale's items again)."],
               ["Customer", "Put the sale on a customer's account, or just a name and phone; a business buyer's **GSTIN** for a B2B invoice; a note."],
               ["Discount · Price", "A percent or an amount off the selected item or the whole sale, or a different price, as far as Settings › Counter (till) allows."],
-              ["F9 Save sale", "Park the ticket; resume it from ≡ › **View open sales**."],
+              ["F9 Park sale", "Park the ticket; resume it from ≡ › **View open sales**."],
               ["F10 Payment", "Pick how they paid; for cash, the note they hand you, and the till shows the change. Split between ways by adding another payment. Only cash can be paid over the total."],
               ["Quick ways to pay", "The first three ways to pay have their own buttons (**F12** is cash): paid in full that way, done at once."],
               ["≡ menu", "Management, **View sales history** (reprint the receipt or invoice, refund, open), **View open sales**, **Reprint last receipt**, **Credit payments**, **Split order**, **Cash in / out**, **End of day**, **Till settings**, **Lock**."],
@@ -587,7 +587,7 @@ export const LEGACY: LChapter[] = [
         title: "Store settings",
         lead: "Pick a topic, change what you need, then **Save** at the bottom. Each topic saves on its own.",
         paths: ["/admin/settings"],
-        blocks: [{ controls: [["Business details", "Printed on every invoice: shop name, legal name, GSTIN, address."], ["Payments and bank", "How customers can pay, and the bank and UPI details."], ["Delivery and couriers", "Shipping charges, couriers and delivery problems, all saved by one **Save**. Menu › Settings › Shipping opens it."], ["GST", "Prices include GST or not, the default slab, cess."], ["Orders, returns and carts", "When unpaid orders cancel, the return window, carts."], ["Low stock", "When an option counts as low."], ["Data export", "Download the shop's data."]] }, { tip: "**Unsaved changes** shows until you Save or **Discard**; leaving the page first asks. A mistake shows by the field and by Save; a mistyped IFSC or UPI doesn't hold back the rest of Payments and bank." }],
+        blocks: [{ controls: [["Business details", "Printed on every invoice: shop name, legal name, GSTIN, address."], ["Payments and bank", "How customers can pay, and the bank and UPI details."], ["Shipping and couriers", "Shipping charges, couriers and delivery problems, all saved by one **Save**. Menu › Settings › Shipping opens it."], ["GST", "Prices include GST or not, the default slab, cess."], ["Orders, returns and carts", "When unpaid orders cancel, the return window, carts."], ["Low stock", "When an option counts as low."], ["Data export", "Download the shop's data."]] }, { tip: "**Unsaved changes** shows until you Save or **Discard**; leaving the page first asks. A mistake shows by the field and by Save; a mistyped IFSC or UPI doesn't hold back the rest of Payments and bank." }],
       },
       {
         id: "l-team",
@@ -622,7 +622,7 @@ export const LEGACY: LChapter[] = [
         lead: "A customer walks in, picks something up and pays.",
         blocks: [
           { steps: ["Open **Orders › Counter sale (till)**. If the cash drawer is closed, open it first.", "Scan each item's barcode, or tap its group and then the product.", "For a discount, select the line (or none, for the whole sale) and press **Discount**.", "Press **F10 Payment**, pick how they paid and, for cash, the note they hand you: the till shows the change. Or press the way's own button (**F12** for cash) when they pay the exact amount.", "Press **Done**. Print the receipt, or the A4 **GST invoice** if they want one."] },
-          { tip: "Busy counter? **F9 Save sale** parks the ticket while you serve the next person." },
+          { tip: "Busy counter? **F9 Park sale** puts the ticket aside while you serve the next person." },
         ],
       },
       {

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
+import { useLeaveGuard } from "@/components/admin/kit";
 import { toast, toastError } from "@/components/admin/Toaster";
 import type { AdminCategory, AdminProduct } from "@/lib/admin-data";
 import { adminApi } from "@/lib/admin-api";
@@ -186,6 +187,8 @@ export default function AroniumGstHsn() {
 function HsnCell({ p, onSave }: { p: AdminProduct; onSave: (hsn: string) => void }) {
   const [hsn, setHsn] = useState(p.hsn);
   const bad = hsn !== "" && !HSN_OK.test(hsn);
+  // a code that can't be saved yet: leaving the page asks first
+  useLeaveGuard(bad);
   return (
     <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
     <input

@@ -8,20 +8,38 @@ export async function listOrders(): Promise<Order[]> {
   if (error) throw error;
   return (data ?? []).map(toOrder);
 }
-// the list holds the newest 1000; this finds any order, however old, by its
-// number, the customer's name, phone or email, or its invoice number
+// the list holds the newest 1000; this finds any order, however old, by the
+// same rule as the list's own search (orderMatches): its number, the
+// customer's name, email or city, its invoice number, or 3+ digits of the phone
 export const LIST_CAP = 1000;
+export const PHONE_DIGITS = 3;
+// The one search rule, for the loaded list and the database alike
+export function orderMatches(o: Pick<Order, "order_number" | "contact_name" | "contact_phone" | "contact_email" | "invoice_number" | "address_city">, q: string): boolean {
+  const s = q.trim().toLowerCase();
+  if (!s) return true;
+  const digits = s.replace(/\D/g, "");
+  return (
+    o.order_number.toLowerCase().includes(s) ||
+    o.contact_name.toLowerCase().includes(s) ||
+    (digits.length >= PHONE_DIGITS && (o.contact_phone ?? "").replace(/\D/g, "").includes(digits)) ||
+    (o.contact_email ?? "").toLowerCase().includes(s) ||
+    (o.invoice_number ?? "").toLowerCase().includes(s) ||
+    (o.address_city ?? "").toLowerCase().includes(s)
+  );
+}
 export async function searchOrders(q: string): Promise<Order[]> {
   // PostgREST's or() splits on commas and brackets: keep them out of the words
   const w = q.trim().replace(/[,()*%\\]/g, " ").replace(/\s+/g, " ").trim();
   if (w.length < 2) return [];
   const like = `*${w}*`;
   const digits = w.replace(/\D/g, "");
-  const ors = [`order_number.ilike.${like}`, `contact_name.ilike.${like}`, `contact_email.ilike.${like}`, `invoice_number.ilike.${like}`];
-  if (digits.length >= 4) ors.push(`contact_phone.ilike.*${digits}*`);
+  const ors = [`order_number.ilike.${like}`, `contact_name.ilike.${like}`, `contact_email.ilike.${like}`, `invoice_number.ilike.${like}`, `address_city.ilike.${like}`];
+  // phone numbers are stored as typed (spaces, +91): the digits are matched
+  // loosely here and exactly by orderMatches below
+  if (digits.length >= PHONE_DIGITS) ors.push(`contact_phone.ilike.*${digits.split("").join("*")}*`);
   const { data, error } = await (await db()).from("orders").select(LIST).or(ors.join(",")).order("created_at", { ascending: false }).limit(200);
   if (error) throw error;
-  return (data ?? []).map(toOrder);
+  return (data ?? []).map(toOrder).filter((o) => orderMatches(o, w));
 }
 // add what the server found to the list already loaded, without doubles
 export function withFound(rows: Order[] | null, found: Order[]): Order[] | null {

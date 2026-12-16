@@ -984,3 +984,23 @@
   min-height: 30px;
   font-size: 13px;
 }
+
+/* Users: add someone by email in a line above the list */
+.aru-add {
+  align-items: center;
+  padding-top: 10px;
+  padding-bottom: 6px;
+}
+.aru-add .adm-input[type="email"] {
+  flex: 1 1 240px;
+  max-width: 420px;
+}
+.aru-add small {
+  flex: 1 0 100%;
+}
+
+/* an open report's own dates, above its pages: changed in place */
+.ars-rep-dates {
+  max-width: 420px;
+  margin: 6px 0;
+}

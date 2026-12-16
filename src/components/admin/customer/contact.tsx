@@ -1,12 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import AddressMap from "@/components/admin/AddressMap";
 import { toast } from "@/components/admin/Toaster";
 import { useLeaveGuard } from "@/components/admin/kit";
 import { askDiscard } from "@/components/admin/ui";
 import { STATES } from "@/lib/addresses";
-import { deleteCustomerAddress, errText, saveCustomerAddress, updateCustomerContact, type Customer, type CustomerAddress } from "@/lib/orders-db";
+import { customerShopAdded, deleteCustomerAddress, errText, saveCustomerAddress, updateCustomerContact, type Customer, type CustomerAddress } from "@/lib/orders-db";
 
 // A customer's phone, email and saved addresses, editable by the shop (0090),
 // in both designs: the same fields and rules, only the look differs
@@ -15,14 +15,40 @@ import { deleteCustomerAddress, errText, saveCustomerAddress, updateCustomerCont
 
 const btn = (aronium: boolean | undefined, pri = false) => (aronium ? `arc-btn${pri ? " is-pri" : ""}` : `adm-btn${pri ? " pri" : ""}`);
 
-export function ContactEditor({ c, aronium, onSaved }: { c: Customer; aronium?: boolean; onSaved: () => unknown }) {
+// onDirty and register let a page's own Save button (Aronium's toolbar) save
+// a typed phone or email too.
+export function ContactEditor({ c, aronium, onSaved, onDirty, register }: { c: Customer; aronium?: boolean; onSaved: () => unknown; onDirty?: (dirty: boolean) => void; register?: (save: (() => Promise<void>) | null) => void }) {
   const [phone, setPhone] = useState(c.phone);
   const [email, setEmail] = useState(c.email);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  // someone who signs in changes their own email; locked only once the database says so (0100)
+  const [shopAdded, setShopAdded] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    customerShopAdded(c.id).then((x) => {
+      if (live) setShopAdded(x);
+    });
+    return () => {
+      live = false;
+    };
+  }, [c.id]);
+  const emailLocked = shopAdded === false;
   const dirty = phone.trim() !== c.phone || email.trim().toLowerCase() !== c.email.toLowerCase();
   // leaving the page with a changed phone or email asks first
   useLeaveGuard(dirty && !busy);
+  useEffect(() => {
+    onDirty?.(dirty);
+  }, [dirty, onDirty]);
+  useEffect(() => {
+    register?.(dirty && !busy ? save : null);
+  });
+  useEffect(
+    () => () => {
+      register?.(null);
+    },
+    [register],
+  );
   async function save() {
     setBusy(true);
     setErr("");
@@ -53,7 +79,20 @@ export function ContactEditor({ c, aronium, onSaved }: { c: Customer; aronium?: 
   return (
     <div className={aronium ? "arc-form" : ""} style={aronium ? undefined : { display: "grid", gap: 8 }}>
       {row("Phone number", <input className="adm-input is-mid" type="tel" inputMode="tel" value={phone} placeholder="+91 98765 43210" onChange={(e) => setPhone(e.target.value)} />)}
-      {row("Email", <input className="adm-input is-mid" type="email" inputMode="email" value={email} placeholder="riya@example.com" onChange={(e) => setEmail(e.target.value)} />)}
+      {row(
+        "Email",
+        <input
+          className="adm-input is-mid"
+          type="email"
+          inputMode="email"
+          value={email}
+          readOnly={emailLocked}
+          aria-readonly={emailLocked}
+          title={emailLocked ? "They sign in with this email, so only they can change it, from their account" : undefined}
+          placeholder="riya@example.com"
+          onChange={(e) => setEmail(e.target.value)}
+        />,
+      )}
       {err && <p className="adm-err" style={{ margin: 0 }}>{err}</p>}
       <div className={aronium ? "arc-row" : "adm-actions"}>
         {aronium && <span />}
@@ -74,7 +113,11 @@ export function ContactEditor({ c, aronium, onSaved }: { c: Customer; aronium?: 
         </span>
       </div>
       <p className={aronium ? "arc-note" : "adm-muted adm-small"} style={{ margin: 0 }}>
-        An email can only be changed here for customers the shop added; someone who signs in changes theirs from their account.
+        {emailLocked
+          ? "They sign in with this email, so only they can change it, from their account. The phone number can be changed here."
+          : shopAdded
+            ? "The shop added this customer, so their email can be changed here."
+            : "An email can only be changed here for customers the shop added; someone who signs in changes theirs from their account."}
       </p>
     </div>
   );
@@ -97,6 +140,8 @@ export function AddressEditor({ c, addresses, aronium, onChanged }: { c: Custome
   const pinBad = !!draft && draft.pincode !== "" && !/^[1-9][0-9]{5}$/.test(draft.pincode);
   const empty = !!draft && ![draft.line1, draft.line2, draft.city, draft.state, draft.pincode].some((x) => x.trim());
   const why = empty ? "Type at least a street, area, city or pin code" : pinBad ? "A pin code is 6 digits, like 411001" : "";
+  // the default stays the default until another address is made default; a first address is always it
+  const lockWhy = !draft ? "" : draft.id && addresses.find((x) => x.id === draft.id)?.is_default ? "to change it, press Make default on another address" : !draft.id && !addresses.length ? "their first address is the default" : "";
 
   async function save() {
     if (!draft || why) return;
@@ -106,6 +151,18 @@ export function AddressEditor({ c, addresses, aronium, onChanged }: { c: Custome
       await saveCustomerAddress(c.id, draft);
       toast(draft.id ? "Address saved" : "Address added");
       setDraft(null);
+      await onChanged();
+    } catch (e) {
+      setErr(errText(e));
+    }
+    setBusy(false);
+  }
+  async function makeDefault(a: CustomerAddress) {
+    setBusy(true);
+    setErr("");
+    try {
+      await saveCustomerAddress(c.id, { ...a, is_default: true });
+      toast(`Default address changed to ${a.label}`);
       await onChanged();
     } catch (e) {
       setErr(errText(e));
@@ -166,11 +223,11 @@ export function AddressEditor({ c, addresses, aronium, onChanged }: { c: Custome
             {line(a) || "(no address typed)"}
           </span>
           <span style={{ display: "flex", gap: 10, marginTop: 4 }}>
-            <button type="button" className={aronium ? "arb-link" : "adm-link adm-small"} onClick={() => open({ id: a.id, label: a.label, recipient_name: a.recipient_name, phone: a.phone, line1: a.line1, line2: a.line2, city: a.city, state: a.state, pincode: a.pincode, is_default: a.is_default })}>
+            <button type="button" className={aronium ? "arb-link" : "adm-link adm-small"} onClick={() => draft?.id !== a.id && askDiscard(typed) && open({ id: a.id, label: a.label, recipient_name: a.recipient_name, phone: a.phone, line1: a.line1, line2: a.line2, city: a.city, state: a.state, pincode: a.pincode, is_default: a.is_default })}>
               Edit
             </button>
             {!a.is_default && (
-              <button type="button" className={aronium ? "arb-link" : "adm-link adm-small"} disabled={busy} onClick={() => void saveCustomerAddress(c.id, { ...a, is_default: true }).then(onChanged, (e) => setErr(errText(e)))}>
+              <button type="button" className={aronium ? "arb-link" : "adm-link adm-small"} disabled={busy} title={busy ? "Saving" : undefined} onClick={() => void makeDefault(a)}>
                 Make default
               </button>
             )}
@@ -241,8 +298,9 @@ export function AddressEditor({ c, addresses, aronium, onChanged }: { c: Custome
           )}
           {field("pincode", "Pin code", { placeholder: "411001", numeric: true })}
           {field("phone", "Phone on it")}
-          <label className={aronium ? "" : "adm-label"} style={{ display: "flex", gap: 6, alignItems: "center" }}>
-            <input type="checkbox" checked={draft.is_default} onChange={(e) => set({ is_default: e.target.checked })} /> Default address
+          <label className={aronium ? "" : "adm-label"} style={{ display: "flex", gap: 6, alignItems: "center" }} title={lockWhy || undefined}>
+            <input type="checkbox" checked={!!lockWhy || draft.is_default} disabled={!!lockWhy} title={lockWhy || undefined} onChange={(e) => set({ is_default: e.target.checked })} /> Default address
+            {lockWhy && <small className={aronium ? "arc-grey" : "adm-muted"}> · {lockWhy}</small>}
           </label>
           {why && <p className={aronium ? "arc-note" : "adm-muted adm-small"} style={{ margin: 0 }}>{why}.</p>}
           {err && <p className="adm-err" style={{ margin: 0 }}>{err}</p>}

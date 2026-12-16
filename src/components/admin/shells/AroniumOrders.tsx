@@ -12,7 +12,8 @@ import { RequestForm } from "@/components/admin/order/Request";
 import { bulkSummary, runEach, ShipForm, type BulkResult } from "@/components/admin/order/Ship";
 import { useAuth } from "@/lib/auth";
 import { STATUSES } from "@/lib/order-status";
-import { contactsFor, errText, getSettings, LIST_CAP, listOrders, updateOrder, withFound, type Order, type OrderContact } from "@/lib/orders-db";
+import { contactsFor, errText, getSettings, LIST_CAP, listOrders, orderMatches, updateOrder, withFound, type Order, type OrderContact } from "@/lib/orders-db";
+import { adminHref } from "@/lib/admin-style";
 import { ArSection, ArToolbar, menuOf, useArKeys, useArMenu, type ArMenuItem } from "./aronium-kit";
 import "./aronium-screens-a.css";
 
@@ -97,23 +98,24 @@ export default function AroniumOrders() {
   const kind = TABS.find((t) => t.id === type) ?? TABS[0];
   // the customer or number typed is also looked up in the database, so
   // orders older than the newest 1000 are found
-  const { found } = useServerSearch(number.trim() || customer.trim());
-  const all = useMemo(() => withFound(rows, found), [rows, found]);
+  // both boxes are looked up, by the same rule as the ordinary list's search
+  const byNumber = useServerSearch(number.trim()).found;
+  const byCustomer = useServerSearch(customer.trim()).found;
+  const all = useMemo(() => withFound(withFound(rows, byNumber), byCustomer), [rows, byNumber, byCustomer]);
   // a customer or number typed looks through every order, whatever the order
   // type; each match says where it sits
   const searching = !!(customer.trim() || number.trim());
   const shown = useMemo(() => {
     const p = product.trim().toLowerCase();
-    const c = customer.trim().toLowerCase();
-    const cd = c.replace(/\D/g, "");
+    const c = customer.trim();
     const n = number.trim().toLowerCase();
     return (all ?? []).filter((o) => {
       if (!searching && !kind.match(o)) return false;
       if (paid === "paid" && o.paid_total == null) return false;
       if (paid === "unpaid" && o.paid_total != null) return false;
       if (n && !o.order_number.toLowerCase().includes(n) && !(o.invoice_number ?? "").toLowerCase().includes(n)) return false;
-      // a phone number matches by its digits, however it was typed
-      if (c && ![o.contact_name, o.contact_email, o.address_city].some((x) => (x ?? "").toLowerCase().includes(c)) && !(cd.length >= 3 && o.contact_phone.replace(/\D/g, "").includes(cd))) return false;
+      // the one search rule (name, phone digits, email, city, number, invoice)
+      if (c && !orderMatches(o, c)) return false;
       if (p && !(o.order_items ?? []).some((i) => `${i.product_name} ${i.variant_label} ${i.sku ?? ""}`.toLowerCase().includes(p))) return false;
       const d = istDay(o.created_at);
       if (from && d < from) return false;
@@ -144,7 +146,7 @@ export default function AroniumOrders() {
   async function move(o: Order, s: Step) {
     if (s.to === "ship") return setShipping([o]);
     if (s.to === "open" && openRequest(o)) return setAnswering(o);
-    if (s.to === "open") return router.push(`/admin/orders/view?id=${o.id}`);
+    if (s.to === "open") return router.push(adminHref(`/admin/orders/view?id=${o.id}`));
     if (s.to === "paid") return setPaying(o);
     setBusy(true);
     try {
@@ -206,7 +208,7 @@ export default function AroniumOrders() {
 
   // right-click: on an order, what can be done to it; on the empty grid, the screen's own actions
   const ctx = useArMenu();
-  const openOrder = (o: Order) => router.push(`/admin/orders/view?id=${o.id}`);
+  const openOrder = (o: Order) => router.push(adminHref(`/admin/orders/view?id=${o.id}`));
   // Print and Save as PDF send the GST invoice straight to the print window;
   // Print preview shows it first, in Aronium's preview
   const [preview, setPreview] = useState<{ title: string; src: string } | null>(null);
@@ -219,7 +221,7 @@ export default function AroniumOrders() {
     const s = o ? stepFor(o) : undefined;
     const unpaid = !!o && o.status === "pending";
     return menuOf(
-      [{ label: "Add", key: "Ctrl+N", onClick: () => router.push("/admin/orders/new") }],
+      [{ label: "New order", key: "Ctrl+N", onClick: () => router.push(adminHref("/admin/orders/new")) }],
       [
         { label: "Edit", disabled: !o, onClick: () => o && openOrder(o) },
         { label: s?.label.replace("…", "") ?? "Next step", disabled: !o || !s || busy, onClick: () => o && s && move(o, s) },
@@ -249,23 +251,25 @@ export default function AroniumOrders() {
       [{ label: "Refresh", key: "F5", onClick: () => void load() }],
     );
   };
-  useArKeys({ add: () => router.push("/admin/orders/new"), refresh: () => void load(), edit: () => picked && openOrder(picked) });
+  useArKeys({ add: () => router.push(adminHref("/admin/orders/new")), refresh: () => void load(), edit: () => picked && openOrder(picked) });
 
   return (
     <div className="aro">
       {preview && <PreviewLayer title={preview.title} src={preview.src} onClose={() => setPreview(null)} />}
       <ArToolbar
         tools={[
-          { icon: "add", label: "Add", href: "/admin/orders/new", title: "New order" },
-          { icon: "open", label: "Open", disabled: !picked, onClick: () => picked && router.push(`/admin/orders/view?id=${picked.id}`) },
+          { icon: "add", label: "New order", href: adminHref("/admin/orders/new"), title: "New order" },
+          { icon: "open", label: "Open", disabled: !picked, reason: "Pick an order in the list first", onClick: () => picked && openOrder(picked) },
+          // a tab with a bulk step: Tick all is a button, so "tick all, then mark them" is the obvious way
+          ...(bulkTo && !allTicked && shown.length > 1 ? [{ icon: "paid", label: `Tick all ${shown.length}`, onClick: () => setTicked(new Set(shown.map((o) => o.id))), title: `Ticks every order here, then ${bulkTo === "shipped" ? "Ship" : `Mark … ${bulkTo}`} does them all` }] : []),
           bulkTo && ticked.size > 0
             ? { icon: ICON[bulkTo] ?? "paid", label: bulkTo === "shipped" ? `Ship ${ticked.size}` : `Mark ${ticked.size} ${bulkTo}`, disabled: busy, onClick: bulk }
-            : { icon: step ? (ICON[step.to] ?? "paid") : "paid", label: step?.label.replace("…", "") ?? "Next step", disabled: !picked || !step || busy, onClick: () => picked && step && move(picked, step) },
+            : { icon: step ? (ICON[step.to] ?? "paid") : "paid", label: step?.label.replace("…", "") ?? "Next step", disabled: !picked || !step || busy, reason: !picked ? "Pick an order in the list first" : busy ? "Working" : "This order has no next step here: open it", onClick: () => picked && step && move(picked, step) },
           { icon: "print", label: "Print", disabled: !printIds.length, onClick: () => printDoc(printIds), title: "Print the GST invoice of the ticked orders, or the selected one" },
           { icon: "print", label: "Packing slip", disabled: !printIds.length, onClick: () => printDoc(printIds, "slip"), title: "Items, quantities and the ship-to address, no prices: for the ticked orders, or the selected one" },
           { icon: "excel", label: "Excel", disabled: !shown.length, onClick: () => setExporting(true) },
           { icon: "refresh", label: "Refresh", onClick: () => void load() },
-          { icon: "list", label: "Carts", href: "/admin/orders/carts", title: "Carts not checked out yet" },
+          { icon: "list", label: "Carts", href: adminHref("/admin/orders/carts"), title: "Carts not checked out yet" },
         ]}
       />
 
@@ -373,7 +377,7 @@ export default function AroniumOrders() {
                     ctx.open(e, rowMenu(o));
                   }}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") router.push(`/admin/orders/view?id=${o.id}`);
+                    if (e.key === "Enter") openOrder(o);
                     if (e.key === " ") {
                       e.preventDefault();
                       setSel(o.id);
@@ -501,13 +505,15 @@ export default function AroniumOrders() {
           />
         )}
       </Dialog>
-      <Dialog open={shipping !== null} onClose={() => setShipping(null)}>
+      <Dialog open={shipping !== null} onClose={() => (setShipping(null), setFormDirty(false))} dirty={shipping !== null && formDirty}>
         {shipping && (
           <ShipForm
             orders={shipping}
-            onCancel={() => setShipping(null)}
+            onDirty={setFormDirty}
+            onCancel={() => (setShipping(null), setFormDirty(false))}
             onDone={(r) => {
               setShipping(null);
+              setFormDirty(false);
               setTicked(new Set(r.failed.map((x) => x.o.id)));
               report(r, "shipped");
               void load();

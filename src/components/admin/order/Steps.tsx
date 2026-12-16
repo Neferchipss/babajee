@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { when } from "@/components/admin/ui";
+import { askDiscard, when } from "@/components/admin/ui";
 import { STEPS, type OrderStatus } from "@/lib/order-status";
 import { getCouriers, type Order } from "@/lib/orders-db";
 
@@ -81,6 +81,7 @@ export function StepForm({
   onCancel,
   onConfirm,
   onRefund,
+  onDirty,
 }: {
   order: Order;
   to: OrderStatus;
@@ -89,11 +90,17 @@ export function StepForm({
   onConfirm: (opts: { note?: string; carrier?: string; tracking?: string }) => void;
   // an invoiced order can't go back to unpaid: offered instead (a full refund)
   onRefund?: () => void;
+  onDirty?: (dirty: boolean) => void;
 }) {
   // the courier used last time is filled in: most shops use one
   const [carrier, setCarrier] = useState(() => (to === "shipped" ? lastCourier() : ""));
+  useShopCourier(to === "shipped" ? carrier : "x", setCarrier);
   const [tracking, setTracking] = useState("");
   const [note, setNote] = useState("");
+  const dirty = !!(tracking.trim() || note.trim());
+  useEffect(() => {
+    onDirty?.(dirty);
+  }, [dirty, onDirty]);
   const from = STEPS.indexOf(o.status);
   const at = STEPS.indexOf(to);
   const back = at < from;
@@ -116,8 +123,8 @@ export function StepForm({
       onSubmit={(e) => {
         e.preventDefault();
         if (blocked) return;
-        // shipping without a tracking number: say so once, then go ahead
-        if (!back && to === "shipped" && !tracking.trim() && !warned) return setWarned(true);
+        // shipping without a courier or tracking number: say so once, then go ahead
+        if (!back && to === "shipped" && (!tracking.trim() || !carrier.trim()) && !warned) return setWarned(true);
         if (!back) rememberCourier(carrier);
         onConfirm(back ? { note } : { carrier, tracking });
       }}
@@ -150,7 +157,7 @@ export function StepForm({
           {to === "delivered" && <p className="adm-muted" style={{ margin: 0 }}>It never went through Shipped. Add the courier if you have it, or leave it blank.</p>}
           <label className="adm-label">
             Courier
-            <CourierInput id="ov-step-couriers" value={carrier} onChange={setCarrier} />
+            <CourierInput id="ov-step-couriers" value={carrier} onChange={(v) => (setCarrier(v), setWarned(false))} />
           </label>
           <label className="adm-label">
             Tracking number
@@ -158,13 +165,13 @@ export function StepForm({
           </label>
           {warned && (
             <p className="ofm-diff owe" role="status" style={{ margin: 0 }}>
-              No tracking number: the customer&apos;s email won&apos;t have one. Add it later with Edit tracking, or press Mark as shipped again to go ahead.
+              {[!carrier.trim() ? "No courier" : "", !tracking.trim() ? (carrier.trim() ? "No tracking number" : "no tracking number") : ""].filter(Boolean).join(" and ")}: the customer&apos;s email won&apos;t say how it&apos;s coming. Add it later with Edit tracking, or press Mark as shipped again to go ahead.
             </p>
           )}
         </>
       )}
       <div className="adm-actions" style={{ justifyContent: "flex-end" }}>
-        <button type="button" className="adm-btn" onClick={onCancel}>
+        <button type="button" className="adm-btn" onClick={() => askDiscard(dirty) && onCancel()}>
           {blocked ? "Close" : "Back"}
         </button>
         {invoiced && onRefund && (
@@ -213,6 +220,25 @@ export function CourierInput({ value, onChange, id }: { value: string; onChange:
       </datalist>
     </>
   );
+}
+// nothing used on this device yet: fill in the shop's own first courier
+// (Settings › Delivery and couriers), so the first Ship is as short as the rest
+export function useShopCourier(carrier: string, set: React.Dispatch<React.SetStateAction<string>>) {
+  useEffect(() => {
+    if (carrier) return;
+    let live = true;
+    getCouriers()
+      .then((list) => {
+        // never over what was typed meanwhile
+        if (live && list?.length) set((c) => c || list[0]);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+    // once, when the form opens empty
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 }
 // the courier used last on this device ("" if none yet), filled in on Ship
 export function lastCourier(): string {

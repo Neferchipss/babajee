@@ -508,7 +508,15 @@ export function LegacyPromotions() {
     setBusy(true);
     try {
       await api.upsertVariant(o.p.id, { id: o.v.id, compare_at: null });
-      toast(`${optName(o)}: MRP no longer shown, still ${money(o.v.price)}`);
+      // acts at once, so it can be put back while the notice shows
+      const was = o.v.compare_at;
+      toast(`${optName(o)}: MRP no longer shown, still ${money(o.v.price)}`, {
+        undo: () =>
+          void api
+            .upsertVariant(o.p.id, { id: o.v.id, compare_at: was })
+            .then(load)
+            .then(() => toast(`${optName(o)}: MRP shown again`), toastError),
+      });
       setEnding(null);
       await load();
     } catch (e) {

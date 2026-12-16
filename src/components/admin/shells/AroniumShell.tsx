@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import ProfileMenu from "@/components/ProfileMenu";
 import { adminHref, hereWithQuery } from "@/lib/admin-style";
 import { canOpen } from "@/lib/staff";
@@ -39,6 +39,13 @@ export default function AroniumShell({ children }: { children: React.ReactNode }
   // the phone menu: open on this page only, so moving to another page closes it
   const [openAt, setOpenAt] = useState<string | null>(null);
   const open = openAt === path;
+  // a phone: the search is an icon that opens a full-width box over the bar,
+  // so the page title keeps its room
+  const [finding, setFinding] = useState(false);
+  const searchBox = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (finding) searchBox.current?.querySelector("input")?.focus();
+  }, [finding]);
   const toggleFold = () => {
     setFold(!fold);
     try {
@@ -69,6 +76,20 @@ export default function AroniumShell({ children }: { children: React.ReactNode }
           <span className="ar-lbl">{e.label}</span>
           {total > 0 && <span className="ar-badge">{total}</span>}
         </Link>
+        {/* an entry's everyday pages, one click from anywhere (hidden when the menu is compact) */}
+        {!fold && e.tabs?.some((t) => t.quick) && (
+          <ul className="ar-quick">
+            {e.tabs
+              .filter((t) => t.quick && canOpen(role, t.href))
+              .map((t) => (
+                <li key={t.href}>
+                  <Link href={adminHref(t.href)} className={t === tab ? "is-on" : ""} aria-current={t === tab ? "page" : undefined} onClick={tap(t.href)}>
+                    {t.label}
+                  </Link>
+                </li>
+              ))}
+          </ul>
+        )}
       </li>
     );
   };
@@ -88,7 +109,18 @@ export default function AroniumShell({ children }: { children: React.ReactNode }
           <span aria-hidden="true"> • </span>
           <span>{entry.label}</span>
         </h1>
-        <div className="ar-search">
+        <button type="button" className="ar-find" aria-label="Search orders, products, customers and pages" aria-expanded={finding} onClick={() => setFinding(true)}>
+          {I("M8.5 14a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11zM12.5 12.5l5 5")}
+        </button>
+        <div
+          ref={searchBox}
+          className={`ar-search ${finding ? "is-open" : ""}`}
+          onBlur={(e) => {
+            // focus leaving the search (a result picked, a tap elsewhere) folds it back
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFinding(false);
+          }}
+          onKeyDown={(e) => e.key === "Escape" && setFinding(false)}
+        >
           <AdminSearch />
         </div>
         <Link href={adminHref(`/admin/help?from=${encodeURIComponent(hereWithQuery(path, params))}`)} className="ar-help" aria-label="Documentation: how to use this admin" title="Documentation">
@@ -121,6 +153,19 @@ export default function AroniumShell({ children }: { children: React.ReactNode }
       </nav>
 
       <main className="ar-main">
+        {/* a phone: every screen one tap away, in a strip that scrolls sideways */}
+        <nav className="ar-strip" aria-label="Screens">
+          {[...ARONIUM_MENU.filter(allowed), ...shop].map((e) => {
+            const href = hrefOf(e);
+            const total = badge(e);
+            return (
+              <Link key={e.href} href={adminHref(href)} className={e === entry ? "is-on" : ""} aria-current={e === entry ? "page" : undefined} onClick={tap(href)}>
+                {e.label.replace(/ \(.*\)$/, "")}
+                {total > 0 && <b>{total}</b>}
+              </Link>
+            );
+          })}
+        </nav>
         {tabs && tabs.length > 1 && (
           <div className="ar-tabs" role="tablist" aria-label={`${entry.label} pages`}>
             {tabs.map((t) => {

@@ -150,6 +150,24 @@ export async function deleteCategory(id: string) {
   if (error) throw error.code === "23503" ? new Error("Move or delete its products first: a category with products can't be deleted.") : error;
 }
 
+// a category with products: they move to another and it goes, in one step
+// (0098), so a failed delete never leaves them moved. Before 0098 is applied:
+// the move, then the delete, and the move put back if the delete fails.
+export async function deleteCategoryMoving(from: string, to: string, productIds: string[]) {
+  const { error } = await db().rpc("admin_delete_category_moving", { p_from: from, p_to: to || null });
+  if (!error) return;
+  if (!(error.code === "PGRST202" || error.code === "42883" || /could not find the function/i.test(error.message ?? ""))) {
+    throw error.message === "category_target" ? new Error("Pick another category to move its products to.") : error;
+  }
+  await moveProducts(productIds, to);
+  try {
+    await deleteCategory(from);
+  } catch (e) {
+    await moveProducts(productIds, from).catch(() => {});
+    throw e;
+  }
+}
+
 export async function updateCategory(id: string, patch: Partial<Pick<AdminCategory, "name" | "sort_order" | "is_visible" | "tagline" | "sold_in_boxes">>) {
   const { error } = await db().from("categories").update(patch).eq("id", id);
   if (error) throw error;

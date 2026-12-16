@@ -19,6 +19,7 @@ type Api = Pick<
   | "updateCategory"
   | "moveCategory"
   | "deleteCategory"
+  | "deleteCategoryMoving"
   | "listProducts"
   | "getProduct"
   | "createProduct"
@@ -133,6 +134,11 @@ function makeDemo(): Api {
       if (products.some((p) => p.category_id === id)) throw new Error("Move or delete its products first: a category with products can't be deleted.");
       const at = cats.findIndex((c) => c.id === id);
       if (at >= 0) cats.splice(at, 1);
+    },
+    async deleteCategoryMoving(from, to, productIds) {
+      if (productIds.length && (!to || to === from || !cats.some((c) => c.id === to))) throw new Error("Pick another category to move its products to.");
+      for (const id of productIds) await api.updateProduct(id, { category_id: to, subcategory_ids: [] } as never);
+      await api.deleteCategory(from);
     },
     async moveCategory(_rows, id, direction) {
       const i = cats.findIndex((c) => c.id === id);

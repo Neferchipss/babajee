@@ -13,7 +13,7 @@ import { bill, gstLabel } from "@/lib/gst";
 import { createOrder, customerAccount, customerAddresses,errText, getSettings, listCustomers, type Customer, type CustomerAddress, type StoreSettings } from "@/lib/orders-db";
 import { round2 as r2 } from "@/lib/currency";
 import AroniumNewSale from "@/components/admin/shells/AroniumNewSale";
-import { useAdminStyle } from "@/lib/admin-style";
+import { adminHref, useAdminStyle } from "@/lib/admin-style";
 
 // An order the shop takes itself: by phone, on WhatsApp, at the counter.
 // Pick (or type) the customer, add items, and it lands in Orders like any
@@ -118,9 +118,12 @@ function NewOrderPageOriginal() {
   }
 
   function add(p: Pick) {
+    // picked again: one more, never past what's in stock
+    const had = lines.find((l) => l.variant === p.variant);
+    if (had && had.qty >= (had.stock ?? 99)) toast(`Only ${had.stock ?? 99} of ${had.name} in stock`);
     setLines((ls) => {
       const same = ls.find((l) => l.variant === p.variant);
-      if (same) return ls.map((l) => (l === same ? { ...l, qty: Math.min(99, l.qty + 1) } : l));
+      if (same) return ls.map((l) => (l === same ? { ...l, qty: Math.max(l.qty, Math.min(same.stock ?? 99, l.qty + 1)) } : l));
       return [...ls, { ...p, qty: 1, typed: p.price > 0 ? "" : "" }];
     });
   }
@@ -142,7 +145,9 @@ function NewOrderPageOriginal() {
           ? "Add a full delivery address, or tick Collects from the shop."
           : paid && !method
             ? "Pick how it was paid."
-            : "";
+            : !gstinOk
+              ? "Fix the buyer's GSTIN (15 characters, like 27ABCDE1234F1Z5), or clear it."
+              : "";
 
   async function create() {
     if (problem || !settings || !gstinOk) return;
@@ -164,7 +169,7 @@ function NewOrderPageOriginal() {
       if (o.payErr) toastError(new Error(`Order ${o.number} created, but not marked paid: ${o.payErr} Mark it paid on the order.`));
       else toast(`Order ${o.number} created${paid ? ` as paid by ${method}` : ""}`);
       setMade(true);
-      router.push(`/admin/orders/view?id=${o.id}`);
+      router.push(adminHref(`/admin/orders/view?id=${o.id}`));
     } catch (e) {
       setErr(errText(e));
       toastError(e);
@@ -174,7 +179,7 @@ function NewOrderPageOriginal() {
 
   return (
     <div className="ov">
-      <Link href="/admin/orders" className="adm-back">
+      <Link href={adminHref("/admin/orders")} className="adm-back">
         ← Orders
       </Link>
 
@@ -197,8 +202,12 @@ function NewOrderPageOriginal() {
           </label>
           {paid && settings && <MethodChips methods={settings.payment_methods} value={method} onChange={setMethod} />}
           <span className="ov-gap" />
-          {problem && (live.length > 0 || contact.name) && <span className="adm-muted adm-small">{problem}</span>}
-          <button type="button" className="adm-btn pri ov-go" disabled={busy || !!problem || !settings} onClick={create}>
+          {problem && (live.length > 0 || contact.name || !gstinOk) && (
+            <span className="adm-muted adm-small" id="no-why">
+              {problem}
+            </span>
+          )}
+          <button type="button" className="adm-btn pri ov-go" disabled={busy || !!problem || !settings} title={problem || undefined} aria-describedby={problem ? "no-why" : undefined} onClick={create}>
             {busy ? "Creating" : `Create order${total?.total ? ` · ${money(total.total)}` : ""}`}
           </button>
         </div>

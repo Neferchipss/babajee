@@ -16,12 +16,47 @@ const money = (n: number) => n.toLocaleString("en-IN", { minimumFractionDigits: 
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 export const ON_ACCOUNT = "On account";
 
+// A refund held for an exchange: nothing is paid out yet. The till gives it
+// when the new items are paid, so the customer pays (or gets back) only the
+// difference, in one go.
+export type HeldRefund = { order: string; number: string; lines: { item: string; qty: number }[]; amount: number; method: string; restock: boolean; reason: string };
+
+// a panel tells the till whether it holds typed work, so closing asks first
+export function useDirty(dirty: boolean, onDirty?: (d: boolean) => void) {
+  useEffect(() => {
+    onDirty?.(dirty);
+  }, [dirty, onDirty]);
+  useEffect(
+    () => () => {
+      onDirty?.(false);
+    },
+    [onDirty],
+  );
+}
+
 // ------------------------------------------------------------ Refund
 // The money: the share of what was paid that the returned pieces make up
 // (so GST-exclusive sales give back their GST too), never more than is left.
 // onDone gets the refund and the sale, so the till can go straight on to an
 // exchange: a new ticket for the same customer, showing what's already been given back
-export function RefundPanel({ start, methods, cash, onClose, onDone }: { start: string | null; methods: string[]; cash: string; onClose: () => void; onDone: (refundId: string, sale: RefundableSale, amount: number) => void }) {
+export function RefundPanel({
+  start,
+  methods,
+  cash,
+  onClose,
+  onDone,
+  onHold,
+  onDirty,
+}: {
+  start: string | null;
+  methods: string[];
+  cash: string;
+  onClose: () => void;
+  onDone: (refundId: string, sale: RefundableSale, amount: number) => void;
+  // an exchange: hold the refund and take it off the new sale
+  onHold?: (held: HeldRefund, sale: RefundableSale) => void;
+  onDirty?: (d: boolean) => void;
+}) {
   const [q, setQ] = useState("");
   const [sale, setSale] = useState<RefundableSale | null>(null);
   const [looking, setLooking] = useState(!!start);
@@ -67,6 +102,23 @@ export function RefundPanel({ start, methods, cash, onClose, onDone }: { start: 
   const ways = sale?.on_account && sale.owed > 0 ? [ON_ACCOUNT, ...methods] : methods;
   const overOwed = method === ON_ACCOUNT && sale ? amount > sale.owed + 0.005 : false;
   const ok = !!sale && amount > 0 && amount <= left + 0.005 && !!method && !overOwed && !busy && !["pending", "cancelled", "refunded"].includes(sale.status);
+  useDirty(anyLines || typed != null || !!reason.trim(), onDirty);
+  const holdWhy = method === ON_ACCOUNT ? "Taken off what they owe: that isn't an exchange. Pick a way to pay instead" : "";
+  function hold() {
+    if (!sale || !ok || holdWhy || !onHold) return;
+    onHold(
+      {
+        order: sale.id,
+        number: sale.order_number,
+        lines: sale.lines.filter((l) => (qty[l.id] ?? 0) > 0).map((l) => ({ item: l.id, qty: qty[l.id] })),
+        amount: round2(amount),
+        method,
+        restock: restock && anyLines,
+        reason: reason.trim(),
+      },
+      sale,
+    );
+  }
 
   async function go() {
     if (!sale || !ok) return;
@@ -98,6 +150,11 @@ export function RefundPanel({ start, methods, cash, onClose, onDone }: { start: 
             <button type="button" className="tl-ok" disabled={!ok} onClick={() => void go()}>
               ✓ {busy ? "Saving…" : `Refund ₹${money(amount)}`}
             </button>
+            {onHold && (
+              <button type="button" className="tl-ok" disabled={!ok || !!holdWhy} onClick={hold} title={holdWhy || "Nothing is paid out now: the new items are added next and they pay (or get back) only the difference"}>
+                ⇄ Exchange
+              </button>
+            )}
             <button type="button" onClick={onClose}>
               ✕ Cancel
             </button>
@@ -205,7 +262,7 @@ export function RefundPanel({ start, methods, cash, onClose, onDone }: { start: 
 }
 
 // ------------------------------------------------------------ Credit payments
-export function CreditPanel({ methods, cash, onClose, onDone }: { methods: string[]; cash: string; onClose: () => void; onDone: (paymentId: string) => void }) {
+export function CreditPanel({ methods, cash, onClose, onDone, onDirty }: { methods: string[]; cash: string; onClose: () => void; onDone: (paymentId: string, amount: number, name: string) => void; onDirty?: (d: boolean) => void }) {
   const [list, setList] = useState<Balance[] | null>(null);
   const [err, setErr] = useState("");
   const [who, setWho] = useState<Balance | null>(null);
@@ -222,14 +279,14 @@ export function CreditPanel({ methods, cash, onClose, onDone }: { methods: strin
   const total = (list ?? []).reduce((n, b) => n + b.balance, 0);
   const amount = Number(typed) || 0;
   const ok = !!who && amount > 0 && amount <= who.balance + 0.005 && !!method && !busy;
+  useDirty(!!who && (typed !== String(who.balance) || !!ref.trim()), onDirty);
 
   async function go() {
     if (!who || !ok) return;
     setBusy(true);
     try {
       const id = await collect(who.profile_id, round2(amount), method, method.toLowerCase() === cash.toLowerCase() ? "" : ref.trim());
-      toast(`₹${money(amount)} collected from ${who.name}`);
-      onDone(id);
+      onDone(id, round2(amount), who.name);
     } catch (e) {
       toastError(e);
     }
@@ -315,7 +372,7 @@ export function CreditPanel({ methods, cash, onClose, onDone }: { methods: strin
             </label>
           )}
           {amount > who.balance + 0.005 && <p className="adm-err">That&apos;s more than they owe.</p>}
-          <p className="adm-small">It pays off their oldest sales first. A receipt prints after.</p>
+          <p className="adm-small">It pays off their oldest sales first. You stay on the till; the receipt is on the band at the top.</p>
         </>
       )}
     </Sheet>
@@ -325,9 +382,10 @@ export function CreditPanel({ methods, cash, onClose, onDone }: { methods: strin
 // ------------------------------------------------------------ Split
 // lines: the ticket as it stands. onSplit gets, per line, how many move to
 // the new ticket.
-export function SplitPanel({ lines, onClose, onSplit }: { lines: { key: string; name: string; label: string; qty: number; price: number }[]; onClose: () => void; onSplit: (move: Record<string, number>) => void }) {
+export function SplitPanel({ lines, onClose, onSplit, onDirty }: { lines: { key: string; name: string; label: string; qty: number; price: number }[]; onClose: () => void; onSplit: (move: Record<string, number>) => void; onDirty?: (d: boolean) => void }) {
   const [move, setMove] = useState<Record<string, number>>({});
   const moving = useMemo(() => lines.reduce((n, l) => n + (move[l.key] ?? 0), 0), [lines, move]);
+  useDirty(moving > 0, onDirty);
   const staying = lines.reduce((n, l) => n + l.qty, 0) - moving;
   const value = lines.reduce((n, l) => n + (move[l.key] ?? 0) * l.price, 0);
   return (

@@ -1,7 +1,7 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { Dialog } from "@/components/admin/ui";
 import { isAdminDemo } from "@/lib/admin-api";
@@ -33,7 +33,13 @@ function Users() {
   const [team, setTeam] = useState<StaffMember[] | null>(null);
   const [err, setErr] = useState("");
   const [sel, setSel] = useState<string | null>(null);
-  const [panel, setPanel] = useState<{ m: StaffMember | null } | null>(null);
+  const [panel, setPanel] = useState<{ m: StaffMember } | null>(null);
+  // Add user: the email and role in a line above the list (as the Legacy Team page)
+  const [newEmail, setNewEmail] = useState("");
+  // a new person starts with the role that can't see money (orders, customers, takings)
+  const [newRole, setNewRole] = useState<StaffRole>("storefront");
+  const [adding, setAdding] = useState(false);
+  const emailBox = useRef<HTMLInputElement>(null);
   const [removing, setRemoving] = useState<StaffMember | null>(null);
   // accounts kept out of visits and analytics (0046), switched here (0079)
   const [hidden, setHidden] = useState<Set<string>>(new Set());
@@ -91,15 +97,14 @@ function Users() {
     { k: "hidden", label: "Kept out of analytics", center: true, render: (m) => <Tick on={hidden.has(m.id)} /> },
   ];
 
-  const add = () => manage && setPanel({ m: null });
+  const add = () => manage && emailBox.current?.focus();
   const edit = (m: StaffMember | null) => m && setPanel({ m });
   const del = (m: StaffMember | null) => m && mayChange(m) && setRemoving(m);
   useArKeys({ add, refresh: () => void load(), edit: () => edit(picked), del: () => del(picked) });
   const menu = (m: StaffMember | null): ArMenuItem[] => [
     { label: "Add user", key: "Ctrl+N", disabled: !manage, reason: "Only an owner or admin adds staff", onClick: add },
     "-",
-    { label: "Edit", disabled: !m, onClick: () => edit(m) },
-    { label: "Reset password", disabled: true, reason: "Staff reset their own password from the sign-in page (Forgot password)." },
+    { label: "Edit", disabled: !m, reason: "Pick a person in the list first", onClick: () => edit(m) },
     "-",
     { label: "Delete", key: "Del", disabled: !m || !mayChange(m), onClick: () => del(m) },
     "-",
@@ -113,8 +118,10 @@ function Users() {
       setPanel(null);
       setRemoving(null);
       await load();
+      return true;
     } catch (x) {
       toastError(x);
+      return false;
     }
   }
 
@@ -126,22 +133,50 @@ function Users() {
           { icon: "add", label: "Add user", disabled: !manage, reason: "Only an owner or admin adds staff", onClick: add },
           { icon: "edit", label: "Edit", disabled: !picked, reason: "Pick a person in the list first", onClick: () => edit(picked) },
           { icon: "del", label: "Delete", disabled: !picked || !mayChange(picked), reason: !picked ? "Pick a person in the list first" : "You can't remove yourself, or someone with a role above yours", onClick: () => del(picked) },
-          { icon: "list", label: "Reset password", disabled: true, reason: "Staff reset their own password from the sign-in page (Forgot password)." },
         ]}
       />
       {err && <p className="adm-err">{err}</p>}
-      {!manage && <p className="arf-note ars-pad">Your role can see the team but not change it.</p>}
+      {manage ? (
+        <form
+          className="team-add ars-pad aru-add"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const to = newEmail.trim();
+            if (!to || !mayGive(newRole)) return;
+            setAdding(true);
+            // a failure keeps the email typed, to correct it
+            if (await save(to, newRole, `${to} is now ${roleLabel(newRole)}`)) setNewEmail("");
+            setAdding(false);
+          }}
+        >
+          <input ref={emailBox} className="adm-input" type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder="Their email, to add them" aria-label="Email of the person to add" />
+          <select className="adm-input" value={newRole} onChange={(e) => setNewRole(e.target.value as StaffRole)} aria-label="Role">
+            {ROLES.filter((r) => mayGive(r.id)).map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.label}
+              </option>
+            ))}
+          </select>
+          <button className="adm-btn pri" disabled={adding || !newEmail.trim()} title={!newEmail.trim() ? "Type their email first" : undefined}>
+            {adding ? "Adding" : "Add user"}
+          </button>
+          <small className="arf-note">They sign up on the shop first, with that email; their name and password come from that account. {ROLES.find((r) => r.id === newRole)?.about}</small>
+        </form>
+      ) : (
+        <p className="arf-note ars-pad">Your role can see the team but not change it.</p>
+      )}
+      <p className="arf-note ars-pad">Forgot a password? Staff reset their own from the sign-in page (Forgot password).</p>
       <ArGrid cols={cols} rows={team ?? []} keyOf={(m) => m.id} sel={sel} onSel={setSel} onOpen={edit} menu={menu} />
 
       {panel && (
         <UserPanel
-          key={panel.m?.id ?? "new"}
+          key={panel.m.id}
           m={panel.m}
           split={split}
           mayGive={mayGive}
-          editable={panel.m ? mayChange(panel.m) : manage}
-          hidden={panel.m ? hidden.has(panel.m.id) : false}
-          onHidden={manage && panel.m ? (off) => void keepOut(panel.m!, off) : undefined}
+          editable={mayChange(panel.m)}
+          hidden={hidden.has(panel.m.id)}
+          onHidden={manage ? (off) => void keepOut(panel.m, off) : undefined}
           onClose={() => setPanel(null)}
           onSave={save}
           onRemove={(m) => setRemoving(m)}
@@ -184,7 +219,7 @@ function UserPanel({
   onSave,
   onRemove,
 }: {
-  m: StaffMember | null;
+  m: StaffMember;
   split: (m: StaffMember) => { first: string; last: string };
   mayGive: (r: StaffRole) => boolean;
   editable: boolean;
@@ -192,41 +227,36 @@ function UserPanel({
   // switched at once, like the team page's tick (not with Save)
   onHidden?: (off: boolean) => void;
   onClose: () => void;
-  onSave: (email: string, role: StaffRole | null, done: string) => Promise<void>;
+  onSave: (email: string, role: StaffRole | null, done: string) => Promise<boolean>;
   // Active switched off: the same question as Delete, before anything changes
   onRemove: (m: StaffMember) => void;
 }) {
-  const [email, setEmail] = useState(m?.email ?? "");
-  // a new person starts with the role that can't see money (orders, customers, takings)
-  const [role, setRole] = useState<StaffRole>(m?.role ?? "storefront");
+  const email = m.email;
+  const [role, setRole] = useState<StaffRole>(m.role);
+  // Active off: the same question as Delete, before anything changes
   const [active, setActive] = useState(true);
-  const ok = editable && !!email.trim() && mayGive(role) && (!m || role !== m.role || !active);
-  const names = m ? split(m) : { first: "", last: "" };
+  const ok = editable && mayGive(role) && (role !== m.role || !active);
+  const names = split(m);
   return (
     <ArPanel
       open
-      title={m ? names.first || m.email : "Add user"}
+      title={names.first || m.email}
       onClose={onClose}
       canSave={ok}
-      saveReason={!editable ? "Your role can't change this user" : !email.trim() ? "Type their email first" : !mayGive(role) ? "Only an owner can give this role" : "Nothing changed yet"}
-      saveLabel={m ? "Save" : "Add user"}
-      dirty={!m ? !!email.trim() : role !== m.role || !active}
-      onSave={() => (active || !m ? void onSave(email.trim(), role, `${email.trim()} is now ${roleLabel(role)}`) : onRemove(m))}
+      saveReason={!editable ? "Your role can't change this user" : !mayGive(role) ? "Only an owner can give this role" : "Nothing changed yet"}
+      saveLabel="Save"
+      dirty={role !== m.role || !active}
+      onSave={() => (active ? void onSave(email, role, `${email} is now ${roleLabel(role)}`) : onRemove(m))}
     >
       <div className="arb-fields">
-        {!m && <InfoBox>They need a shop account first: ask them to sign up on the shop with their email, then type that email here. Their name and password come from that account.</InfoBox>}
-        {m && (
-          <>
-            <ArField label="First name">
-              <input className="adm-input" value={names.first} disabled />
-            </ArField>
-            <ArField label="Last name">
-              <input className="adm-input" value={names.last} disabled />
-            </ArField>
-          </>
-        )}
+        <ArField label="First name">
+          <input className="adm-input" value={names.first} disabled />
+        </ArField>
+        <ArField label="Last name">
+          <input className="adm-input" value={names.last} disabled />
+        </ArField>
         <ArField label="Email">
-          <input className="adm-input" type="email" autoFocus={!m} readOnly={!!m} value={email} placeholder="name@example.com" onChange={(e) => setEmail(e.target.value)} />
+          <input className="adm-input" type="email" readOnly value={email} />
         </ArField>
         <ArField label="Role">
           <select className="adm-input" value={role} disabled={!editable} onChange={(e) => setRole(e.target.value as StaffRole)}>
@@ -241,11 +271,11 @@ function UserPanel({
           {!mayGive(role) && <small className="arb-bad">Only an owner can give this role.</small>}
         </ArField>
         <div className="arb-toggles">
-          <ArSwitch on={active} onChange={(v) => editable && !m?.me && setActive(v)} label="Active" />
-          {m && <ArSwitch on={hidden} onChange={(v) => onHidden?.(v)} label="Keep out of visits and analytics" />}
+          <ArSwitch on={active} disabled={!editable} title={m.me ? "You can't switch yourself off" : "Your role can't change this user"} onChange={(v) => setActive(v)} label={active ? "Active" : "Active: off removes their admin access when you Save"} />
+          <ArSwitch on={hidden} disabled={!onHidden} title="Only owners and admins can change this" onChange={(v) => onHidden?.(v)} label="Keep out of visits and analytics" />
         </div>
-        {m && <small className="arb-notkept">{onHidden ? "Their visits on this device and account aren't counted in Web analytics. Changes at once." : "Only owners and admins can change this."}</small>}
-        {!editable && <InfoBox>{m?.me ? "You can't change your own access." : "Your role can't change this user."}</InfoBox>}
+        <small className="arb-notkept">{onHidden ? "Their visits on this device and account aren't counted in Web analytics. Changes at once." : "Only owners and admins can change this."}</small>
+        {!editable && <InfoBox>{m.me ? "You can't change your own access." : "Your role can't change this user."}</InfoBox>}
       </div>
     </ArPanel>
   );
@@ -317,12 +347,7 @@ function Security() {
   const [tick, setTick] = useState(0);
   return (
     <ArScreen>
-      <ArToolbar
-        tools={[
-          { icon: "refresh", label: "Refresh", onClick: () => setTick(tick + 1) },
-          { icon: "paid", label: "Save", disabled: true, reason: "Nothing to save here: access follows each person's role, set on the Users tab." },
-        ]}
-      />
+      <ArToolbar tools={[{ icon: "refresh", label: "Refresh", onClick: () => setTick(tick + 1) }]} />
       <div className="arb-sec ars-pad" key={tick}>
         <h2 className="arb-h">What each role can do</h2>
         <p className="arf-note">Who can do what. It follows each person&apos;s role: change what someone can do by giving them another role on the Users tab.</p>

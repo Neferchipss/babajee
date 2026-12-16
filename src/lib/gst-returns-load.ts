@@ -41,6 +41,8 @@ export async function loadReturns(from: string, to: string): Promise<ReturnData>
     return `${code || "--"}-${state}`;
   };
   const badPos = new Set<string>();
+  // the orders with an unrecognised state, to name and open them
+  const badOrders = new Map<string, Order>();
   const valueOf = (o: Order) => {
     const inv = invoiceOf(o, shop.store_state);
     return r2(inv.taxable + inv.gst + inv.shipping);
@@ -61,7 +63,10 @@ export async function loadReturns(from: string, to: string): Promise<ReturnData>
     }
     const inv = invoiceOf(o, shop.store_state);
     for (const l of inv.lines) if (!l.hsn) noHsn.add(l.name);
-    if (!stateCode(o.address_state)) badPos.add(o.address_state);
+    if (!stateCode(o.address_state)) {
+      badPos.add(o.address_state);
+      badOrders.set(o.id, o);
+    }
     sales.push({
       kind: "invoice",
       number: o.invoice_number ?? "",
@@ -88,7 +93,10 @@ export async function loadReturns(from: string, to: string): Promise<ReturnData>
     const o = noteOrders.get(n.order_id);
     if (!o || o.is_test) continue;
     const cn = creditNoteOf(n, o, shop.store_state);
-    if (!stateCode(o.address_state)) badPos.add(o.address_state);
+    if (!stateCode(o.address_state)) {
+      badPos.add(o.address_state);
+      badOrders.set(o.id, o);
+    }
     sales.push({
       kind: "credit",
       number: n.number,
@@ -102,7 +110,17 @@ export async function loadReturns(from: string, to: string): Promise<ReturnData>
       lines: cn.lines.map((l) => ({ hsn: l.hsn, name: l.name, qty: l.qty, pieces: l.pieces, rate: l.rate, taxable: l.taxable, cgst: l.cgst, sgst: l.sgst, igst: l.igst, gst: l.gst, cess: l.cess })),
     });
   }
-  if (badPos.size) warn(`Unrecognised state on some orders (${[...badPos].join(", ")}): their place of supply shows as "--". Fix before filing.`, { href: "/admin/orders", label: "Open Orders" });
+  if (badPos.size) {
+    const list = [...badOrders.values()];
+    const first = list[0];
+    warn(
+      `Unrecognised state on ${list.length === 1 ? "order" : `${list.length} orders`} ${list
+        .slice(0, 5)
+        .map((o) => o.order_number)
+        .join(", ")}${list.length > 5 ? "…" : ""} (${[...badPos].map((x) => x || "blank").join(", ")}): their place of supply shows as "--". Fix the address on ${list.length === 1 ? "it" : "each"} before filing.`,
+      first ? { href: `/admin/orders/view?id=${first.id}`, label: list.length === 1 ? `Open ${first.order_number}` : `Open the first, ${first.order_number}` } : undefined,
+    );
+  }
 
   const toDoc = (b: Receipt, in2b: boolean): PurchaseDoc => ({
     date: b.bill_date,

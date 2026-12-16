@@ -36,7 +36,9 @@ export function Pricing({
   onPatch: (patch: { gst_rate?: number | null; cess_rate?: number }) => void;
   onVariant: (v: AdminVariant, patch: Partial<AdminVariant>) => void;
   onDeleteVariant: (v: AdminVariant) => void;
-  onAdd: () => void;
+  // a new size or colour; going from one to two, the first is renamed too
+  // (both names asked for at once, so no "Default" is left on the shop)
+  onAdd: (label: string, renameFirst?: string) => void;
   photos: (v: AdminVariant) => ReactNode;
   // the product's category is sold in boxes (0061): each loose option shows its boxes
   boxes: { setup: BoxSetupProps; onAdd: (unit: AdminVariant, size: BoxSize) => void } | null;
@@ -51,6 +53,8 @@ export function Pricing({
   const [costs, setCosts] = useState<Map<string, Purchase> | null>(null);
   const [shop, setShop] = useState<(Rules & { cessOn: boolean }) | null>(null);
   const [err, setErr] = useState("");
+  // going from one option to two: both names at once
+  const [naming, setNaming] = useState<{ a: string; b: string } | null>(null);
 
   // again when the bracket changes: the database re-adds the GST to the cost
   useEffect(() => {
@@ -148,9 +152,38 @@ export function Pricing({
         variants[0] && <PriceRow key={variants[0].id} variant={variants[0]} have={costs.get(variants[0].id)} rules={rules} gst={<>{gst}{cessField}</>} onBuying={(n, g) => saveBuying(variants[0].id, n, g)} onCorrect={(n, r, why) => correctBuying(variants[0].id, n, r, why)} onSave={(patch) => onVariant(variants[0], patch)} boxes={boxes && <BoxesBlock unit={variants[0]} boxes={boxesOf(variants[0])} costs={costs} rules={rules} sizes={boxes.setup.sizes} onAdd={boxes.onAdd} onSave={onVariant} onDelete={onDeleteVariant} />} />
       )}
       {err && <p className="ape-err">{err}</p>}
-      <button type="button" className="ape-chip" onClick={onAdd}>
-        + Add a size or colour
-      </button>
+      {naming ? (
+        <form
+          className="ape-naming"
+          aria-label="Name the two options"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const [a, b] = [naming.a.trim(), naming.b.trim()];
+            if (!a || !b) return;
+            setNaming(null);
+            onAdd(b, a);
+          }}
+        >
+          <b>Name the two options</b>
+          <input className="adm-input" autoFocus aria-label="First option" placeholder="First, e.g. Red" maxLength={80} value={naming.a} onChange={(e) => setNaming({ ...naming, a: e.target.value })} onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setNaming(null))} />
+          <input className="adm-input" aria-label="Second option" placeholder="Second, e.g. Blue" maxLength={80} value={naming.b} onChange={(e) => setNaming({ ...naming, b: e.target.value })} onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setNaming(null))} />
+          <button className="ape-chip is-pri" disabled={!naming.a.trim() || !naming.b.trim()} title={!naming.a.trim() || !naming.b.trim() ? "Type both names" : undefined}>
+            Add
+          </button>
+          <button type="button" className="ape-chip" onClick={() => setNaming(null)}>
+            Cancel
+          </button>
+          <small className="ape-hint">The second starts at the same price; change either above.</small>
+        </form>
+      ) : (
+        <button
+          type="button"
+          className="ape-chip"
+          onClick={() => (many ? onAdd("New size or colour") : setNaming({ a: variants[0] && variants[0].label !== "Default" ? variants[0].label : "", b: "" }))}
+        >
+          + Add a size or colour
+        </button>
+      )}
     </section>
   );
 }

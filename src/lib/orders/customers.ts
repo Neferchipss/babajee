@@ -232,6 +232,41 @@ export const samePhone = (rows: Customer[], phone: string) => {
   const d = phone.replace(/\D/g, "").slice(-10);
   return d.length === 10 ? (rows.find((c) => c.phone.replace(/\D/g, "").slice(-10) === d) ?? null) : null;
 };
+// A search box matches a phone by its digits; a number typed with +91 (or a
+// leading 0) still finds one saved without it, and the other way round: only
+// the last 10 digits of a full number are compared.
+export const phoneHit = (phone: string, query: string) => {
+  const q = query.replace(/\D/g, "");
+  if (q.length <= 2) return false;
+  const want = q.length > 10 ? q.slice(-10) : q;
+  return phone.replace(/\D/g, "").includes(want);
+};
+// The customer was added but something after it failed: the error carries
+// their id, so the form can open their page instead of being stuck (pressing
+// Add again would be refused as a duplicate).
+export class AddedButError extends Error {
+  constructor(
+    message: string,
+    public id: string,
+  ) {
+    super(message);
+  }
+}
+// What each customer owes on sales on account at the till (0086's
+// counter_balances), by their id; empty before 0086 or for staff who can't see it.
+export async function owedByCustomer(): Promise<Map<string, number>> {
+  const { data, error } = await (await db()).rpc("counter_balances");
+  if (error) return new Map();
+  return new Map(((data ?? []) as { profile_id: string; balance: unknown }[]).map((r) => [String(r.profile_id), toNumber(r.balance as number)]));
+}
+// Whether the shop added this customer (so the shop may change their email),
+// or they signed up themselves (only they change it). null: not known yet
+// (before 0100 is applied), and the database still refuses a wrong change.
+export async function customerShopAdded(id: string): Promise<boolean | null> {
+  const { data, error } = await (await db()).rpc("admin_customer_shop_added", { p_customer: id });
+  if (error) return null;
+  return typeof data === "boolean" ? data : null;
+}
 // Add a customer, and their business name and GSTIN when given (0066). A bad
 // GSTIN is refused before the customer is added.
 export async function addCustomerWithBusiness(c: NewCustomer, business: { name: string; gstin: string } | null): Promise<string> {
@@ -242,7 +277,7 @@ export async function addCustomerWithBusiness(c: NewCustomer, business: { name: 
     try {
       await updateCustomer(id, { customer_type: "business", business_name: business.name.trim(), gstin });
     } catch {
-      throw new Error(`${c.name.trim()} was added, but the business details weren't saved. Set them on their page.`);
+      throw new AddedButError(`${c.name.trim()} was added, but the business details weren't saved. Set them on their page.`, id);
     }
   }
   return id;

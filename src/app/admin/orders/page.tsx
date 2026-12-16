@@ -14,7 +14,7 @@ import { RequestForm } from "@/components/admin/order/Request";
 import { invoiceSrc, printFrame } from "@/components/admin/print/printing";
 import { bulkSummary, runEach, ShipForm, type BulkResult } from "@/components/admin/order/Ship";
 import AroniumOrders from "@/components/admin/shells/AroniumOrders";
-import { useAdminStyle } from "@/lib/admin-style";
+import { adminHref, useAdminStyle } from "@/lib/admin-style";
 
 // The order list: one tab per kind of work (unpaid, to pack, to ship, ...),
 // a search box, bulk "mark as" for ticked orders, and export to a spreadsheet.
@@ -111,7 +111,7 @@ function Orders() {
   async function step(o: Order, s: Step) {
     if (s.to === "ship") return setShipping([o]);
     if (s.to === "open" && openRequest(o)) return setAnswering(o);
-    if (s.to === "open") return router.push(`/admin/orders/view?id=${o.id}`);
+    if (s.to === "open") return router.push(adminHref(`/admin/orders/view?id=${o.id}`));
     if (s.to === "paid") return setPaying(o);
     setMoving(o.id);
     try {
@@ -182,13 +182,19 @@ function Orders() {
           </button>
         ))}
         {/* carts customers have not checked out yet: a page of its own */}
-        <Link href="/admin/orders/carts" className="adm-chip">
+        <Link href={adminHref("/admin/orders/carts")} className="adm-chip">
           Carts →
         </Link>
       </div>
 
       <div className="adm-toolbar">
-        <input className="adm-input" type="search" placeholder="Search by order number, name, phone, email or invoice" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search orders" />
+        <input className="adm-input" type="search" placeholder="Search by order number, name, phone, email, city or invoice" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search orders" />
+        {/* a tab with a bulk step: Tick all, then one button does them all */}
+        {bulkTo && sorted.length > 1 && !sorted.every((o) => picked.has(o.id)) && (
+          <button type="button" className="adm-btn" onClick={() => setPicked(new Set(sorted.map((o) => o.id)))} title={`Ticks every order here, then ${bulkTo === "shipped" ? "Ship" : `Mark as ${bulkTo}`} does them all`}>
+            Tick all {sorted.length}
+          </button>
+        )}
         {bulkTo && picked.size > 0 && (
           <button type="button" className="adm-btn pri" disabled={busy} onClick={bulk}>
             {busy ? "Saving" : bulkTo === "shipped" ? `Ship ${picked.size}…` : `Mark ${picked.size} as ${bulkTo}`}
@@ -207,7 +213,7 @@ function Orders() {
         <button type="button" className="adm-btn" disabled={!shown.length} onClick={() => setExporting(true)}>
           Export
         </button>
-        <Link href="/admin/orders/new" className="adm-btn pri ord-new" aria-label="New order">
+        <Link href={adminHref("/admin/orders/new")} className="adm-btn pri ord-new" aria-label="New order">
           <svg viewBox="0 0 20 20" aria-hidden="true">
             <path d="M10 4v12M4 10h12" />
           </svg>
@@ -227,13 +233,15 @@ function Orders() {
         )}
       </Dialog>
 
-      <Dialog open={shipping !== null} onClose={() => setShipping(null)}>
+      <Dialog open={shipping !== null} onClose={() => (setShipping(null), setFormDirty(false))} dirty={shipping !== null && formDirty}>
         {shipping && (
           <ShipForm
             orders={shipping}
-            onCancel={() => setShipping(null)}
+            onDirty={setFormDirty}
+            onCancel={() => (setShipping(null), setFormDirty(false))}
             onDone={(r) => {
               setShipping(null);
+              setFormDirty(false);
               setPicked(new Set(r.failed.map((x) => x.o.id)));
               report(r, "shipped");
               void load();
@@ -311,7 +319,7 @@ function Orders() {
             <tbody>
               {sorted.map((o) => {
                 const items = o.order_items?.reduce((n, i) => n + i.quantity, 0) ?? 0;
-                const href = `/admin/orders/view?id=${o.id}`;
+                const href = adminHref(`/admin/orders/view?id=${o.id}`);
                 return (
                   <tr key={o.id} data-href onClick={(e) => !(e.target as HTMLElement).closest("input,a,button") && router.push(href)}>
                     <td data-hide-sm>
@@ -408,7 +416,7 @@ function Orders() {
       )}
       {rows && rows.length >= LIST_CAP && !q.trim() && (
         <p className="adm-muted adm-small" style={{ marginTop: 8 }}>
-          Showing the newest {LIST_CAP} orders. Search finds older ones by number, name, phone, email or invoice.
+          Showing the newest {LIST_CAP} orders. Search finds older ones by number, name, phone, email, city or invoice.
         </p>
       )}
     </div>

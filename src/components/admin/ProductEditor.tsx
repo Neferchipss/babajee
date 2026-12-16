@@ -4,7 +4,7 @@ import Link from "next/link";
 
 import { errText, getSettings } from "@/lib/orders-db";
 import ProductStock from "@/components/admin/stock/ProductStock";
-import { Dialog } from "@/components/admin/ui";
+import { askDiscard, Dialog } from "@/components/admin/ui";
 import { useEffect, useRef, useState } from "react";
 import { type AdminCategory, type AdminProduct } from "@/lib/admin-data";
 import { toast, toastError } from "@/components/admin/Toaster";
@@ -22,6 +22,8 @@ export { mainPrice, needsOf, needsWork, setMainPrice } from "./editor/ProductBas
 export function EditableName({ value, onSave, className = "" }: { value: string; onSave: (name: string) => void; className?: string }) {
   const [v, setV] = useState(value);
   const [was, setWas] = useState(value);
+  // Escape cancels: the blur that follows must not save what was typed
+  const cancelled = useRef(false);
   if (value !== was) {
     setWas(value);
     setV(value);
@@ -40,11 +42,17 @@ export function EditableName({ value, onSave, className = "" }: { value: string;
           e.currentTarget.blur();
         }
         if (e.key === "Escape") {
+          e.stopPropagation();
+          cancelled.current = true;
           setV(value);
           e.currentTarget.blur();
         }
       }}
       onBlur={() => {
+        if (cancelled.current) {
+          cancelled.current = false;
+          return;
+        }
         const t = v.trim();
         if (!t) setV(value);
         else if (t !== value) onSave(t);
@@ -56,6 +64,8 @@ export function EditableName({ value, onSave, className = "" }: { value: string;
 export function EditablePrice({ value, onSave, label, className = "" }: { value: number; onSave: (price: number) => void; label: string; className?: string }) {
   const [v, setV] = useState(value ? String(value) : "");
   const [was, setWas] = useState(value);
+  // Escape cancels: the blur that follows must not save what was typed
+  const cancelled = useRef(false);
   if (value !== was) {
     setWas(value);
     setV(value ? String(value) : "");
@@ -73,11 +83,19 @@ export function EditablePrice({ value, onSave, label, className = "" }: { value:
         onKeyDown={(e) => {
           if (e.key === "Enter") e.currentTarget.blur();
           if (e.key === "Escape") {
+            e.stopPropagation();
+            cancelled.current = true;
             setV(value ? String(value) : "");
             e.currentTarget.blur();
           }
         }}
-        onBlur={() => Number(v) !== value && onSave(Number(v) || 0)}
+        onBlur={() => {
+          if (cancelled.current) {
+            cancelled.current = false;
+            return;
+          }
+          if (Number(v) !== value) onSave(Number(v) || 0);
+        }}
       />
     </label>
   );
@@ -112,6 +130,13 @@ export default function ProductEditor({
   const savedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   // Add stock / Stock adjustment, in a dialog over the panel; the shop's GST slab for its form
   const [stockOpen, setStockOpen] = useState(false);
+  // typing in the stock form: Escape, Done and the backdrop ask first
+  const [stockTyped, setStockTyped] = useState(false);
+  const closeStock = () => {
+    if (!askDiscard(stockTyped)) return;
+    setStockTyped(false);
+    setStockOpen(false);
+  };
   const [shopRate, setShopRate] = useState(18);
   useEffect(() => {
     getSettings().then((s) => setShopRate(s.gst_rate), () => {});
@@ -296,10 +321,12 @@ export default function ProductEditor({
           onVariant={(v, patch) => run(() => api.upsertVariant(product.id, { ...v, ...patch }))}
           onDeleteVariant={(v) => run(() => api.deleteVariant(v.id))}
           boxes={boxMode ? { setup: boxSetup, onAdd: addBox } : null}
-          onAdd={() =>
-            run(() =>
-              api.upsertVariant(product.id, { label: many ? "New size or colour" : "Size or colour 2", price: mainPrice(product), is_visible: true, sort_order: product.variants.length }),
-            )
+          onAdd={(label, renameFirst) =>
+            run(async () => {
+              const first = product.variants.find((v) => !v.unit_variant_id);
+              if (renameFirst && first && renameFirst !== first.label) await api.upsertVariant(product.id, { id: first.id, label: renameFirst });
+              await api.upsertVariant(product.id, { label, price: mainPrice(product), is_visible: true, sort_order: product.variants.length });
+            })
           }
           photos={(v) => (
             <PhotoGroup
@@ -329,16 +356,16 @@ export default function ProductEditor({
           Description, type and sub-categories, codes, collections and the search listing are on the <Link href={fullHref}>full page</Link>.
         </p>
       </div>
-      <Dialog open={stockOpen} onClose={() => setStockOpen(false)} wide>
+      <Dialog open={stockOpen} onClose={() => (setStockTyped(false), setStockOpen(false))} dirty={stockTyped} wide>
         {stockOpen && (
           <div style={{ display: "grid", gap: 8 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
               <b>{product.name}</b>
-              <button type="button" className="adm-btn" onClick={() => setStockOpen(false)}>
+              <button type="button" className="adm-btn" onClick={closeStock}>
                 Done
               </button>
             </div>
-            <ProductStock product={product} rules={{ rate: product.gst_rate ?? shopRate }} onChanged={() => void run(async () => {})} />
+            <ProductStock product={product} rules={{ rate: product.gst_rate ?? shopRate }} onChanged={() => void run(async () => {})} onDirty={setStockTyped} />
           </div>
         )}
       </Dialog>

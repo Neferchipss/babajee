@@ -32,9 +32,31 @@ function NewProduct() {
   const [price, setPrice] = useState("");
   // how many there are now; empty: none yet (sold out until stock is added)
   const [opening, setOpening] = useState("");
+  // sizes or colours from the start: both names at once (no "Default" left on the shop)
+  const [sizes, setSizes] = useState<{ a: string; b: string } | null>(null);
   const [files, setFiles] = useState<{ file: File; url: string }[]>([]);
   const [err, setErr] = useState("");
   const [saving, setSaving] = useState<"" | "live" | "draft">("");
+  // a new category, named right here (a new shop has none yet)
+  const [newCat, setNewCat] = useState<string | null>(null);
+  async function addCategory() {
+    const n = (newCat ?? "").trim();
+    if (!n) return;
+    let slug = slugify(n);
+    for (let k = 2; categories.some((c) => c.slug === slug); k++) slug = `${slugify(n)}-${k}`;
+    try {
+      await api.createCategory({ slug, name: n, sort_order: categories.length });
+      const cats = await api.listCategories();
+      setCategories(cats);
+      const made = cats.find((c) => c.slug === slug);
+      if (made) setCategoryId(made.id);
+      setNewCat(null);
+      setErr("");
+      toast(`Category ${n} added, on the shop`);
+    } catch (x) {
+      setErr(errText(x));
+    }
+  }
   const pick = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -47,7 +69,7 @@ function NewProduct() {
   }, []);
 
   // typing in it asks before leaving the page
-  useLeaveGuard(!saving && !!(name.trim() || price || opening || files.length));
+  useLeaveGuard(!saving && !!(name.trim() || price || opening || files.length || sizes?.a || sizes?.b));
   const p = Math.round((Number(price) || 0) * 100) / 100;
   const rule = publishCheck({ name, prices: [p], photos: files.length, hsn: "" });
 
@@ -55,6 +77,7 @@ function NewProduct() {
     if (!name.trim()) return setErr("Give it a name first.");
     if (!categoryId) return setErr("Choose its category first.");
     if (live && !rule.ok) return setErr(blockedText(rule.missing) + " Or save it as a draft.");
+    if (sizes && (!sizes.a.trim() || !sizes.b.trim())) return setErr("Name both sizes or colours, or remove them.");
     setSaving(live ? "live" : "draft");
     setErr("");
     try {
@@ -70,12 +93,13 @@ function NewProduct() {
       let made = await api.getProduct(id);
       if (made && !live) await api.setProductStatus(made, "draft");
       const v = made?.variants[0];
-      if (v && p > 0) await api.upsertVariant(id, { id: v.id, price: p });
+      if (v && (p > 0 || sizes)) await api.upsertVariant(id, { id: v.id, price: p, ...(sizes ? { label: sizes.a.trim() } : {}) });
+      if (sizes) await api.upsertVariant(id, { label: sizes.b.trim(), price: p, is_visible: true, sort_order: 1 });
       for (let i = 0; i < files.length; i++) await api.uploadProductImage(id, files[i].file, i, null);
       made = await api.getProduct(id);
       if (made && live && made.status !== "published") await api.setProductStatus(made, "published");
       // the opening stock (as Add stock without a bill); none: it shows as sold out
-      const qty = Number(opening) || 0;
+      const qty = sizes ? 0 : Number(opening) || 0;
       let stockNote = ` ${SOLD_OUT_UNTIL}`;
       if (qty > 0) {
         try {
@@ -124,26 +148,86 @@ function NewProduct() {
         </label>
         <label className="adm-label">
           Category
-          <select className="adm-input" value={categoryId} required aria-invalid={!!err && !categoryId} onChange={(e) => setCategoryId(e.target.value)}>
+          <select
+            className="adm-input"
+            value={newCat !== null ? "__new" : categoryId}
+            required
+            aria-invalid={!!err && !categoryId}
+            onChange={(e) => {
+              if (e.target.value === "__new") return setNewCat("");
+              setNewCat(null);
+              setCategoryId(e.target.value);
+            }}
+          >
             <option value="" disabled>
-              Choose a category
+              {categories.length ? "Choose a category" : "No categories yet: add one"}
             </option>
             {categories.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
               </option>
             ))}
+            <option value="__new">+ New category…</option>
           </select>
         </label>
+        {newCat !== null && (
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <input
+              className="adm-input"
+              style={{ flex: "1 1 200px" }}
+              autoFocus
+              maxLength={60}
+              aria-label="New category name"
+              placeholder="New category's name"
+              value={newCat}
+              onChange={(e) => setNewCat(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.stopPropagation();
+                  setNewCat(null);
+                }
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void addCategory();
+                }
+              }}
+            />
+            <button type="button" className="adm-btn" disabled={!newCat.trim()} title={newCat.trim() ? undefined : "Type a name first"} onClick={() => void addCategory()}>
+              Add category
+            </button>
+            <button type="button" className="adm-btn" onClick={() => setNewCat(null)}>
+              Cancel
+            </button>
+          </div>
+        )}
         <label className="adm-label">
           Selling price, ₹
           <input className="adm-input" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value.replace(/[^\d.]/g, "").replace(/(\..*)\./g, "$1"))} placeholder="Needed to go on the shop" />
         </label>
+        {sizes ? (
+          <fieldset className="adm-label" style={{ border: 0, padding: 0, margin: 0, display: "grid", gap: 6 }}>
+            <legend style={{ padding: 0 }}>Sizes or colours</legend>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <input className="adm-input" style={{ flex: "1 1 140px" }} aria-label="First size or colour" placeholder="First, e.g. Red" maxLength={80} value={sizes.a} onChange={(e) => setSizes({ ...sizes, a: e.target.value })} autoFocus />
+              <input className="adm-input" style={{ flex: "1 1 140px" }} aria-label="Second size or colour" placeholder="Second, e.g. Blue" maxLength={80} value={sizes.b} onChange={(e) => setSizes({ ...sizes, b: e.target.value })} />
+              <button type="button" className="adm-btn" onClick={() => setSizes(null)}>
+                Remove
+              </button>
+            </div>
+            <small className="adm-muted">Both start at the price above. Add each one&apos;s stock, and more sizes or colours, on its page afterwards.</small>
+          </fieldset>
+        ) : (
+          <button type="button" className="adm-btn" style={{ justifySelf: "start" }} onClick={() => setSizes({ a: "", b: "" })} title="Sizes, colours or packs, each with its own price and stock">
+            + Sizes or colours
+          </button>
+        )}
+        {!sizes && (
         <label className="adm-label">
           Opening stock
           <input className="adm-input" inputMode="numeric" value={opening} onChange={(e) => setOpening(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="How many you have now" />
           <small className="adm-muted">{opening ? "Counted in when it's added, without a bill." : "Empty: it shows as sold out until you add stock."}</small>
         </label>
+        )}
         <div className="adm-label">
           Photos
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>

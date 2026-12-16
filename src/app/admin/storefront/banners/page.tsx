@@ -30,7 +30,9 @@ export default function BannersPage() {
 // banner settles even when the database adds its own (updated_at, position)
 const FIELDS = ["title", "subtitle", "image_url", "link_url", "button_label", "tone", "starts_at", "ends_at", "is_visible"] as const;
 const same = (a: Banner, b: Banner) => FIELDS.every((k) => (a[k] ?? null) === (b[k] ?? null));
-const NEW: Omit<Banner, "id" | "position"> = { title: "New banner", subtitle: "", image_url: "", link_url: "/shop/", button_label: "Shop now", tone: "gold", starts_at: null, ends_at: null, is_visible: false };
+// a new banner starts empty and on the homepage (as in the Aronium design):
+// "Save and show" puts it live; untick On the homepage to save it hidden
+const NEW: Omit<Banner, "id" | "position"> = { title: "", subtitle: "", image_url: "", link_url: "/shop/", button_label: "Shop now", tone: "gold", starts_at: null, ends_at: null, is_visible: true };
 
 function BannersPageOriginal() {
   const [list, setList] = useState<Banner[] | null>(null);
@@ -112,14 +114,16 @@ function BannerEditor({ b, first, last, onMove, onDelete, onChanged }: { b: Bann
   // what is saved now; after Save the editor settles until the next change
   const [saved, setSaved] = useState(b);
   const [busy, setBusy] = useState(false);
-  const dirty = isNew || !same(d, saved);
+  const dirty = isNew ? !!d.title.trim() : !same(d, saved);
   useLeaveGuard(isNew ? !same(d, b) : dirty);
   const set = (p: Partial<Banner>) => setD({ ...d, ...p });
 
   // On the homepage: saves at once, with Undo. With unsaved edits, putting it
   // on saves them too, so the homepage never shows the old words.
   async function show(on: boolean) {
-    if (isNew || (on && dirty)) return save({ is_visible: on });
+    // a new banner: the tick only says how Save puts it
+    if (isNew) return setD((x) => ({ ...x, is_visible: on }));
+    if (on && dirty) return save({ is_visible: on });
     setD((x) => ({ ...x, is_visible: on }));
     try {
       await saveRow("site_banners", { id: d.id, is_visible: on });
@@ -151,7 +155,7 @@ function BannerEditor({ b, first, last, onMove, onDelete, onChanged }: { b: Bann
       } else await saveRow("site_banners", next);
       setD(next);
       setSaved(next);
-      toast(next.is_visible ? (isNew ? "Banner added and on the homepage" : "Banner saved and on the homepage") : isNew ? "Banner added, off the homepage until you tick On the homepage" : "Banner saved");
+      toast(next.is_visible ? (isNew ? "Banner added and on the homepage" : "Banner saved and on the homepage") : isNew ? "Banner saved, off the homepage until you tick On the homepage" : "Banner saved");
       onChanged();
     } catch (e) {
       toastError(e);
@@ -245,8 +249,8 @@ function BannerEditor({ b, first, last, onMove, onDelete, onChanged }: { b: Bann
         </label>
       </div>
       <div className="adm-actions">
-        <button type="button" className="adm-btn pri" disabled={busy || !dirty} title={dirty ? undefined : "Nothing changed yet"} onClick={() => save()}>
-          Save
+        <button type="button" className="adm-btn pri" disabled={busy || !dirty} title={dirty ? undefined : isNew ? "Type a heading first" : "Nothing changed yet"} onClick={() => save()}>
+          {isNew ? (d.is_visible ? "Save and show" : "Save hidden") : "Save"}
         </button>
         {d.image_url && (
           <button type="button" className="adm-btn" onClick={() => set({ image_url: "" })}>

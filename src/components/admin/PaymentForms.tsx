@@ -11,7 +11,9 @@ import { addCustomerNote, addOrderComment, errText, markPaid, type Order, type S
 // from the Payment pending tab and from the order itself.
 
 export function MarkPaidForm({ order: o, methods, onDone, onCancel, onDirty }: { order: Order; methods: string[]; onDone: () => void; onCancel: () => void; onDirty?: (dirty: boolean) => void }) {
-  const [method, setMethod] = useState(methods[0] ?? "");
+  // no way to pay is picked for you: each one is its own button, and saves
+  const [method, setMethod] = useState("");
+  const [doing, setDoing] = useState("");
   const [other, setOther] = useState("");
   const [ref, setRef] = useState("");
   const [day, setDay] = useState(isoDay(0));
@@ -20,17 +22,19 @@ export function MarkPaidForm({ order: o, methods, onDone, onCancel, onDirty }: {
   const [err, setErr] = useState("");
   const chosen = method === "__other" ? other.trim() : method;
   // cash has no transaction number; everything else usually does
-  const wantsRef = !/cash/i.test(chosen);
+  const wantsRef = !chosen || !/cash/i.test(chosen);
   const dirty = !!(ref.trim() || note.trim() || other.trim());
-  useEffect(() => onDirty?.(dirty), [dirty, onDirty]);
+  useEffect(() => {
+    onDirty?.(dirty);
+  }, [dirty, onDirty]);
 
-  async function save(e: React.FormEvent) {
-    e.preventDefault();
+  async function pay(how: string) {
     setErr("");
-    if (!chosen) return setErr("Choose how it was paid.");
+    if (!how) return setErr("Type how it was paid.");
+    setDoing(how);
     setBusy(true);
     try {
-      await markPaid(o.id, { method: chosen, reference: ref.trim(), received: day, note: note.trim() });
+      await markPaid(o.id, { method: how, reference: ref.trim(), received: day, note: note.trim() });
       onDone();
     } catch (x) {
       setErr(errText(x));
@@ -39,25 +43,11 @@ export function MarkPaidForm({ order: o, methods, onDone, onCancel, onDirty }: {
   }
 
   return (
-    <form method="dialog" onSubmit={save} className="pay-form">
+    <form method="dialog" onSubmit={(e) => (e.preventDefault(), method === "__other" && void pay(other.trim()))} className="pay-form">
       <h2>Mark {o.order_number} paid</h2>
       <p className="adm-muted" style={{ margin: 0 }}>
-        {money(o.total)} from {o.contact_name}. This issues the invoice and emails the customer that their order is confirmed.
+        {money(o.total)} from {o.contact_name}. This issues the invoice and emails the customer that their order is confirmed. Fill in a reference if you have one, then press how it was paid.
       </p>
-      <fieldset className="adm-fieldset">
-        <legend>How was it paid?</legend>
-        <div className="adm-chips">
-          {methods.map((m) => (
-            <button key={m} type="button" className={`adm-chip ${method === m ? "is-on" : ""}`} aria-pressed={method === m} onClick={() => setMethod(m)}>
-              {m}
-            </button>
-          ))}
-          <button type="button" className={`adm-chip ${method === "__other" ? "is-on" : ""}`} aria-pressed={method === "__other"} onClick={() => setMethod("__other")}>
-            Other
-          </button>
-        </div>
-        {method === "__other" && <input className="adm-input" placeholder="e.g. Cheque" maxLength={40} value={other} onChange={(e) => setOther(e.target.value)} aria-label="Other method" autoFocus />}
-      </fieldset>
       <label className="adm-label">
         <span>
           {wantsRef ? "Transaction reference (UTR or UPI ref)" : "Reference"} <span className="adm-muted">· optional</span>
@@ -77,13 +67,31 @@ export function MarkPaidForm({ order: o, methods, onDone, onCancel, onDirty }: {
           <input className="adm-input" maxLength={500} placeholder="e.g. paid to the shop's UPI" value={note} onChange={(e) => setNote(e.target.value)} />
         </label>
       </div>
+      <fieldset className="adm-fieldset">
+        <legend>How was it paid? (saves at once)</legend>
+        <div className="adm-chips">
+          {methods.map((m) => (
+            <button key={m} type="button" className="adm-btn pri" disabled={busy} onClick={() => void pay(m)} title={`Marks it paid by ${m}, ${money(o.total)}`}>
+              {busy && doing === m ? "Saving…" : `Paid by ${m}`}
+            </button>
+          ))}
+          <button type="button" className={`adm-chip ${method === "__other" ? "is-on" : ""}`} aria-pressed={method === "__other"} disabled={busy} onClick={() => setMethod("__other")}>
+            Other…
+          </button>
+        </div>
+        {method === "__other" && (
+          <div className="adm-actions">
+            <input className="adm-input" placeholder="e.g. Cheque" maxLength={40} value={other} onChange={(e) => setOther(e.target.value)} aria-label="Other way it was paid" autoFocus />
+            <button className="adm-btn pri" disabled={busy || !other.trim()} title={other.trim() ? undefined : "Type how it was paid first"}>
+              {busy ? "Saving…" : `Mark paid · ${money(o.total)}`}
+            </button>
+          </div>
+        )}
+      </fieldset>
       {err && <p className="adm-err">{err}</p>}
       <div className="adm-actions" style={{ justifyContent: "flex-end" }}>
         <button type="button" className="adm-btn" onClick={() => askDiscard(dirty) && onCancel()}>
           Back
-        </button>
-        <button className="adm-btn pri" disabled={busy}>
-          {busy ? "Saving" : `Mark paid · ${money(o.total)}`}
         </button>
       </div>
     </form>
@@ -107,7 +115,9 @@ export function LogContactForm({ order: o, userId, onDone, onCancel, onDirty }: 
   const unpaid = o.status === "pending";
   const outcomes = unpaid ? OUTCOMES : AFTER;
   const dirty = !!(outcome || note.trim());
-  useEffect(() => onDirty?.(dirty), [dirty, onDirty]);
+  useEffect(() => {
+    onDirty?.(dirty);
+  }, [dirty, onDirty]);
   // a guest order has no account, so no follow-up can go on Home: the order's
   // activity carries it instead, marked plainly
   const wantsFollow = outcome === "Call back" || outcome === "Will pay later";

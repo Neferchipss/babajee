@@ -9,6 +9,7 @@ import { getSupabase } from "@/lib/supabase";
 import { ArEmpty, ArGrid, ArScreen, ArSection, ArToolbar, menuOf, useArKeys, type ArCol, type ArMenuItem } from "./aronium-kit";
 import { ArField, ArHelp, ArPanel } from "./aronium-help";
 import { ArSubTabs } from "./aronium-d-kit";
+import "./aronium-screens-b.css";
 
 // Online shop • Messages, as one of Aronium's document screens: what people
 // send from the Contact page, one row each, Open / Replied / Closed as tabs
@@ -113,6 +114,23 @@ export default function AroniumMessages() {
 
   const cols: ArCol<Msg>[] = [
     { k: "date", label: "Date", render: (m) => when(m.created_at), sort: (m) => m.created_at },
+    // reply straight from the row, one click, as on Legacy's cards
+    {
+      k: "reply",
+      label: "Reply",
+      render: (m) => (
+        <span style={{ display: "inline-flex", gap: 10, whiteSpace: "nowrap" }}>
+          <button type="button" className="arb-link" title={`Email ${m.email}; marks it replied`} onClick={(e) => (e.stopPropagation(), email(m))}>
+            Email
+          </button>
+          {wa(m) && (
+            <button type="button" className="arb-link" title={`WhatsApp ${m.phone}; marks it replied`} onClick={(e) => (e.stopPropagation(), whatsapp(m))}>
+              WhatsApp
+            </button>
+          )}
+        </span>
+      ),
+    },
     { k: "name", label: "Name", render: (m) => m.name, sort: (m) => m.name.toLowerCase() },
     { k: "topic", label: "Topic", render: (m) => TOPIC[m.topic] ?? m.topic, sort: (m) => m.topic },
     { k: "order", label: "Order", render: (m) => m.order_number },
@@ -262,7 +280,7 @@ export default function AroniumMessages() {
 
       <ArHelp open={help} onClose={() => setHelp(false)} title="Messages">
         <p>What people send from the shop&apos;s Contact page. The site never answers by itself: reply by email or WhatsApp, then mark the message replied, or close it.</p>
-        <p>Click a row to read it underneath, with its staff note (only staff see it) and the reply buttons. Replying by email or WhatsApp marks it replied; Reopen it if the reply wasn&apos;t sent. Right-click a row for everything you can do with it.</p>
+        <p>Email or WhatsApp on a row replies straight away. Click a row to read it underneath, with its staff note (only staff see it) and the reply buttons. Replying by email or WhatsApp marks it replied; Reopen it if the reply wasn&apos;t sent. Right-click a row for everything you can do with it.</p>
       </ArHelp>
     </ArScreen>
   );

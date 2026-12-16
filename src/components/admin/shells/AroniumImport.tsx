@@ -69,9 +69,21 @@ export default function AroniumImport() {
 
   async function apply() {
     if (!plan) return;
-    const res = await runImport(api, plan, (done, of) => setGoing({ done, of }), { live });
+    setErr("");
+    let res: ImportResult;
+    // a failure says so in plain words and never leaves the button on "Saving x of y"
+    try {
+      res = await runImport(api, plan, (done, of) => setGoing({ done, of }), { live });
+    } catch (e) {
+      const msg = `The import stopped before it finished (${errText(e)}). Check the products list, then try again for anything missing.`;
+      setErr(msg);
+      toastError(msg);
+      await load().catch(() => {});
+      return;
+    } finally {
+      setGoing(null);
+    }
     const stockNote = noStockNote(plan);
-    setGoing(null);
     setResult(res);
     setPlan(null);
     if (res.failed.length) toastError(`${res.failed.length} row${res.failed.length === 1 ? "" : "s"} didn't go in: see the list`);

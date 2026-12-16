@@ -61,7 +61,10 @@ export default function Onboard({ embedded = false, onDone, onClose }: { embedde
   }, [wait]);
 
   // already signed in: straight on, or to the details still missing
-  const incomplete = status === "in" && profile && (!profile.full_name.trim() || !profile.date_of_birth || !profile.phone.trim());
+  // staff on the way into the admin go straight there: the customer's "who to
+  // deliver to" step is for shopping (signing in from the shop still asks)
+  const staffIn = next.startsWith("/admin") || (embedded && typeof window !== "undefined" && window.location.pathname.includes("/admin"));
+  const incomplete = status === "in" && profile && !staffIn && (!profile.full_name.trim() || !profile.date_of_birth || !profile.phone.trim());
   const [shownDetails, setShownDetails] = useState(false);
   if (incomplete && !shownDetails) {
     setShownDetails(true);

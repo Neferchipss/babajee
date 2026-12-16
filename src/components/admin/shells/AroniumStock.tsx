@@ -5,13 +5,13 @@ import { companyOf, type Company } from "@/components/admin/print/docs";
 import { printSheets } from "@/components/admin/print/printing";
 import { toast, toastError } from "@/components/admin/Toaster";
 import type { SheetDoc, SheetRow } from "@/lib/print-sheet";
-import { Dialog, money } from "@/components/admin/ui";
+import { askDiscard, Dialog, money } from "@/components/admin/ui";
+import { adminHref } from "@/lib/admin-style";
 import { adminApi } from "@/lib/admin-api";
 import type { AdminCategory, AdminProduct, AdminVariant } from "@/lib/admin-data";
 import { download } from "@/lib/orders-csv";
 import { errText, getPurchases, getSettings, type Purchase } from "@/lib/orders-db";
 import { correctStock, setCounting as setCountingDb } from "@/lib/stock-in/db";
-import { Confirm } from "@/components/admin/kit";
 import BuyingPrice from "@/components/admin/stock/BuyingPrice";
 import ProductStock from "@/components/admin/stock/ProductStock";
 import CountAll from "@/components/admin/stock/CountAll";
@@ -72,9 +72,14 @@ export default function AroniumStock() {
   const asked = params.get("show") as Show | null;
   const [show, setShow] = useState<Show>(focus ? "all" : asked && SHOWS.includes(asked) ? asked : "all");
   const [shopLow, setShopLow] = useState(3);
-  const [stopping, setStopping] = useState<Row | null>(null);
   const [pricing, setPricing] = useState<Row | null>(null);
-  const [managing, setManaging] = useState<Row | null>(null);
+  const [managing, setManagingRow] = useState<Row | null>(null);
+  // a box size to start the add-stock form on (the row's "Add boxes")
+  const [unit, setUnit] = useState<string | undefined>(params.get("unit") ?? undefined);
+  const setManaging = (r: Row | null, box?: string) => (setUnit(box), setManagingRow(r));
+  // something typed in the add-stock form and not saved yet
+  const [typed, setTyped] = useState(false);
+  const [countTyped, setCountTyped] = useState(false);
   // ?manage=<product>[&opt=<option>] (a product's page, a new product's
   // message): its add-stock form opens straight away, as on Legacy
   const [askedManage, setAskedManage] = useState(params.get("manage"));
@@ -166,14 +171,19 @@ export default function AroniumStock() {
   // the open row, read again after every change so its count is fresh
   const askedRow = askedManage ? (all.find((r) => r.p.id === askedManage && r.v.id === params.get("opt")) ?? all.find((r) => r.p.id === askedManage && (!r.v.track_stock || r.v.stock_qty <= 0)) ?? all.find((r) => r.p.id === askedManage) ?? null) : null;
   const man = managing ? (all.find((r) => r.v.id === managing.v.id) ?? managing) : askedRow;
-  const closeManage = () => {
+  // closed (Escape asks in the Dialog first): the address keeps ?demo and ?look
+  const shut = () => {
+    setTyped(false);
     setManaging(null);
     if (askedManage) {
       setAskedManage(null);
-      router.replace(`/admin/inventory/stock?${focus ? `product=${focus}&` : ""}${demoQ}`, { scroll: false });
+      router.replace(adminHref(`/admin/inventory/stock${focus ? `?product=${focus}` : ""}`), { scroll: false });
     }
   };
+  // Done: typed work asks before it goes
+  const closeManage = () => askDiscard(typed) && shut();
   const m = (n: number | null) => (n == null ? "" : money(Math.round(n * 100) / 100));
+  const bigBox = (r: Row) => r.p.variants.filter((b) => b.unit_variant_id === r.v.id).sort((a, b) => b.pack_of - a.pack_of)[0] ?? null;
 
   const cols: ArCol<Row>[] = [
     {
@@ -196,9 +206,32 @@ export default function AroniumStock() {
       ),
     },
     {
+      k: "box",
+      label: "",
+      // an option that comes in boxes: straight to adding boxes of the biggest size
+      render: (r) => {
+        const b = bigBox(r);
+        return b ? (
+          <button
+            type="button"
+            className="ars-rowbtn"
+            title={`Add stock to ${name(r)} in boxes of ${b.pack_of}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              setSel(r.v.id);
+              setManaging(r, b.id);
+            }}
+            onDoubleClick={(e) => e.stopPropagation()}
+          >
+            Add boxes
+          </button>
+        ) : null;
+      },
+    },
+    {
       k: "count",
       label: "Counting",
-      // one click, as on Legacy: on at once (with Undo), off asks first
+      // one click, as on Legacy: on or off at once, with Undo
       render: (r) => (
         <span onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
           <ArSwitch on={r.v.track_stock} label={r.v.track_stock ? "Counted" : "Off"} disabled={busyId === r.v.id} onChange={() => (setSel(r.v.id), toggleCount(r))} title={r.v.track_stock ? `Stop counting ${name(r)}` : `Start counting ${name(r)}`} />
@@ -275,19 +308,18 @@ export default function AroniumStock() {
     setBusyId(r.v.id);
     try {
       await setCountingDb(r.v.id, on, note);
-      // put back with one click (the history keeps both lines)
-      toast(on ? `Counting ${name(r)}` : "Stopped counting", { undo: () => void count(r, !on, "Undone") });
+      // one click either way, put back with Undo (the history keeps both lines)
+      toast(on ? `Counting ${name(r)}` : `Stopped counting ${name(r)}. Its number is kept; checkout no longer limits sales to it.`, { undo: () => void count(r, !on, "Undone") });
       await load();
     } catch (e) {
       toastError(errText(e));
     }
     setBusyId("");
-    setStopping(null);
   }
+  // one click, as on Legacy: on or off at once, with Undo on the message
   const toggleCount = (r: Row | null) => {
     if (!r || busyId) return;
-    if (r.v.track_stock) setStopping(r);
-    else void count(r, true);
+    void count(r, !r.v.track_stock);
   };
   const demoQ = isAdminDemo() ? "demo=1" : "";
   useArKeys({ refresh: () => void load(), edit: () => picked && setManaging(picked) });
@@ -300,7 +332,7 @@ export default function AroniumStock() {
     { label: r?.v.track_stock === false ? "Start counting" : "Stop counting", disabled: !r || !!busyId, onClick: () => toggleCount(r) },
     "-",
     { label: "Print or save as PDF", key: "Ctrl+P", disabled: !shown.length, onClick: printStock },
-    { label: "Stock history", onClick: () => router.push(`/admin/inventory/history${demoQ ? `?${demoQ}` : ""}`) },
+    { label: "Stock history", onClick: () => router.push(adminHref("/admin/inventory/history")) },
     "-",
     { label: "Refresh", key: "F5", onClick: () => void load() },
   ];
@@ -312,6 +344,7 @@ export default function AroniumStock() {
           { icon: "import", label: "Stock in", href: `/admin/inventory/purchases?new=bill${demoQ ? `&${demoQ}` : ""}`, title: "Enter a new supplier bill" },
           { icon: "paid", label: !picked ? "Counting" : picked.v.track_stock ? "Stop counting" : "Start counting", disabled: !picked || !!busyId, reason: !picked ? rowFirst : "Wait a moment", onClick: () => toggleCount(picked) },
           { icon: "tag", label: "Buying price", disabled: !picked, reason: rowFirst, onClick: () => picked && setPricing(picked), title: "Set or correct the average buying price" },
+          { icon: "open", label: "Purchases", href: `/admin/inventory/purchases${demoQ ? `?${demoQ}` : ""}`, title: "The supplier bills posted so far" },
           { icon: "history", label: "Stock history", href: `/admin/inventory/history${demoQ ? `?${demoQ}` : ""}`, title: "Every stock change" },
           { icon: "print", label: "Print", disabled: !shown.length, onClick: printStock, title: "The list as shown, as an A4 sheet. For a PDF, pick “Save as PDF” as the printer." },
           { icon: "excel", label: "Excel", disabled: !shown.length, onClick: excel },
@@ -369,7 +402,7 @@ export default function AroniumStock() {
           {focus && (
             <p className="ars-focus">
               Showing one product{pool[0] ? `: ${pool[0].p.name}` : ""}.{" "}
-              <button type="button" onClick={() => router.replace(`/admin/inventory/stock${demoQ ? `?${demoQ}` : ""}`)}>
+              <button type="button" onClick={() => router.replace(adminHref("/admin/inventory/stock"))}>
                 Show all
               </button>
             </p>
@@ -423,13 +456,13 @@ export default function AroniumStock() {
         <p className="arf-note ars-pad">
           {show === "counted" && !counted.length ? "No option counts stock yet. Add stock to one, or use Count them all." : focus && !pool.length ? "That product isn't in the list. " : "Nothing matches. Try Everything, or clear the search."}{" "}
           {(show !== "all" || focus) && (
-            <button type="button" className="ars-rowbtn" onClick={() => (setShow("all"), focus && router.replace(`/admin/inventory/stock${demoQ ? `?${demoQ}` : ""}`))}>
+            <button type="button" className="ars-rowbtn" onClick={() => (setShow("all"), focus && router.replace(adminHref("/admin/inventory/stock")))}>
               Show everything
             </button>
           )}
         </p>
       )}
-      <Dialog open={!!man} onClose={closeManage} wide>
+      <Dialog open={!!man} onClose={shut} wide dirty={typed}>
         {man && (
           <div className="inv-manage">
             <div className="prd-card-head">
@@ -438,7 +471,7 @@ export default function AroniumStock() {
                 Done
               </button>
             </div>
-            <ProductStock key={man.v.id} product={man.p} focus={man.v.id} rules={{ rate: man.p.gst_rate ?? shopRate }} onChanged={() => void load()} />
+            <ProductStock key={`${man.v.id}-${unit ?? ""}`} product={man.p} focus={man.v.id} unit={unit} rules={{ rate: man.p.gst_rate ?? shopRate }} onChanged={() => void load()} onDirty={setTyped} />
           </div>
         )}
       </Dialog>
@@ -454,25 +487,19 @@ export default function AroniumStock() {
           toast("Buying price saved");
         }}
       />
-      <Confirm
-        open={!!stopping}
-        title={`Stop counting ${stopping ? name(stopping) : ""}?`}
-        body="Its number is kept, but checkout stops limiting sales to it and it leaves the low-stock alerts. You can switch counting back on any time."
-        confirmLabel="Stop counting"
-        danger={false}
-        onConfirm={() => stopping && void count(stopping, false)}
-        onCancel={() => setStopping(null)}
-      />
-      <Dialog open={counting !== null} onClose={() => setCounting(null)}>
+      <Dialog open={counting !== null} onClose={() => (setCountTyped(false), setCounting(null))} dirty={countTyped}>
         {counting && (
           <QuickInventory
             row={counting}
             label={name(counting)}
-            onCancel={() => setCounting(null)}
+            onTyped={setCountTyped}
+            onCancel={() => askDiscard(countTyped) && (setCountTyped(false), setCounting(null))}
             onDone={() => {
+              setCountTyped(false);
               setCounting(null);
               void load();
             }}
+            onUndone={() => void load()}
           />
         )}
       </Dialog>
@@ -480,10 +507,14 @@ export default function AroniumStock() {
   );
 }
 
-function QuickInventory({ row, label, onCancel, onDone }: { row: Row; label: string; onCancel: () => void; onDone: () => void }) {
+function QuickInventory({ row, label, onTyped, onCancel, onDone, onUndone }: { row: Row; label: string; onTyped: (typed: boolean) => void; onCancel: () => void; onDone: () => void; onUndone: () => void }) {
   const [count, setCount] = useState(String(row.v.stock_qty));
-  const [note, setNote] = useState("Counted on the shelf");
+  const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const typed = count !== String(row.v.stock_qty) || note.trim() !== "";
+  useEffect(() => {
+    onTyped(typed);
+  }, [typed, onTyped]);
   return (
     <form
       method="dialog"
@@ -494,7 +525,15 @@ function QuickInventory({ row, label, onCancel, onDone }: { row: Row; label: str
         setBusy(true);
         try {
           await correctStock(row.v.id, n, note.trim() || "Quick inventory");
-          toast(`${label}: stock set to ${n}`);
+          // the count before can be put back (the history keeps both lines)
+          const was = row.v.stock_qty;
+          toast(`${label}: stock set to ${n}`, {
+            undo: () =>
+              void correctStock(row.v.id, was, "Undone").then(
+                () => (toast(`${label}: stock put back to ${was}`), onUndone()),
+                (x) => toastError(x),
+              ),
+          });
           onDone();
         } catch (x) {
           toastError(x);
@@ -512,13 +551,13 @@ function QuickInventory({ row, label, onCancel, onDone }: { row: Row; label: str
       </label>
       <label className="adm-label">
         Note
-        <input className="adm-input" value={note} onChange={(e) => setNote(e.target.value)} />
+        <input className="adm-input" value={note} placeholder="Optional, e.g. counted the shelf" onChange={(e) => setNote(e.target.value)} />
       </label>
       <div className="adm-actions" style={{ justifyContent: "flex-end" }}>
         <button type="button" className="adm-btn" onClick={onCancel}>
           Cancel
         </button>
-        <button className="adm-btn pri" disabled={busy || count === "" || Number(count) < 0}>
+        <button className="adm-btn pri" disabled={busy || count === "" || Number(count) < 0} title={count === "" || Number(count) < 0 ? "Type the count you have now" : busy ? "Saving" : undefined}>
           {busy ? "Saving" : "Save"}
         </button>
       </div>

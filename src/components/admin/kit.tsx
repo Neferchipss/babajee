@@ -49,13 +49,32 @@ const onLinkClick = (e: MouseEvent) => {
   if (!a || a.target === "_blank" || a.hasAttribute("download")) return;
   const to = new URL(a.href, window.location.href);
   if (to.origin !== window.location.origin) return;
-  // the same page with another filter keeps what's typed
-  if (to.pathname === window.location.pathname) return;
+  // the same page with another filter keeps what's typed, unless the page
+  // swaps its forms by the address (Storefront › Pages | FAQs: useTabbedForms)
+  if (to.pathname === window.location.pathname && (!tabbedPages || to.search === window.location.search)) return;
   if (!window.confirm(LEAVE_QUESTION)) {
     e.preventDefault();
     e.stopPropagation();
   } else dirtyForms.clear();
 };
+// A tab or chip button that swaps a form away asks first when any guarded
+// form on the page has unsaved typing: `if (!confirmLeave()) return;`.
+// True when nothing is unsaved, or the person chose to leave it.
+export function confirmLeave(): boolean {
+  if (!dirtyForms.size) return true;
+  return window.confirm(LEAVE_QUESTION);
+}
+// A page whose tabs live in the address (?tab=faqs) and swap their forms:
+// a menu link to the same page with another tab asks first too.
+let tabbedPages = 0;
+export function useTabbedForms() {
+  useEffect(() => {
+    tabbedPages++;
+    return () => {
+      tabbedPages--;
+    };
+  }, []);
+}
 export function useLeaveGuard(dirty: boolean) {
   useEffect(() => {
     if (!dirty) return;

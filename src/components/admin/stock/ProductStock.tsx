@@ -1,8 +1,10 @@
 "use client";
 
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import type { AdminProduct, AdminVariant } from "@/lib/admin-data";
 import { toast, toastError } from "@/components/admin/Toaster";
+import { askDiscard } from "@/components/admin/ui";
+import { adminHref } from "@/lib/admin-style";
 import { formatPrice } from "@/lib/currency";
 import { dayLabel } from "@/lib/dates";
 import { GST_BRACKETS } from "@/lib/gst";
@@ -25,18 +27,26 @@ type Open = { id: string; mode: "add" | "correct" } | null;
 // its form open (a Stock row); a product with one option opens straight on
 // Add stock too, and so does one with several when one of them has no stock
 // yet (a new product: its first stock is the opening count).
+// onDirty: told when something typed here isn't saved yet, so the dialog
+// around it can ask before closing (pass it on as the Dialog's `dirty`).
+// Without onDirty the form guards itself: Escape on the dialog it sits in
+// asks first. unit: open Add stock on that box size (a row's "Add boxes").
 export default function ProductStock({
   product,
   rules,
   onChanged,
   focus,
   start,
+  unit,
+  onDirty,
 }: {
   product: AdminProduct;
   rules: { rate: number };
   onChanged: () => void;
   focus?: string;
   start?: "add" | "correct";
+  unit?: string;
+  onDirty?: (dirty: boolean) => void;
 }) {
   const loose = product.variants.filter((v) => !v.unit_variant_id && (!focus || v.id === focus));
   const [open, setOpen] = useState<Open>(() => {
@@ -71,15 +81,51 @@ export default function ProductStock({
     };
   }, [ids, counts]);
 
-  const pick = (id: string, mode: "add" | "correct") => setOpen({ id, mode });
+  // typed and not saved, per open form
+  const [typed, setTyped] = useState(false);
+  const dirty = typed;
+  const onDirtyRef = useRef(onDirty);
+  useEffect(() => {
+    onDirtyRef.current = onDirty;
+  });
+  useEffect(() => {
+    onDirtyRef.current?.(dirty);
+  }, [dirty]);
+  // closed with nothing kept: the dialog around it isn't holding anything
+  useEffect(() => () => onDirtyRef.current?.(false), []);
+  // nobody listening: Escape on the dialog around this asks first
+  const self = useRef<HTMLElement>(null);
+  const dirtyRef = useRef(dirty);
+  useEffect(() => {
+    dirtyRef.current = dirty;
+  }, [dirty]);
+  const guarded = !!onDirty;
+  useEffect(() => {
+    if (guarded) return;
+    const d = self.current?.closest("dialog");
+    if (!d) return;
+    const cancel = (e: Event) => {
+      if (!askDiscard(dirtyRef.current)) e.preventDefault();
+    };
+    d.addEventListener("cancel", cancel);
+    return () => d.removeEventListener("cancel", cancel);
+  }, [guarded]);
+  // switching to the other form (or another option) drops what was typed: ask
+  const pick = (id: string, mode: "add" | "correct") => {
+    if (open?.id === id && open.mode === mode) return;
+    if (!askDiscard(dirty)) return;
+    setTyped(false);
+    setOpen({ id, mode });
+  };
   const done = () => {
+    setTyped(false);
     // a single option stays open for the next lot; a list folds away
     if (!focus && loose.length > 1) setOpen(null);
     onChanged();
   };
 
   return (
-    <section className="ape-fields stk">
+    <section className="ape-fields stk" ref={self}>
       <h3>Stock</h3>
       <ul className="stk-list">
         {loose.map((v) => {
@@ -110,8 +156,8 @@ export default function ProductStock({
                   Stock adjustment
                 </button>
               </div>
-              {mode === "add" && <AddStock key={`add-${v.id}`} variant={v} boxes={boxes} average={a ?? null} opening={avgRead && a == null && (!v.track_stock || v.stock_qty === 0)} defaultRate={product.gst_rate ?? rules.rate} onDone={done} />}
-              {mode === "correct" && <CorrectCount key={`fix-${v.id}`} variant={v} boxSizes={[...new Set(boxes.map((b) => b.pack_of))].sort((a, b) => b - a)} onDone={done} />}
+              {mode === "add" && <AddStock key={`add-${v.id}`} variant={v} boxes={boxes} unit={unit && boxes.some((b) => b.id === unit) ? unit : ""} average={a ?? null} opening={avgRead && a == null && (!v.track_stock || v.stock_qty === 0)} defaultRate={product.gst_rate ?? rules.rate} onDone={done} onTyped={setTyped} />}
+              {mode === "correct" && <CorrectCount key={`fix-${v.id}`} variant={v} boxSizes={[...new Set(boxes.map((b) => b.pack_of))].sort((a, b) => b - a)} onDone={done} onTyped={setTyped} />}
             </li>
           );
         })}
@@ -122,9 +168,9 @@ export default function ProductStock({
 
 // opening: nothing ever came in for this option (no count, no buying price),
 // so what's typed is its opening stock: how many are on the shelf now
-function AddStock({ variant: v, boxes, average, opening, defaultRate, onDone }: { variant: AdminVariant; boxes: AdminVariant[]; average: number | null; opening?: boolean; defaultRate: number; onDone: () => void }) {
+function AddStock({ variant: v, boxes, unit: startUnit = "", average, opening, defaultRate, onDone, onTyped }: { variant: AdminVariant; boxes: AdminVariant[]; unit?: string; average: number | null; opening?: boolean; defaultRate: number; onDone: () => void; onTyped: (typed: boolean) => void }) {
   // pieces (""), or one of the option's box sizes (the box's id)
-  const [unit, setUnit] = useState("");
+  const [unit, setUnit] = useState(startUnit);
   const [qty, setQty] = useState("");
   const [price, setPrice] = useState("");
   // the typed price is for one piece, or for all the pieces together
@@ -138,6 +184,13 @@ function AddStock({ variant: v, boxes, average, opening, defaultRate, onDone }: 
   const [date, setDate] = useState(today());
   const [suppliers, setSuppliers] = useState<Supplier[] | null>(null);
   const [busy, setBusy] = useState(false);
+  // the bill typed for the last lot stays for the next one: not "unsaved" until it changes
+  const [kept, setKept] = useState("");
+  const billKey = `${supplier}|${newName.trim()}|${billNo.trim()}`;
+  const typedNow = qty !== "" || price.trim() !== "" || (billKey !== "||" && billKey !== kept);
+  useEffect(() => {
+    onTyped(typedNow);
+  }, [typedNow, onTyped]);
 
   useEffect(() => {
     let live = true;
@@ -214,15 +267,30 @@ function AddStock({ variant: v, boxes, average, opening, defaultRate, onDone }: 
           )
         : null;
       const what = box ? `${q} ${unitWord} (${pieces} pieces)` : `${q}`;
+      // its receipt, to open; one of its own (not joined to a bill) can be undone
+      const link = { label: bill ? "Open the bill" : "Open the receipt", href: adminHref(`/admin/inventory/purchases/bill?id=${rid}`) };
+      const undo = joined
+        ? undefined
+        : async () => {
+            try {
+              await m.voidReceipt(rid);
+              toast(`Undone: ${what} taken back off stock`);
+              onDone();
+            } catch (x) {
+              toastError(x);
+            }
+          };
       toast(
         joined
           ? `Added ${what} to bill ${joined.bill_no} (posted ${dayLabel(new Date(joined.created_at).toLocaleDateString("en-CA"))})`
           : bill
             ? `Added ${what} to bill ${billNo.trim()}`
             : `Added ${what} to stock${priced ? "" : ". No price given, so the buying price stays as it was."}`,
+        { link, undo: undo && (() => void undo()) },
       );
       setQty("");
       setPrice("");
+      setKept(billKey);
       setBusy(false);
       onDone();
     } catch (x) {
@@ -422,7 +490,7 @@ function AddStock({ variant: v, boxes, average, opening, defaultRate, onDone }: 
 // A new count, with its reason. An option that comes in boxes is counted as
 // it sits on the shelf: so many boxes of each size, plus the loose pieces;
 // the count saved is the pieces in all of them (0061).
-function CorrectCount({ variant: v, boxSizes, onDone }: { variant: AdminVariant; boxSizes: number[]; onDone: () => void }) {
+function CorrectCount({ variant: v, boxSizes, onDone, onTyped }: { variant: AdminVariant; boxSizes: number[]; onDone: () => void; onTyped: (typed: boolean) => void }) {
   const [count, setCount] = useState("");
   const [boxes, setBoxes] = useState<Record<number, string>>({});
   const [note, setNote] = useState("");
@@ -432,6 +500,10 @@ function CorrectCount({ variant: v, boxSizes, onDone }: { variant: AdminVariant;
   const typed = byBox ? boxSizes.some((size) => (boxes[size] ?? "") !== "") || count.trim() !== "" : count.trim() !== "";
   const total = (Number(count) || 0) + (byBox ? inBoxes : 0);
   const valid = typed && note.trim() !== "";
+  const typedNow = typed || note.trim() !== "";
+  useEffect(() => {
+    onTyped(typedNow);
+  }, [typedNow, onTyped]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -440,7 +512,22 @@ function CorrectCount({ variant: v, boxSizes, onDone }: { variant: AdminVariant;
     try {
       const m = await import("@/lib/stock-in/db");
       await m.correctStock(v.id, total, note.trim());
-      toast(`Stock adjusted to ${total}`);
+      // a count that was kept before can be put back
+      const was = v.track_stock ? v.stock_qty : null;
+      toast(`Stock adjusted to ${total}`, {
+        undo:
+          was == null
+            ? undefined
+            : () =>
+                void m.correctStock(v.id, was, "Undone").then(
+                  () => (toast(`Stock put back to ${was}`), onDone()),
+                  (x) => toastError(x),
+                ),
+      });
+      setCount("");
+      setBoxes({});
+      setNote("");
+      setBusy(false);
       onDone();
     } catch (x) {
       toastError(x);

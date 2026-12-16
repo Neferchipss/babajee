@@ -161,8 +161,9 @@ export function DeleteCategoryDialog({
     if (!cat) return;
     setBusy(true);
     try {
-      if (n) await api.moveProducts(products.map((p) => p.id), target);
-      await api.deleteCategory(cat.id);
+      // the move and the delete together: if it fails, nothing has moved
+      if (n) await api.deleteCategoryMoving(cat.id, target, products.map((p) => p.id));
+      else await api.deleteCategory(cat.id);
       toast(n ? `${plural(n, "product")} moved to ${others.find((c) => c.id === target)?.name}; ${cat.name} deleted` : `${cat.name} deleted`);
       onDone();
     } catch (e) {

@@ -2,20 +2,23 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { listCategories, listProducts, type AdminCategory, type AdminProduct } from "@/lib/admin-data";
-import { counterSales, creditLimitOf, customerBalance, getCounterSettings, getCreditRules, NEEDS_0086, openSession, recordVoid, ringUp, saleKey, tillMethods, variantCosts, type CounterSettings, type CreditRules, type DrawerSession } from "@/lib/counter";
+import { counterSales, creditLimitOf, customerBalance, getCounterSettings, getCreditRules, NEEDS_0086, openSession, recordVoid, refundAtTill, ringUp, saleKey, saveCreditRules, tillMethods, variantCosts, type CounterSettings, type CreditRules, type DrawerSession } from "@/lib/counter";
 import { discounted, evenly, pctForAmount, pctOff, priceProblem, quickCash, settle, withOrderDiscount } from "@/lib/counter-math";
 import { round2 } from "@/lib/currency";
 import { bill } from "@/lib/gst";
 import { errText, getSettings, listCustomers, type Customer, type StoreSettings } from "@/lib/orders-db";
 import { useAuth } from "@/lib/auth";
 import { can, useStaff } from "@/lib/staff";
+import { askDiscard } from "../ui";
+import { useLeaveGuard } from "../kit";
+import { adminHref } from "@/lib/admin-style";
 import { ArIcon } from "../shells/aronium-kit";
 import { invoiceSrc, printFrame, printReceipt } from "../print/printing";
 import CounterSettingsForm from "./CounterSettings";
-import { CreditPanel, ON_ACCOUNT, RefundPanel, SplitPanel } from "./TillMore";
+import { CreditPanel, ON_ACCOUNT, RefundPanel, SplitPanel, useDirty, type HeldRefund } from "./TillMore";
 import { DrawerPanel, HistoryPanel, ParkedPanel, type Parked } from "./TillPanels";
 import "./till.css";
 
@@ -61,6 +64,7 @@ const PAGE = 30;
 const PARK_KEY = "bj-till-parked";
 const WALKIN: Who = { id: null, name: "", phone: "", gstin: "" };
 const money = (n: number) => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const ACCOUNT_OFF = "Sales on account are off (Settings › Counter).";
 
 function readParked(): Parked[] {
   try {
@@ -132,8 +136,21 @@ export default function Till() {
   const [q, setQ] = useState("");
   const [page, setPage] = useState(0);
   const search = useRef<HTMLInputElement>(null);
-  // a refund just given at the till, so the new ticket (an exchange) shows the net
-  const [exchange, setExchange] = useState<{ number: string; amount: number } | null>(null);
+  // a refund just given at the till, so the new ticket (an exchange) shows the
+  // net; or one held (an exchange): given when the new items are paid, so
+  // only the difference changes hands
+  const [exchange, setExchange] = useState<{ number: string; amount: number; held?: HeldRefund } | null>(null);
+  // the last credit payment taken here: its receipt is on a band, the till stays
+  const [lastCredit, setLastCredit] = useState<{ id: string; amount: number; name: string } | null>(null);
+  // an open panel with typed work in it: closing it (→, ✕, Escape) asks first
+  const [panelDirty, setPanelDirty] = useState(false);
+  const onDirty = useCallback((d: boolean) => setPanelDirty(d), []);
+  useLeaveGuard(panelDirty);
+  function closePanel() {
+    if (!askDiscard(panelDirty)) return;
+    setPanelDirty(false);
+    setPanel(null);
+  }
   // "On account" pressed before a customer was picked: pay on account once picked
   const accountNext = useRef(false);
 
@@ -204,7 +221,19 @@ export default function Till() {
   const limit = owing?.limit ?? credit?.creditLimit ?? null;
   const room = limit == null ? null : Math.max(0, round2(limit - (owing?.balance ?? 0)));
   // why "On account" can't be used for this sale, or "" when it can
-  const accountWhy = !credit ? (credit === null ? NEEDS_0086 : "Checking the customer's account…") : !credit.credit ? "Sales on account are off (Settings › Counter)" : !who.id ? "Pick the customer's account first (Customer)" : "";
+  const accountWhy = !credit ? (credit === null ? NEEDS_0086 : "Checking the customer's account…") : !credit.credit ? ACCOUNT_OFF : !who.id ? "Pick the customer's account first (Customer)" : "";
+  // the owner turns sales on account on from the till itself
+  const mayTurnOn = can(role, "settings");
+  async function turnOnAccount() {
+    if (!credit) return;
+    try {
+      await saveCreditRules({ credit: true, creditLimit: credit.creditLimit });
+      setCredit({ ...credit, credit: true });
+      toast("Sales on account are on. Change it or set a credit limit in Settings › Counter.");
+    } catch (e) {
+      toastError(e);
+    }
+  }
   const drawerShut = !!rules?.drawer && session === null;
 
   // ------------------------------------------------------------ the ticket
@@ -220,7 +249,6 @@ export default function Till() {
     }
     // no shelf price: ask for this sale's price straight away (it isn't a discount)
     const unpriced = !(v.price > 0);
-    if (unpriced) toast(`${p.name} has no price: type one for this sale`);
     if (at >= 0) {
       setLines(lines.map((l, i) => (i === at ? { ...l, qty: l.qty + qty } : l)));
       setSel(at);
@@ -258,11 +286,20 @@ export default function Till() {
     if (l.track && qty > l.stock && !rules?.negativeStock) return toast(`Only ${l.stock} in stock`);
     setLine(i, { qty: Math.min(999, qty) });
   }
+  // a line taken off can be put back from the notice (Undo)
   function remove(i: number) {
     const l = charged[i];
+    const was = lines[i];
+    if (!was) return;
     if (l) void recordVoid("line", [{ variant: l.variant, name: l.label ? `${l.name} · ${l.label}` : l.name, qty: l.qty, value: round2(l.qty * l.price) }]);
     setLines(lines.filter((_, n) => n !== i));
     setSel(lines.length > 1 ? Math.max(0, Math.min(i, lines.length - 2)) : null);
+    toast(`${was.name}${was.label ? ` · ${was.label}` : ""} taken off the ticket`, {
+      undo: () => {
+        setLines((ls) => (ls.some((x) => x.key === was.key) ? ls : [...ls.slice(0, i), was, ...ls.slice(i)]));
+        setSel(i);
+      },
+    });
   }
   // Repeat round: the last sale's items again, each checked against the stock
   // left (what's already on the ticket counts); short items get what's left
@@ -408,14 +445,37 @@ export default function Till() {
       setPanel("drawer");
       return toast("Open the cash drawer: the sale goes through once it's open");
     }
+    // an item still without a price: name it, pick it and open its price
+    const unpricedAt = charged.findIndex((l) => !(l.price > 0));
+    if (unpricedAt >= 0) {
+      const l = charged[unpricedAt];
+      setSel(unpricedAt);
+      setPanel("price");
+      return toast(`${l.name}${l.label ? ` · ${l.label}` : ""} has no price yet: type its price, then pay`, { tone: "info" });
+    }
     const bad = charged.map((l) => (rules ? priceProblem(l.list, l.price, rules) : null)).find(Boolean);
     if (bad) return toast(bad);
     setBusy(true);
+    // an exchange: the held refund is given first, then the new sale takes
+    // it as part payment, so only the difference changes hands
+    const held = exchange?.held;
+    if (held) {
+      try {
+        await refundAtTill({ order: held.order, lines: held.lines, amount: held.amount, method: held.method, restock: held.restock, reason: held.reason || "Exchange" });
+        setExchange({ number: held.number, amount: held.amount });
+      } catch (e) {
+        toastError(e);
+        setBusy(false);
+        return;
+      }
+    }
+    const credited = held ? Math.min(held.amount, due) : 0;
+    const allPays = credited > 0 ? [...pays.filter((p) => p.amount > 0), { method: held!.method, amount: round2(credited) }] : pays;
     try {
       const sale = await ringUp({
         key: saleKey(),
         lines: charged.map((l) => ({ variant: l.variant, qty: l.qty, ...(l.price !== l.list || !(l.list > 0) ? { price: l.price } : {}) })),
-        payments: pays,
+        payments: allPays,
         customer: who.id,
         contact: { name: who.name.trim(), phone: who.phone.trim() },
         gstin: who.gstin.trim(),
@@ -434,7 +494,15 @@ export default function Till() {
       );
       clear();
       setPanel(null);
-      toast(sale.change > 0 ? `Sale ${sale.number} done. Change ₹${money(sale.change)}` : `Sale ${sale.number} done`);
+      setPanelDirty(false);
+      const back = held ? round2(held.amount - credited) : 0;
+      toast(
+        back > 0
+          ? `Exchange done: ${sale.number}. Give back ₹${money(back)} by ${held!.method}`
+          : sale.change > 0
+            ? `Sale ${sale.number} done. Change ₹${money(sale.change)}`
+            : `Sale ${sale.number} done`,
+      );
       // printed from here, so the till (and its Last sale band) stays
       if (rules?.autoPrint) printReceipt(`id=${sale.id}`, (m) => toast(m));
     } catch (e) {
@@ -445,11 +513,18 @@ export default function Till() {
         setDrawerTab("now");
         setPanel("drawer");
         toast("Open the cash drawer: the sale goes through once it's open");
-      } else toastError(e);
+      } else {
+        toastError(e);
+        // the refund went through but the sale didn't: say so plainly
+        if (held) toast(`The refund on ${held.number} is done (₹${money(held.amount)}). Take the full price for the new items.`, { tone: "info" });
+      }
     }
     setBusy(false);
   }
-  const payExact = (method: string) => void complete([{ method, amount: due }]);
+  // with a held exchange refund, what's left to take (it may be nothing)
+  const credit0 = exchange?.held ? Math.min(exchange.held.amount, due) : 0;
+  const toPay = round2(due - credit0);
+  const payExact = (method: string) => void complete(toPay > 0 ? [{ method, amount: toPay }] : []);
   // the way to pay the Payment panel opens on (null: cash)
   const [payStart, setPayStart] = useState<string | null>(null);
   const openPay = (start: string | null = null) => (setPayStart(start), setPanel("pay"));
@@ -481,12 +556,13 @@ export default function Till() {
 
   function park() {
     if (!lines.length) return toast("Nothing to save: the ticket is empty");
+    if (exchange?.held && !window.confirm(`Parking drops the exchange on ${exchange.held.number}: nothing was refunded yet. Park the sale?`)) return;
     const p: Parked = { id: saleKey(), at: new Date().toISOString(), lines, orderPct, who, note };
     const next = [p, ...parked].slice(0, 30);
     setParked(next);
     writeParked(next);
     clear();
-    toast("Sale saved. Find it under ≡ › View open sales");
+    toast("Sale parked. Find it under ≡ › View open sales");
   }
   function resume(p: Parked) {
     if (lines.length) park();
@@ -523,7 +599,7 @@ export default function Till() {
   useEffect(() => {
     keys.current = (e: KeyboardEvent) => {
       if (locked) return;
-      const typing = (e.target as HTMLElement).closest("input, textarea, select") && (e.target as HTMLElement) !== search.current;
+      const typing = !!(e.target as HTMLElement)?.closest?.("input, textarea, select") && (e.target as HTMLElement) !== search.current;
       if (e.key === "F9") {
         e.preventDefault();
         park();
@@ -533,7 +609,7 @@ export default function Till() {
       } else if (e.key === "F12") {
         e.preventDefault();
         if (lines.length && methods.some((m) => m.toLowerCase() === cashName.toLowerCase())) payExact(cashName);
-      } else if (e.key === "Escape" && panel) setPanel(null);
+      } else if (e.key === "Escape" && panel) closePanel();
       else if (typing) return;
       else if (e.key === "Delete" && sel != null) remove(sel);
       else if ((e.key === "+" || e.key === "-") && sel != null && !q) {
@@ -581,7 +657,7 @@ export default function Till() {
           onClick={() => setPanel("price")}
           title={line && !(line.list > 0) ? "No shelf price: type this sale's price" : canDiscount ? undefined : "Price changes are off (Settings › Counter). An item without a price can still be priced here."}
         />
-        <TopBtn icon="add" label="New sale" onClick={() => (lines.length ? park() : clear())} title="Saves this ticket for later and starts a new one" />
+        <TopBtn icon="add" label="Park sale" onClick={() => (lines.length ? park() : clear())} title="Puts this ticket aside (≡ › View open sales) and starts a new one" />
         <TopBtn
           icon="refund"
           label="Refund"
@@ -591,16 +667,16 @@ export default function Till() {
         <TopBtn icon="drawer" label="Cash drawer" disabled={!rules?.drawer} onClick={() => setPanel("drawer")} on={drawerShut} title={rules?.drawer ? undefined : "The cash drawer is off (Settings › Counter)"} />
         <TopBtn icon="dinein" label="Dine-in" disabled title="For restaurants" />
         <span className="tl-sp" />
-        <button type="button" className="tl-key" onClick={park}>
+        <button type="button" className="tl-key" onClick={park} title="Puts this ticket aside (≡ › View open sales) and starts a new one">
           <b>F9</b>
-          <span>Save sale</span>
+          <span>Park sale</span>
         </button>
         <button type="button" className="tl-key is-go" disabled={!lines.length || busy} onClick={() => openPay()} title="Payment: split, card reference, cash change (F10)">
           <b>F10</b>
           <span>Payment</span>
         </button>
         {quick.map((m) => (
-          <button key={m} type="button" className="tl-key" disabled={!lines.length || busy} onClick={() => payExact(m)} title={`Paid in full by ${m}${m === cashIn ? " (F12)" : ""}${lines.length ? "" : ". Add an item first"}`}>
+          <button key={m} type="button" className="tl-key" disabled={!lines.length || busy} onClick={() => payExact(m)} title={`Paid in full by ${m}${m === cashIn ? " (F12)" : ""}${lines.length ? (exchange?.held ? `: takes ₹${money(toPay)}, the difference after the exchange` : "") : ". Add an item first"}`}>
             <b>{m === cashIn ? "F12" : m.slice(0, 4)}</b>
             <span>{m}</span>
           </button>
@@ -644,7 +720,7 @@ export default function Till() {
           <button type="button" onClick={() => printFrame(invoiceSrc([last.id]), ".prt-page", (m) => toast(m))} title="Print the A4 GST invoice, without leaving the till">
             GST invoice
           </button>
-          <Link href={`/admin/orders/view?id=${last.id}`} onClick={leaving}>
+          <Link href={adminHref(`/admin/orders/view?id=${last.id}`)} onClick={leaving}>
             Open
           </Link>
           <button type="button" aria-label="Hide" onClick={() => setLast(null)}>
@@ -653,12 +729,42 @@ export default function Till() {
         </div>
       )}
 
+      {lastCredit && (
+        <div className="tl-band">
+          Credit payment ₹{money(lastCredit.amount)} from {lastCredit.name}
+          <span className="tl-sp" />
+          <button type="button" onClick={() => printReceipt(`credit=${lastCredit.id}`, (m) => toast(m))} title="Print the receipt, without leaving the till">
+            Receipt
+          </button>
+          <button type="button" aria-label="Hide" onClick={() => setLastCredit(null)}>
+            ×
+          </button>
+        </div>
+      )}
       {exchange && (
         <div className="tl-band">
-          Exchange: ₹{money(exchange.amount)} refunded on {exchange.number}.{" "}
-          {lines.length ? (due >= exchange.amount ? `They pay ₹${money(round2(due - exchange.amount))} more in all.` : `Give back ₹${money(round2(exchange.amount - due))} more in all.`) : "Add what they're taking now."}
+          {exchange.held ? (
+            <>
+              Exchange on {exchange.number}: ₹{money(exchange.amount)} comes off this sale (nothing paid out yet).{" "}
+              {lines.length
+                ? due >= exchange.amount
+                  ? `Take ₹${money(round2(due - exchange.amount))}.`
+                  : `Give back ₹${money(round2(exchange.amount - due))} when you pay.`
+                : "Add what they're taking now, then pay as usual."}
+            </>
+          ) : (
+            <>
+              Exchange: ₹{money(exchange.amount)} refunded on {exchange.number}.{" "}
+              {lines.length ? (due >= exchange.amount ? `They pay ₹${money(round2(due - exchange.amount))} more in all.` : `Give back ₹${money(round2(exchange.amount - due))} more in all.`) : "Add what they're taking now."}
+            </>
+          )}
           <span className="tl-sp" />
-          <button type="button" aria-label="Hide" onClick={() => setExchange(null)}>
+          <button
+            type="button"
+            aria-label={exchange.held ? "Drop the exchange" : "Hide"}
+            title={exchange.held ? "Drop the exchange: nothing is refunded" : undefined}
+            onClick={() => (!exchange.held || window.confirm(`Drop the exchange on ${exchange.number}? Nothing is refunded.`)) && setExchange(null)}
+          >
             ×
           </button>
         </div>
@@ -716,6 +822,14 @@ export default function Till() {
             <dd>{money(sums.tax + sums.cess)}</dd>
             <dt className="tl-total">Total</dt>
             <dd className="tl-total">{money(due)}</dd>
+            {credit0 > 0 && (
+              <>
+                <dt>Exchange ({exchange?.number})</dt>
+                <dd>−{money(credit0)}</dd>
+                <dt className="tl-total">To pay</dt>
+                <dd className="tl-total">{money(toPay)}</dd>
+              </>
+            )}
           </dl>
           {below && <p className="tl-warn">Below what it cost to buy</p>}
           <div className="tl-lfoot">
@@ -812,7 +926,7 @@ export default function Till() {
               →
             </button>
           </header>
-          <Link href="/admin" className="tl-side-item" onClick={leaving}>
+          <Link href={adminHref("/admin")} className="tl-side-item" onClick={leaving}>
             {sideIcon("M5 15.5 12.5 8M10 4.5a3.5 3.5 0 0 0 4.6 4.6l2.4 2.4-2 2-2.4-2.4A3.5 3.5 0 0 0 8 5.5l2 2-1.5 1.5-2-2A3.5 3.5 0 0 0 10 4.5zM3.5 13.5l3 3")}
             Management
           </Link>
@@ -875,15 +989,36 @@ export default function Till() {
       )}
 
       {panel === "pay" && shop && rules && (
-        <PayPanel due={due} methods={methods} cash={cashName} start={payStart} busy={busy} account={{ why: accountWhy, room, owes: owing?.balance ?? 0 }} onClose={() => setPanel(null)} onDone={(p) => void complete(p)} />
+        <PayPanel
+          due={toPay}
+          methods={methods}
+          cash={cashName}
+          start={payStart}
+          busy={busy}
+          account={{ why: accountWhy, room, owes: owing?.balance ?? 0 }}
+          onTurnOn={accountWhy === ACCOUNT_OFF ? (mayTurnOn ? () => void turnOnAccount() : null) : undefined}
+          onClose={closePanel}
+          onDirty={onDirty}
+          onDone={(p) => void complete(p)}
+        />
       )}
       {panel === "refund" && (
         <RefundPanel
           start={refundOf}
           methods={methods}
           cash={cashName}
-          onClose={() => setPanel(null)}
+          onClose={closePanel}
+          onDirty={onDirty}
+          onHold={(held, sale) => {
+            setPanelDirty(false);
+            setPanel(null);
+            setExchange({ number: held.number, amount: held.amount, held });
+            if (!who.id && !who.name && sale.contact_name) setWho({ id: sale.profile_id, name: sale.contact_name, phone: sale.contact_phone, gstin: "" });
+            toast(`Exchange on ${held.number}: add what they're taking now. ₹${money(held.amount)} comes off when they pay.`);
+            search.current?.focus();
+          }}
           onDone={(id, sale, amount) => {
+            setPanelDirty(false);
             setPanel(null);
             if (rules?.autoPrint) printReceipt(`refund=${id}`, (m) => toast(m));
             // an exchange goes straight on: the same customer on the ticket,
@@ -899,25 +1034,34 @@ export default function Till() {
         <CreditPanel
           methods={methods}
           cash={cashName}
-          onClose={() => setPanel(null)}
-          onDone={(id) => {
+          onClose={closePanel}
+          onDirty={onDirty}
+          onDone={(id, amount, name) => {
+            // like a sale: the till stays, the receipt is on the band
+            setPanelDirty(false);
             setPanel(null);
             if (who.id) setOwes(null);
-            if (rules?.autoPrint) {
-              printReceipt(`credit=${id}`, (m) => toast(m));
-              toast("Payment taken");
-            } else router.push(`/admin/counter/receipt?credit=${id}`);
+            setLastCredit({ id, amount, name });
+            toast(`₹${money(amount)} taken from ${name}`);
+            if (rules?.autoPrint) printReceipt(`credit=${id}`, (m) => toast(m));
           }}
         />
       )}
-      {panel === "split" && <SplitPanel lines={lines} onClose={() => setPanel(null)} onSplit={split} />}
+      {panel === "split" && <SplitPanel lines={lines} onClose={closePanel} onDirty={onDirty} onSplit={split} />}
       {panel === "customer" && (
         <CustomerPanel
           who={who}
           note={note}
           credit={credit}
-          onClose={() => ((accountNext.current = false), setPanel(null))}
+          onDirty={onDirty}
+          onClose={() => {
+            if (!askDiscard(panelDirty)) return;
+            accountNext.current = false;
+            setPanelDirty(false);
+            setPanel(null);
+          }}
           onDone={(w, n) => {
+            setPanelDirty(false);
             setWho(w);
             setNote(n);
             // "On account" was pressed first: straight on to paying, on account
@@ -937,19 +1081,22 @@ export default function Till() {
           sub={sums.sub}
           rules={rules}
           orderPct={orderPct}
-          onClose={() => setPanel(null)}
+          onDirty={onDirty}
+          onClose={closePanel}
           onLine={(pct) => {
             if (sel == null || !line) return;
             const price = discounted(line.list, pct);
             const bad = priceProblem(line.list, price, rules);
             if (bad) return toast(bad);
             setLine(sel, { price });
+            setPanelDirty(false);
             setPanel(null);
           }}
           onOrder={(pct) => {
             const bad = lines.map((l) => priceProblem(l.list, discounted(l.price, pct), rules)).find(Boolean);
             if (bad) return toast(bad);
             setOrderPct(pct);
+            setPanelDirty(false);
             setPanel(null);
           }}
         />
@@ -959,12 +1106,14 @@ export default function Till() {
           key={line.key}
           title={`Price · ${line.name}`}
           label={line.list > 0 ? `Price per piece (listed at ₹${money(line.list)})` : "Price per piece (no shelf price: this is the price for this sale)"}
-          start={line.price}
-          onClose={() => setPanel(null)}
+          start={line.price > 0 ? line.price : null}
+          onClose={closePanel}
+          onDirty={onDirty}
           onDone={(v) => {
             const bad = priceProblem(line.list, round2(v), rules);
             if (bad) return toast(bad);
             setLine(sel!, { price: round2(v) });
+            setPanelDirty(false);
             setPanel(null);
           }}
         />
@@ -975,9 +1124,11 @@ export default function Till() {
           label={line.track ? `How many (${line.stock} in stock)` : "How many"}
           start={line.qty}
           whole
-          onClose={() => setPanel(null)}
+          onClose={closePanel}
+          onDirty={onDirty}
           onDone={(v) => {
             setQty(sel!, Math.round(v));
+            setPanelDirty(false);
             setPanel(null);
           }}
         />
@@ -1050,7 +1201,9 @@ function PayPanel({
   start,
   busy,
   account,
+  onTurnOn,
   onClose,
+  onDirty,
   onDone,
 }: {
   due: number;
@@ -1059,7 +1212,10 @@ function PayPanel({
   start: string | null;
   busy: boolean;
   account: { why: string; room: number | null; owes: number };
+  // sales on account are off: turn them on here (owners), null for others
+  onTurnOn?: (() => void) | null;
   onClose: () => void;
+  onDirty: (d: boolean) => void;
   onDone: (p: { method: string; amount: number; reference?: string }[]) => void;
 }) {
   const [ways, setWays] = useState("2");
@@ -1076,6 +1232,7 @@ function PayPanel({
   const f = settle(due, final, cash);
   const owedHere = final.filter((p) => p.method === ON_ACCOUNT).reduce((n, p) => n + p.amount, 0);
   const overLimit = account.room != null && owedHere > account.room + 0.005;
+  useDirty(pays.length > 0 || !!ref.trim() || (typed !== "" && typed !== String(due)), onDirty);
   // Split evenly: N payments of the chosen way, what's left shared equally
   function splitEvenly() {
     const n = Math.floor(Number(ways));
@@ -1112,11 +1269,33 @@ function PayPanel({
             </button>
           ))}
           {account.why !== NEEDS_0086 && (
-            <button type="button" className={isAccount ? "is-on" : ""} disabled={!!account.why} title={account.why || "The customer pays later: it goes on what they owe"} onClick={() => (setMethod(ON_ACCOUNT), setTyped(String(s.short || due)))}>
+            <button
+              type="button"
+              className={isAccount ? "is-on" : ""}
+              disabled={!!account.why}
+              title={account.why || "The customer pays later: it goes on what they owe"}
+              aria-describedby={account.why ? "tl-acct-why" : undefined}
+              onClick={() => (setMethod(ON_ACCOUNT), setTyped(String(s.short || due)))}
+            >
               {ON_ACCOUNT}
             </button>
           )}
         </div>
+        {account.why && account.why !== NEEDS_0086 && (
+          <p className="adm-small" id="tl-acct-why">
+            {account.why}
+            {account.why === ACCOUNT_OFF && onTurnOn ? (
+              <>
+                {" "}
+                <button type="button" className="tl-link" onClick={onTurnOn}>
+                  Turn them on
+                </button>
+              </>
+            ) : account.why === ACCOUNT_OFF ? (
+              " Ask the owner to turn them on."
+            ) : null}
+          </p>
+        )}
         {isAccount && (
           <p className="adm-small">
             They owe ₹{money(account.owes)} now{account.room != null ? `; ₹${money(account.room)} more fits their credit limit` : ""}. The invoice is still issued with the sale.
@@ -1199,7 +1378,7 @@ function PayPanel({
 }
 
 // ------------------------------------------------------------ Customer
-function CustomerPanel({ who, note, credit, onClose, onDone }: { who: Who; note: string; credit: CreditRules | null | undefined; onClose: () => void; onDone: (w: Who, note: string) => void }) {
+function CustomerPanel({ who, note, credit, onClose, onDone, onDirty }: { who: Who; note: string; credit: CreditRules | null | undefined; onClose: () => void; onDone: (w: Who, note: string) => void; onDirty: (d: boolean) => void }) {
   // what each customer found owes (0086), shown beside them
   const [owe, setOwe] = useState<Record<string, number>>({});
   const [w, setW] = useState(who);
@@ -1224,6 +1403,7 @@ function CustomerPanel({ who, note, credit, onClose, onDone }: { who: Who; note:
       live = false;
     };
   }, [hits, w.id, credit, owe]);
+  useDirty(JSON.stringify(w) !== JSON.stringify(who) || n !== note, onDirty);
   const gstinBad = !!w.gstin.trim() && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(w.gstin.trim().toUpperCase());
   return (
     <aside className="tl-sheet" aria-label="Customer">
@@ -1297,10 +1477,29 @@ function CustomerPanel({ who, note, credit, onClose, onDone }: { who: Who; note:
 }
 
 // ------------------------------------------------------------ Discount
-function DiscountPanel({ line, sub, rules, orderPct, onClose, onLine, onOrder }: { line: Line | null; sub: number; rules: CounterSettings; orderPct: number; onClose: () => void; onLine: (pct: number) => void; onOrder: (pct: number) => void }) {
+function DiscountPanel({
+  line,
+  sub,
+  rules,
+  orderPct,
+  onClose,
+  onLine,
+  onOrder,
+  onDirty,
+}: {
+  line: Line | null;
+  sub: number;
+  rules: CounterSettings;
+  orderPct: number;
+  onClose: () => void;
+  onLine: (pct: number) => void;
+  onOrder: (pct: number) => void;
+  onDirty: (d: boolean) => void;
+}) {
   const [on, setOn] = useState<"line" | "order">(line ? "line" : "order");
   const [kind, setKind] = useState<"pct" | "amt">("pct");
   const [v, setV] = useState("");
+  useDirty(v !== "", onDirty);
   const n = Number(v) || 0;
   const pct = kind === "pct" ? n : on === "line" && line ? pctForAmount(line.list, n) : pctForAmount(sub, n);
   const cap = rules.priceChange ? 100 : rules.maxDiscount;
@@ -1352,9 +1551,11 @@ function DiscountPanel({ line, sub, rules, orderPct, onClose, onLine, onOrder }:
 }
 
 // a number typed into a small panel (Price, Quantity)
-function NumberPanel({ title, label, start, whole, onClose, onDone }: { title: string; label: string; start: number; whole?: boolean; onClose: () => void; onDone: (v: number) => void }) {
-  const [v, setV] = useState(String(start));
+// start null: the box starts empty (an item with no price yet)
+function NumberPanel({ title, label, start, whole, onClose, onDone, onDirty }: { title: string; label: string; start: number | null; whole?: boolean; onClose: () => void; onDone: (v: number) => void; onDirty: (d: boolean) => void }) {
+  const [v, setV] = useState(start == null ? "" : String(start));
   const n = Number(v);
+  useDirty(v !== (start == null ? "" : String(start)), onDirty);
   return (
     <aside className="tl-sheet is-small" aria-label={title}>
       <header>
@@ -1372,7 +1573,7 @@ function NumberPanel({ title, label, start, whole, onClose, onDone }: { title: s
             autoFocus
             value={v}
             onChange={(e) => setV(e.target.value.replace(whole ? /\D/g : /[^\d.]/g, ""))}
-            onKeyDown={(e) => e.key === "Enter" && n >= 0 && (e.preventDefault(), onDone(n))}
+            onKeyDown={(e) => e.key === "Enter" && v !== "" && n >= 0 && (e.preventDefault(), onDone(n))}
           />
         </label>
       </div>

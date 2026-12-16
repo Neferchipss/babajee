@@ -1,13 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { askDiscard, Dialog, money } from "@/components/admin/ui";
 import { STATES } from "@/lib/addresses";
 import { customersCsv, download } from "@/lib/orders-csv";
-import { addCustomerWithBusiness, customerAccount, customerFlags, deleteSegment, errText, listCustomers, listSegments, samePhone, saveSegment, updateCustomer, type Customer, type CustomerAccount, type Segment } from "@/lib/orders-db";
+import { AddedButError, addCustomerWithBusiness, customerAccount, customerFlags, deleteSegment, errText, listCustomers, listSegments, owedByCustomer, phoneHit, samePhone, saveSegment, updateCustomer, type Customer, type CustomerAccount, type Segment } from "@/lib/orders-db";
 import { GroupBuilder, SEGMENTS } from "@/components/admin/customer/groups";
 import { useAuth } from "@/lib/auth";
 import { blankRule, describe, meetsAll, type Rule } from "@/lib/customer-groups";
@@ -40,8 +40,12 @@ export default function AroniumCustomers() {
   const [customers, setCustomers] = useState<Customer[] | null>(null);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [err, setErr] = useState("");
-  const [q, setQ] = useState("");
+  // ?q= opens the list already searched (Reporting › Unpaid sales links here by phone)
+  const sp = useSearchParams();
+  const [q, setQ] = useState(() => sp.get("q") ?? "");
   const [sel, setSel] = useState<string | null>(null);
+  // what each customer owes on account at the till
+  const [owed, setOwed] = useState<Map<string, number>>(new Map());
   const [panel, setPanel] = useState<{ row: Row | null } | null>(null);
   const [removing, setRemoving] = useState<Supplier | null>(null);
   const { user } = useAuth();
@@ -62,6 +66,7 @@ export default function AroniumCustomers() {
         setGroups(g);
         setErr("");
         customerFlags().then(setFlags, () => setFlags(new Map()));
+        owedByCustomer().then(setOwed);
       },
       (e) => setErr(errText(e)),
     );
@@ -79,19 +84,19 @@ export default function AroniumCustomers() {
     if (seg === "all") return true;
     if (seg === "suppliers") return r.kind === "supplier";
     if (!r.c) return false;
+    if (seg === "owes") return (owed.get(r.c.id) ?? 0) > 0;
     if (own) return meetsAll(r.c, own.rules);
     return (SEGMENTS.find((x) => x.id === seg) ?? SEGMENTS[0]).match(r.c);
   };
   const countOf = (m: (c: Customer) => boolean) => (customers ?? []).filter(m).length;
   // one box over everything, as in Legacy: name, email, city, state, tag, and phone by its digits
   const words = q.trim().toLowerCase();
-  const digits = words.replace(/\D/g, "");
   const hit = (r: Row) => {
     if (!words) return true;
     const text = r.c ? [r.c.full_name, r.c.email, r.c.city, r.c.state, ...r.c.tags] : [r.s!.name, r.s!.gstin ?? ""];
     if (text.some((x) => (x ?? "").toLowerCase().includes(words))) return true;
     const phone = (r.c ? r.c.phone : r.s!.phone) ?? "";
-    return digits.length > 2 && phone.replace(/\D/g, "").includes(digits);
+    return phoneHit(phone, words);
   };
   const shown = rows.filter((r) => inGroup(r) && hit(r));
   const picked = shown.find((r) => r.key === sel) ?? null;
@@ -111,7 +116,10 @@ export default function AroniumCustomers() {
     { k: "tags", label: "Tags", render: (r) => (r.c?.tags.length ? <span className="arb-tags">{r.c.tags.map((t) => <i key={t}>{t}</i>)}</span> : "") },
     { k: "orders", label: "Orders", right: true, render: (r) => (r.c ? r.c.orders : ""), sort: (r) => r.c?.orders ?? -1 },
     { k: "spent", label: "Spent", right: true, render: (r) => (r.c ? money(r.c.spent) : ""), sort: (r) => r.c?.spent ?? -1 },
+    ...(owed.size ? [{ k: "owes", label: "Owes", right: true, render: (r: Row) => (r.c && (owed.get(r.c.id) ?? 0) > 0 ? <b style={{ color: "#f0a43a" }}>{money(owed.get(r.c.id) ?? 0)}</b> : ""), sort: (r: Row) => (r.c ? (owed.get(r.c.id) ?? 0) : -1) }] : []),
   ];
+  const owingCount = (customers ?? []).filter((c) => (owed.get(c.id) ?? 0) > 0).length;
+  const shownCustomers = shown.flatMap((r) => (r.c ? [r.c] : []));
 
   const add = () => setPanel({ row: null });
   // a customer opens on their own page (everything is edited there); a supplier in the panel
@@ -174,14 +182,24 @@ export default function AroniumCustomers() {
         tools={[
           { icon: "refresh", label: "Refresh", onClick: () => void load() },
           { icon: "add", label: "Add", onClick: add },
-          { icon: "edit", label: "Edit", disabled: !picked, onClick: () => edit(picked) },
+          { icon: "edit", label: "Edit", disabled: !picked, reason: "Pick someone in the list first", onClick: () => edit(picked) },
           { icon: "del", label: "Delete", disabled: !picked?.s?.active, onClick: () => del(picked), title: "Suppliers only: set inactive" },
-          { icon: "import", label: "Import", disabled: true },
-          { icon: "export", label: "Export", disabled: !customers?.length, onClick: () => customers && download("babajee-customers.csv", customersCsv(customers)) },
+          { icon: "import", label: "Import", disabled: true, reason: "Customers join by signing up on the shop; there is no import yet" },
+          {
+            icon: "export",
+            label: "Export",
+            disabled: !shownCustomers.length,
+            reason: "No customers shown to export",
+            title: `Saves the ${shownCustomers.length} customer${shownCustomers.length === 1 ? "" : "s"} shown as a spreadsheet`,
+            onClick: () => {
+              download(`babajee-customers-${seg === "all" ? "everyone" : seg === "owes" ? "owe-money" : (own?.name ?? SEGMENTS.find((x) => x.id === seg)?.label ?? seg).toLowerCase().replace(/[^a-z0-9]+/g, "-")}.csv`, customersCsv(shownCustomers));
+              toast(`Exported ${shownCustomers.length} customer${shownCustomers.length === 1 ? "" : "s"}`);
+            },
+          },
           { icon: "help", label: "Sign-ins", href: "/admin/customers/sign-ins", title: "Who signed in, and when" },
           { icon: "folderAdd", label: "New group", onClick: newGroup, title: "A customer group made from rules" },
-          { icon: "folderEdit", label: "Edit group", disabled: !own, onClick: editGroup },
-          { icon: "del", label: "Delete group", disabled: !own, onClick: () => own && setDropping(own) },
+          { icon: "folderEdit", label: "Edit group", disabled: !own, reason: "Pick one of your own groups on the left first", onClick: editGroup },
+          { icon: "del", label: "Delete group", disabled: !own, reason: "Pick one of your own groups on the left first", onClick: () => own && setDropping(own) },
         ]}
       />
       {err && <p className="adm-err">{err}</p>}
@@ -202,6 +220,15 @@ export default function AroniumCustomers() {
               </button>
             </li>
           ))}
+          {owingCount > 0 && (
+            <li>
+              <button type="button" className={seg === "owes" ? "is-on" : ""} title="Customers who owe money on sales on account at the till" onClick={() => setSeg("owes")}>
+                <ArIcon name="folder" size={16} />
+                <span>Owe money</span>
+                <small>{owingCount}</small>
+              </button>
+            </li>
+          )}
           <li>
             <button type="button" className={seg === "suppliers" ? "is-on" : ""} onClick={() => setSeg("suppliers")}>
               <ArIcon name="folder" size={16} />
@@ -315,9 +342,9 @@ export default function AroniumCustomers() {
           customers={customers ?? []}
           onOpenPage={page}
           onClose={() => setPanel(null)}
-          onSaved={(msg, newId) => {
+          onSaved={(msg, newId, warn) => {
             setPanel(null);
-            toast(msg);
+            toast(msg, warn ? { tone: "bad" } : undefined);
             // a new customer: straight to their page, as in Legacy
             if (newId) page(newId);
             else void load();
@@ -360,7 +387,7 @@ export default function AroniumCustomers() {
 // Aronium's "New customer / supplier" panel; Edit opens the same with the
 // row's details. A customer's account (name, GSTIN, active) is saved here;
 // their addresses, phone and email are on the customer's own page.
-function PartyPanel({ row, customers, onClose, onSaved, onOpenPage }: { row: Row | null; customers: Customer[]; onClose: () => void; onSaved: (msg: string, newId?: string) => void; onOpenPage: (id: string) => void }) {
+function PartyPanel({ row, customers, onClose, onSaved, onOpenPage }: { row: Row | null; customers: Customer[]; onClose: () => void; onSaved: (msg: string, newId?: string, warn?: boolean) => void; onOpenPage: (id: string) => void }) {
   const isNew = !row;
   const [tab, setTab] = useState<Tab>("general");
   const [isCustomer, setIsCustomer] = useState(row ? row.kind === "customer" : true);
@@ -374,6 +401,8 @@ function PartyPanel({ row, customers, onClose, onSaved, onOpenPage }: { row: Row
     phone: c?.phone ?? s?.phone ?? "",
     email: c?.email ?? "",
     street: "",
+    area: "",
+    tags: "",
     city: c?.city ?? "",
     state: c?.state ?? "",
     pincode: "",
@@ -410,19 +439,20 @@ function PartyPanel({ row, customers, onClose, onSaved, onOpenPage }: { row: Row
     try {
       if (isNew && isCustomer) {
         const id = await addCustomerWithBusiness(
-          { name: d.name.trim(), phone: d.phone.trim(), email: d.email.trim(), address: d.city.trim() || d.state || d.street.trim() || d.pincode.trim() ? { line1: d.street.trim(), line2: "", city: d.city.trim(), state: d.state, pincode: d.pincode.trim() } : null, tags: [] },
+          {
+            name: d.name.trim(),
+            phone: d.phone.trim(),
+            email: d.email.trim(),
+            // any part of the address is kept, street or not
+            address: d.city.trim() || d.state || d.street.trim() || d.area.trim() || d.pincode.trim() ? { line1: d.street.trim(), line2: d.area.trim(), city: d.city.trim(), state: d.state, pincode: d.pincode.trim() } : null,
+            tags: d.tags
+              .split(",")
+              .map((t) => t.trim())
+              .filter(Boolean),
+          },
           d.gstin.trim() || d.business.trim() ? { name: d.business.trim() || d.name.trim(), gstin: d.gstin } : null,
         );
-        // Active switched off: added as inactive
-        if (!d.active) {
-          try {
-            await updateCustomer(id, { status: "inactive" });
-          } catch {
-            onSaved(`${d.name.trim()} added, but still active: set them inactive on their page`, id);
-            return;
-          }
-        }
-        onSaved(`${d.name.trim()} added${d.active ? "" : " as inactive"}`, id);
+        onSaved(`${d.name.trim()} added`, id);
       } else if (isNew || s) {
         await saveSupplier({ ...(s ? { id: s.id } : {}), name: d.name.trim(), phone: d.phone.trim(), gstin: d.gstin.trim().toUpperCase(), notes: d.notes, active: d.active });
         onSaved(`${d.name.trim()} saved`);
@@ -432,6 +462,8 @@ function PartyPanel({ row, customers, onClose, onSaved, onOpenPage }: { row: Row
         onSaved(`${d.name.trim()} saved`);
       }
     } catch (x) {
+      // added, but the business details failed: open their page with the warning
+      if (x instanceof AddedButError) return onSaved(x.message, x.id, true);
       setErr(errText(x));
       setBusy(false);
     }
@@ -440,7 +472,17 @@ function PartyPanel({ row, customers, onClose, onSaved, onOpenPage }: { row: Row
   const title = isNew ? "New customer / supplier" : `Edit "${c?.full_name || c?.email || s?.name}"`;
   // typed but not saved: ×, Cancel and Escape ask first
   const dirty = !busy && JSON.stringify(d) !== start && (!c || acct !== null);
-  const why = busy ? "Saving" : !d.name.trim() ? "Type a name first" : same ? `${same.full_name || "Someone"} already has this phone number: open their page instead` : gstBad ? "Fix the GSTIN first (15 characters)" : undefined;
+  const newCustomer = isNew && isCustomer;
+  const pinBad = newCustomer && d.pincode !== "" && !/^[1-9][0-9]{5}$/.test(d.pincode);
+  const why = busy
+    ? "Saving"
+    : !d.name.trim()
+      ? "Type a name first"
+      : newCustomer && !d.phone.trim() && !d.email.trim()
+        ? "Type a phone number or an email"
+        : pinBad
+          ? "A pin code is 6 digits, like 411001"
+          : same ? `${same.full_name || "Someone"} already has this phone number: open their page instead` : gstBad ? "Fix the GSTIN first (15 characters)" : undefined;
   return (
     <ArPanel open title={title} onClose={onClose} onSave={() => void save()} canSave={!why} saveReason={why} dirty={dirty}>
       <PanelTabs tabs={TABS} on={tab} onPick={setTab} />
@@ -451,9 +493,11 @@ function PartyPanel({ row, customers, onClose, onSaved, onOpenPage }: { row: Row
           <ArField label="Name">
             <input className={`adm-input ${d.name.trim() ? "" : "is-required"}`} autoFocus={isNew} value={d.name} onChange={(e) => set("name", e.target.value)} />
           </ArField>
-          <ArField label="Code">
-            <input className="adm-input is-short" value={c ? c.id.slice(0, 6).toUpperCase() : ""} readOnly disabled />
-          </ArField>
+          {c && (
+            <ArField label="Code">
+              <input className="adm-input is-short" value={c.id.slice(0, 6).toUpperCase()} readOnly disabled title="Made by the shop: it can't be changed" />
+            </ArField>
+          )}
           {isNew && isCustomer && (
             <ArField label="Business name">
               <input className="adm-input" value={d.business} placeholder="For a business customer" onChange={(e) => set("business", e.target.value)} />
@@ -463,43 +507,33 @@ function PartyPanel({ row, customers, onClose, onSaved, onOpenPage }: { row: Row
             <input className="adm-input is-mid" value={d.gstin} maxLength={15} placeholder={isCustomer ? "A business customer's GSTIN" : undefined} onChange={(e) => set("gstin", e.target.value.toUpperCase().replace(/\s/g, ""))} />
             {gstBad && <small>A GSTIN is 15 characters, like 27ABCDE1234F1Z5.</small>}
           </ArField>
-          <ArField label="Street name">
-            <input className="adm-input" value={d.street} onChange={(e) => set("street", e.target.value)} disabled={!isNew || !isCustomer} />
-          </ArField>
-          <ArField label="Building number">
-            <input className="adm-input is-short" disabled />
-            <NotKept why="Part of the street line in Babajee." />
-          </ArField>
-          <ArField label="Additional street name">
-            <input className="adm-input" disabled />
-          </ArField>
-          <ArField label="Plot identification">
-            <input className="adm-input is-mid" disabled />
-          </ArField>
-          <ArField label="District">
-            <input className="adm-input is-mid" disabled />
-          </ArField>
-          <ArField label="Postal code">
-            <input className="adm-input is-short" value={d.pincode} inputMode="numeric" onChange={(e) => set("pincode", e.target.value)} disabled={!isNew || !isCustomer} />
-          </ArField>
-          <ArField label="City">
-            <input className="adm-input is-mid" value={d.city} onChange={(e) => set("city", e.target.value)} disabled={!isNew || !isCustomer} />
-          </ArField>
-          <ArField label="State / Province">
-            <select className="adm-input is-mid" value={d.state} onChange={(e) => set("state", e.target.value)} disabled={!isNew || !isCustomer}>
-              <option value="">—</option>
-              {STATES.map((x) => (
-                <option key={x} value={x}>
-                  {x}
-                </option>
-              ))}
-            </select>
-          </ArField>
-          <ArField label="Country">
-            <select className="adm-input is-mid" disabled value="India">
-              <option>India</option>
-            </select>
-          </ArField>
+          {newCustomer && (
+            <>
+              <ArField label="Street name">
+                <input className="adm-input" value={d.street} placeholder="Optional: flat, building, street" onChange={(e) => set("street", e.target.value)} />
+              </ArField>
+              <ArField label="Area">
+                <input className="adm-input" value={d.area} placeholder="Area or locality" onChange={(e) => set("area", e.target.value)} />
+              </ArField>
+              <ArField label="City">
+                <input className="adm-input is-mid" value={d.city} placeholder="Pune" onChange={(e) => set("city", e.target.value)} />
+              </ArField>
+              <ArField label="State / Province">
+                <select className="adm-input is-mid" value={d.state} onChange={(e) => set("state", e.target.value)}>
+                  <option value="">—</option>
+                  {STATES.map((x) => (
+                    <option key={x} value={x}>
+                      {x}
+                    </option>
+                  ))}
+                </select>
+              </ArField>
+              <ArField label="Postal code" invalid={pinBad}>
+                <input className="adm-input is-short" value={d.pincode} inputMode="numeric" maxLength={6} placeholder="411001" onChange={(e) => set("pincode", e.target.value.replace(/\D/g, ""))} />
+                {pinBad && <small>A pin code is 6 digits, like 411001.</small>}
+              </ArField>
+            </>
+          )}
           <ArField label="Phone number">
             <input className="adm-input is-mid" type="tel" value={d.phone} onChange={(e) => set("phone", e.target.value)} disabled={editingCustomer} />
             {same && (
@@ -512,15 +546,20 @@ function PartyPanel({ row, customers, onClose, onSaved, onOpenPage }: { row: Row
             )}
           </ArField>
           <ArField label="Email">
-            <input className="adm-input is-mid" type="email" value={d.email} onChange={(e) => set("email", e.target.value)} disabled={editingCustomer || !isCustomer} />
+            <input className="adm-input is-mid" type="email" value={d.email} placeholder={newCustomer ? "Optional, if there's a phone number" : undefined} onChange={(e) => set("email", e.target.value)} disabled={editingCustomer || !isCustomer} />
           </ArField>
+          {newCustomer && (
+            <ArField label="Tags">
+              <input className="adm-input" value={d.tags} placeholder="Optional: wholesale, regular" onChange={(e) => set("tags", e.target.value)} />
+            </ArField>
+          )}
           {!isCustomer && (
             <ArField label="Notes">
               <textarea className="adm-input" value={d.notes} onChange={(e) => set("notes", e.target.value)} />
             </ArField>
           )}
           <div className="arb-toggles">
-            <ArSwitch on={d.active} onChange={(v) => set("active", v)} label="Active" title={isNew && isCustomer ? "Off: added as inactive" : undefined} />
+            {!newCustomer && <ArSwitch on={d.active} onChange={(v) => set("active", v)} label="Active" />}
             <ArSwitch on={isCustomer} onChange={(v) => !lockKind && setIsCustomer(v)} label="Customer" />
             <ArSwitch on={!isCustomer} onChange={(v) => !lockKind && setIsCustomer(!v)} label="Supplier" />
           </div>
@@ -567,9 +606,6 @@ function PartyPanel({ row, customers, onClose, onSaved, onOpenPage }: { row: Row
             <Stepper value={0} disabled label="days" after="days" />
             <NotKept why="Unpaid orders follow the shop's hold time (My company › Void reasons)." />
           </ArField>
-          <div className="arb-toggles">
-            <ArSwitch on={false} onChange={() => {}} label="Tax exempt" />
-          </div>
           <NotKept why="Tax exemption isn't kept; a GSTIN on the customer makes their invoices B2B." />
           <ArField label="Price list">
             <select className="adm-input is-mid" disabled>

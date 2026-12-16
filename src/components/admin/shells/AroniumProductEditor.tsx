@@ -142,6 +142,9 @@ function inStoreBarcode() {
   return body + ((10 - (sum % 10)) % 10);
 }
 
+// photos, boxes and bundles are saved the moment they're added (Save and Cancel don't touch them)
+const AT_ONCE = "Saved at once: Save and Cancel don't change these.";
+
 const NOT_KEPT = {
   unit: "Babajee sells by the piece or by the box (see Boxes & bundles), so a product has no unit of measurement.",
   defQty: "There's no till here: online orders start at one, so there's no default quantity to switch.",
@@ -327,6 +330,13 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
   const [opening, setOpening] = useState("");
   // the stock dialog (Add stock / Stock adjustment), over the editor
   const [stockOpen, setStockOpen] = useState(false);
+  // typing in the stock form: Escape, Done and the backdrop ask first
+  const [stockTyped, setStockTyped] = useState(false);
+  const closeStock = () => {
+    if (!askDiscard(stockTyped)) return;
+    setStockTyped(false);
+    setStockOpen(false);
+  };
   // the second option: both names asked for at once
   const [naming, setNaming] = useState<{ a: string; b: string } | null>(null);
   // a new group, named from the Group list
@@ -362,7 +372,8 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  function check(): string {
+  function check(d: Draft): string {
+    const live = d.options.filter((o) => !o.remove);
     if (!d.name.trim()) return "The product needs a name.";
     if (!d.category_id) return "Choose the product's group (on Details).";
     if (!live.length) return "Keep at least one option.";
@@ -387,10 +398,24 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
   const photoCount = product.images.length + pending.length + photosFor(product.slug).length;
   const ruleOf = (x: Draft) => publishCheck({ name: x.name, prices: x.options.filter((o) => !o.remove).map((o) => Number(o.price) || 0), photos: photoCount, hsn: x.hsn });
 
-  // Save; a new product's Add to shop / Save as draft pick its status
-  const save = (goLive?: boolean) => saveDraft(goLive === undefined ? d : { ...d, active: goLive });
+  // Save; a new product's Add to shop / Save as draft pick its status. Two
+  // option names typed and not yet added are added by Save too (no extra OK)
+  const save = (goLive?: boolean) => {
+    let x = goLive === undefined ? d : { ...d, active: goLive };
+    if (naming) {
+      const [a, b] = [naming.a.trim(), naming.b.trim()];
+      if (!a || !b || !live[0]) {
+        if (a || b) return toastError("Name both options, or cancel the second one.");
+      } else {
+        x = { ...x, options: [...x.options.map((o) => (o.key === live[0].key ? { ...o, label: a } : o)), newOpt(b)] };
+        setD((y) => ({ ...y, options: x.options }));
+      }
+      setNaming(null);
+    }
+    return saveDraft(x);
+  };
   async function saveDraft(d: Draft) {
-    const problem = check();
+    const problem = check(d);
     if (problem) {
       setTouched(true);
       toastError(problem);
@@ -499,7 +524,7 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
         const qty = Number(opening) || 0;
         let stockNote = "";
         if (!draft.service) {
-          if (qty > 0 && !many) {
+          if (qty > 0 && draft.options.filter((o) => !o.remove).length < 2) {
             try {
               await addOpeningStock(draft.options.find((o) => !o.remove)?.id, qty);
               stockNote = ` ${qty} in stock.`;
@@ -678,6 +703,20 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
               <input className="adm-input is-num" inputMode="numeric" placeholder="0" value={opening} onChange={(e) => setOpening(e.target.value.replace(/\D/g, "").slice(0, 6))} />
             </Fld>
           )}
+          {/* stock on the first screen too: what's in, and Add or adjust stock in place */}
+          {!create && (
+            <div className="arpx-fld is-full">
+              <span>Stock</span>
+              <div className="arpx-row">
+                <small>
+                  {loose(product)
+                    .map((v) => `${many ? `${v.label}: ` : ""}${v.track_stock ? `${v.stock_qty} in stock` : "not counted"}`)
+                    .join(" · ")}
+                </small>
+                {stockBtn("+ Add or adjust stock")}
+              </div>
+            </div>
+          )}
           <div className="arpx-row is-full">
             {!many && (
               <button type="button" className="arpx-link" onClick={startOptions} title="Sizes, colours or packs, each with its own price and stock">
@@ -710,7 +749,7 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
                     </button>
                   </span>
                 ))}
-              {!create && <small>{photoCount ? `${photoCount} photo${photoCount === 1 ? "" : "s"}; arrange them on Image & color` : "No photo yet (recommended)"}</small>}
+              {!create && <small>{photoCount ? `${photoCount} photo${photoCount === 1 ? "" : "s"}; arrange them on Image & color. ${AT_ONCE}` : `No photo yet (recommended). ${AT_ONCE}`}</small>}
               <button type="button" className="arpx-btn" disabled={!!photos?.uploading} onClick={() => fileInput.current?.click()}>
                 {photos?.uploading ? `Uploading ${Math.min(photos.uploading.done + 1, photos.uploading.of)} of ${photos.uploading.of}` : pending.length || photoCount ? "+ More" : "+ Add photos"}
               </button>
@@ -849,7 +888,7 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
           {photos && (
           <div className="arpx-photos">
             <PhotoGroup {...photos.groupProps} group={null} items={photos.itemsOf(null)} onFiles={(f) => photos.addFiles(f, null)} add={null} />
-            <small>Drag to reorder; the first is the product&apos;s main photo. You can also paste a photo.</small>
+            <small>Drag to reorder; the first is the product&apos;s main photo. You can also paste a photo. {AT_ONCE}</small>
           </div>
           )}
         </div>
@@ -973,12 +1012,13 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
               />
             </div>
           ))}
-          <small>The product&apos;s own photos are on Image &amp; color. Drag a photo onto an option to move it there.</small>
+          <small>The product&apos;s own photos are on Image &amp; color. Drag a photo onto an option to move it there. {AT_ONCE}</small>
         </div>
       )}
 
       {shown === "Boxes & bundles" && boxes && (
         <div className="arpx-tab arpx-embed">
+          <small className="arpx-note">Boxes and bundles are saved the moment you add them; Save and Cancel don&apos;t change them.</small>
           {boxes.boxMode ? (
             <>
               <BoxSetup {...boxes.setup} />
@@ -1062,16 +1102,16 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
 
       {/* Add stock / Stock adjustment, the same dialog as Inventory > Stock, over the editor */}
       {!create && (
-        <Dialog open={stockOpen} onClose={() => setStockOpen(false)} wide>
+        <Dialog open={stockOpen} onClose={() => (setStockTyped(false), setStockOpen(false))} dirty={stockTyped} wide>
           {stockOpen && (
             <div className="arpx-stockdlg">
               <div className="arpx-row">
                 <b>{product.name}</b>
-                <button type="button" className="arpx-link" onClick={() => setStockOpen(false)}>
+                <button type="button" className="arpx-link" onClick={closeStock}>
                   Done
                 </button>
               </div>
-              <ProductStock product={product} rules={{ rate }} onChanged={() => void reload()} />
+              <ProductStock product={product} rules={{ rate }} onChanged={() => void reload()} onDirty={setStockTyped} />
             </div>
           )}
         </Dialog>

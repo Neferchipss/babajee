@@ -1,14 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { askDiscard, Dialog, money, SortTh, useSort, when } from "@/components/admin/ui";
 import { useAuth } from "@/lib/auth";
 import { blankRule, describe, meetsAll, type Rule } from "@/lib/customer-groups";
 import { customersCsv, download } from "@/lib/orders-csv";
-import { addCustomerWithBusiness, deleteSegment, errText, listCustomers, listSegments, samePhone, saveSegment, type Customer, type Segment } from "@/lib/orders-db";
+import { AddedButError, addCustomerWithBusiness, deleteSegment, errText, listCustomers, listSegments, owedByCustomer, phoneHit, samePhone, saveSegment, type Customer, type Segment } from "@/lib/orders-db";
+import { STATES } from "@/lib/addresses";
 
 const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 import { ageOf } from "@/lib/age";
@@ -26,7 +27,11 @@ function CustomersPageOriginal() {
   const [groups, setGroups] = useState<Segment[]>([]);
   const [err, setErr] = useState("");
   const [seg, setSeg] = useState("all");
-  const [q, setQ] = useState("");
+  // ?q= opens the list already searched (Reporting › Unpaid sales links here by phone)
+  const sp = useSearchParams();
+  const [q, setQ] = useState(() => sp.get("q") ?? "");
+  // what each customer owes on account at the till
+  const [owed, setOwed] = useState<Map<string, number>>(new Map());
   // the group being built or edited, and the add-a-customer form
   const [building, setBuilding] = useState<{ id?: string; name: string; rules: Rule[] } | null>(null);
   const [adding, setAdding] = useState(false);
@@ -40,10 +45,13 @@ function CustomersPageOriginal() {
         setGroups(g);
       })
       .catch((e) => setErr(errText(e)));
+    owedByCustomer().then(setOwed);
   }, []);
 
   const own = groups.find((g) => g.id === seg);
+  const owes = (c: Customer) => (owed.get(c.id) ?? 0) > 0;
   const matcher = (id: string): ((c: Customer) => boolean) => {
+    if (id === "owes") return owes;
     const g = groups.find((x) => x.id === id);
     if (g) return (c) => meetsAll(c, g.rules);
     return (SEGMENTS.find((x) => x.id === id) ?? SEGMENTS[0]).match;
@@ -51,7 +59,6 @@ function CustomersPageOriginal() {
   const shown = useMemo(() => {
     const m = matcher(seg);
     const t = q.trim().toLowerCase();
-    const digits = t.replace(/\D/g, "");
     return (rows ?? []).filter(
       (c) =>
         m(c) &&
@@ -60,11 +67,11 @@ function CustomersPageOriginal() {
           c.email.toLowerCase().includes(t) ||
           c.city.toLowerCase().includes(t) ||
           c.tags.some((x) => x.toLowerCase().includes(t)) ||
-          (digits.length > 2 && c.phone.replace(/\D/g, "").includes(digits))),
+          phoneHit(c.phone, t)),
     );
-    // matcher depends on groups, which is listed
+    // matcher depends on groups and what's owed, which are listed
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, seg, q, groups]);
+  }, [rows, seg, q, groups, owed]);
   const { sorted, sort, toggle } = useSort(shown, {
     customer: { get: (c) => c.full_name || c.email, text: true },
     place: { get: (c) => c.city, text: true },
@@ -72,8 +79,10 @@ function CustomersPageOriginal() {
     last: { get: (c) => c.last_order },
     orders: { get: (c) => c.orders },
     spent: { get: (c) => c.spent },
+    owes: { get: (c) => owed.get(c.id) ?? 0 },
   });
-  const viewName = own?.name ?? SEGMENTS.find((s) => s.id === seg)?.label ?? "Everyone";
+  const viewName = seg === "owes" ? "Owe money" : (own?.name ?? SEGMENTS.find((s) => s.id === seg)?.label ?? "Everyone");
+  const owingCount = (rows ?? []).filter(owes).length;
 
   async function saveGroup(g: { id?: string; name: string; rules: Rule[] }) {
     try {
@@ -102,7 +111,7 @@ function CustomersPageOriginal() {
     <div>
       <header className="adm-pagehead">
         <h1>
-          {own ? own.name : seg === "all" ? "All customers" : (SEGMENTS.find((s) => s.id === seg)?.label ?? "Customers")}
+          {own ? own.name : seg === "all" ? "All customers" : seg === "owes" ? "Owe money" : (SEGMENTS.find((s) => s.id === seg)?.label ?? "Customers")}
           {rows && <span className="adm-pagehead-n">{shown.length}</span>}
         </h1>
         <p>Tap a customer for their orders, activity and support history. The chips filter the list; make your own group from rules, like spent over ₹5,000 in Pune.</p>
@@ -116,6 +125,12 @@ function CustomersPageOriginal() {
             {s.id !== "all" && <b>{rows?.filter(s.match).length ?? 0}</b>}
           </button>
         ))}
+        {/* who owes on sales on account: open one and Collect payment on their page */}
+        {owingCount > 0 && (
+          <button type="button" className={`adm-chip ${seg === "owes" ? "is-on" : ""}`} onClick={() => setSeg("owes")} title="Customers who owe money on sales on account at the till">
+            Owe money <b>{owingCount}</b>
+          </button>
+        )}
         <Link href="/admin/customers/sign-ins" className="adm-chip adm-only-narrow">
           Sign-ins →
         </Link>
@@ -153,6 +168,7 @@ function CustomersPageOriginal() {
           type="button"
           className="adm-btn"
           disabled={!sorted.length}
+          title={sorted.length ? `Saves the ${sorted.length} customer${sorted.length === 1 ? "" : "s"} shown as a spreadsheet` : "No customers shown to export"}
           onClick={() => {
             download(`babajee-customers-${viewName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.csv`, customersCsv(sorted));
             toast(`Exported ${sorted.length} customer${sorted.length === 1 ? "" : "s"}`);
@@ -178,6 +194,7 @@ function CustomersPageOriginal() {
                 <SortTh k="last" label="Last order" sort={sort} onSort={toggle} />
                 <SortTh k="orders" label="Orders" sort={sort} onSort={toggle} right />
                 <SortTh k="spent" label="Spent" sort={sort} onSort={toggle} right />
+                {owed.size > 0 && <SortTh k="owes" label="Owes" sort={sort} onSort={toggle} right />}
               </tr>
             </thead>
             <tbody>
@@ -222,6 +239,7 @@ function CustomersPageOriginal() {
                         {c.orders} order{c.orders === 1 ? "" : "s"}
                       </div>
                     </td>
+                    {owed.size > 0 && <td className="r">{owes(c) ? <strong style={{ color: "#b4580a" }}>{money(owed.get(c.id) ?? 0)}</strong> : <span className="adm-muted">–</span>}</td>}
                   </tr>
                 );
               })}
@@ -252,10 +270,10 @@ function CustomersPageOriginal() {
             rows={rows ?? []}
             onDirty={setAddDirty}
             onCancel={() => askDiscard(addDirty) && (setAdding(false), setAddDirty(false))}
-            onAdded={(id, name) => {
+            onAdded={(id, name, warn) => {
               setAddDirty(false);
               setAdding(false);
-              toast(`${name} added`);
+              toast(warn ?? `${name} added`, warn ? { tone: "bad" } : undefined);
               router.push(`/admin/customers/view?id=${id}`);
             }}
           />
@@ -266,7 +284,7 @@ function CustomersPageOriginal() {
 }
 
 // A customer typed in by the shop: someone who ordered by phone or WhatsApp.
-function AddCustomer({ rows, onCancel, onAdded, onDirty }: { rows: Customer[]; onCancel: () => void; onAdded: (id: string, name: string) => void; onDirty: (dirty: boolean) => void }) {
+function AddCustomer({ rows, onCancel, onAdded, onDirty }: { rows: Customer[]; onCancel: () => void; onAdded: (id: string, name: string, warn?: string) => void; onDirty: (dirty: boolean) => void }) {
   const [f, setF] = useState({ name: "", phone: "", email: "", line1: "", line2: "", city: "", state: "", pincode: "", tags: "", business: "", gstin: "" });
   // a GSTIN (or a business name) makes them a business customer: no tick needed
   const isBusiness = !!(f.gstin.trim() || f.business.trim());
@@ -307,6 +325,8 @@ function AddCustomer({ rows, onCancel, onAdded, onDirty }: { rows: Customer[]; o
           );
           onAdded(id, f.name.trim());
         } catch (x) {
+          // added, but the business details failed: open their page with the warning
+          if (x instanceof AddedButError) return onAdded(x.id, f.name.trim(), x.message);
           setErr(errText(x));
         }
         setBusy(false);
@@ -328,8 +348,19 @@ function AddCustomer({ rows, onCancel, onAdded, onDirty }: { rows: Customer[]; o
         {field("line1", "Street (optional)", { placeholder: "Flat, building, street", wide: true })}
         {field("line2", "Area", { placeholder: "Area or locality" })}
         {field("city", "City", { placeholder: "Pune" })}
-        {field("state", "State", { placeholder: "Maharashtra" })}
-        {field("pincode", "Pin code", { placeholder: "411001", inputMode: "numeric" })}
+        <label className="adm-label">
+          State
+          <select className="adm-input" value={f.state} onChange={(e) => setF({ ...f, state: e.target.value })}>
+            <option value="">Pick a state</option>
+            {STATES.map((x) => (
+              <option key={x}>{x}</option>
+            ))}
+          </select>
+        </label>
+        <label className="adm-label">
+          Pin code
+          <input className="adm-input" inputMode="numeric" maxLength={6} aria-invalid={pinBad} value={f.pincode} placeholder="411001" onChange={(e) => setF({ ...f, pincode: e.target.value.replace(/\D/g, "") })} />
+        </label>
         {field("tags", "Tags (optional)", { placeholder: "wholesale, regular", wide: true })}
       </div>
       {gstBad && <p className="adm-err" style={{ margin: 0 }}>A GSTIN is 15 characters, like 27ABCDE1234F1Z5.</p>}
@@ -360,5 +391,5 @@ function AddCustomer({ rows, onCancel, onAdded, onDirty }: { rows: Customer[]; o
 // The Aronium-style design shows Aronium's Customers & suppliers screen instead.
 export default function CustomersPage() {
   const style = useAdminStyle();
-  return style === "aronium" ? <AroniumCustomers /> : <CustomersPageOriginal />;
+  return <Suspense>{style === "aronium" ? <AroniumCustomers /> : <CustomersPageOriginal />}</Suspense>;
 }

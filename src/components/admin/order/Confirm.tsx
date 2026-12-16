@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { askDiscard } from "@/components/admin/ui";
 import { type OrderAction } from "@/lib/order-status";
 import { updateOrder, type Order } from "@/lib/orders-db";
-import { CourierInput } from "./Steps";
+import { CourierInput, lastCourier, rememberCourier, useShopCourier } from "./Steps";
 
 export function Confirm({
   action,
@@ -11,21 +12,33 @@ export function Confirm({
   busy,
   onCancel,
   onConfirm,
+  onDirty,
 }: {
   action: OrderAction;
   order: Order;
   busy: boolean;
   onCancel: () => void;
   onConfirm: (opts: Parameters<typeof updateOrder>[2]) => void;
+  onDirty?: (dirty: boolean) => void;
 }) {
-  const [carrier, setCarrier] = useState("");
+  const ships = action.to === "shipped";
+  const [carrier, setCarrier] = useState(() => (ships ? lastCourier() : ""));
+  useShopCourier(ships ? carrier : "x", setCarrier);
   const [tracking, setTracking] = useState("");
   const [note, setNote] = useState("");
+  const [warned, setWarned] = useState(false);
+  const dirty = !!(tracking.trim() || note.trim());
+  useEffect(() => {
+    onDirty?.(dirty);
+  }, [dirty, onDirty]);
   return (
     <form
       method="dialog"
       onSubmit={(e) => {
         e.preventDefault();
+        // shipping without a courier or tracking number: say so once, then go ahead
+        if (ships && (!carrier.trim() || !tracking.trim()) && !warned) return setWarned(true);
+        if (ships) rememberCourier(carrier);
         onConfirm({ carrier, tracking, note });
       }}
     >
@@ -34,12 +47,18 @@ export function Confirm({
           <h2>Ship {order.order_number}</h2>
           <label className="adm-label">
             Courier
-            <CourierInput id="ov-couriers" value={carrier} onChange={setCarrier} />
+            <CourierInput id="ov-couriers" value={carrier} onChange={(v) => (setCarrier(v), setWarned(false))} />
           </label>
           <label className="adm-label">
             Tracking number
-            <input className="adm-input" value={tracking} onChange={(e) => setTracking(e.target.value)} />
+            <input className="adm-input" value={tracking} onChange={(e) => (setTracking(e.target.value), setWarned(false))} />
           </label>
+          {warned && (
+            <p className="ofm-diff owe" role="status" style={{ margin: 0 }}>
+              {!carrier.trim() ? "No courier" : "No tracking number"}
+              {!carrier.trim() && !tracking.trim() ? " and no tracking number" : ""}: the customer&apos;s email won&apos;t say how it&apos;s coming. Add it later with Edit tracking, or press {action.label} again to go ahead.
+            </p>
+          )}
         </>
       )}
       {action.to === "cancelled" && (
@@ -55,7 +74,7 @@ export function Confirm({
         </>
       )}
       <div className="adm-actions" style={{ justifyContent: "flex-end" }}>
-        <button type="button" className="adm-btn" onClick={onCancel}>
+        <button type="button" className="adm-btn" onClick={() => askDiscard(dirty) && onCancel()}>
           Back
         </button>
         <button className={`adm-btn ${action.danger ? "bad" : "pri"}`} disabled={busy}>

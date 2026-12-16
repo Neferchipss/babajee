@@ -1722,7 +1722,129 @@ html[data-adm-shell="aronium"] button[aria-pressed="true"]:not(.stk-seg button, 
 /* a reason a toolbar button can't be used, written at the end of the band */
 .art-why {
   align-self: center;
-  margin-left: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin: 0 0 0 8px;
+  padding: 0;
+  list-style: none;
   color: #d6d6d6;
   font-size: 13px;
+}
+.art-why b {
+  font-weight: 600;
+  color: #fff;
+}
+/* a phone: the reasons sit on their own quiet line under the buttons */
+@media (max-width: 720px) {
+  .art-why {
+    flex: 1 0 100%;
+    flex-direction: column;
+    margin: 2px 4px 4px;
+    font-size: 12px;
+  }
+}
+
+/* an entry's everyday pages, listed under it (aronium-menu.tsx: quick) */
+.ar-nav .ar-quick li a {
+  height: 36px;
+  padding-left: 56px;
+  font-size: 14px;
+  color: #cfd3da;
+}
+.ar-nav .ar-quick li a.is-on {
+  background: transparent;
+  color: #fff;
+  box-shadow: inset 3px 0 0 var(--ar-blue);
+}
+.ar-nav .ar-quick li a:hover {
+  background: var(--ar-hover);
+}
+.ar.is-folded .ar-quick {
+  display: none;
+}
+
+/* the home's quieter catalogue line (options with no price), under the jobs */
+.ard-note {
+  margin: 8px 0 0;
+  font-size: 14px;
+}
+.ard-note a {
+  color: #a9a9a9 !important;
+}
+
+/* the title bar's search icon (phones) and the screens strip (narrow screens) */
+.ar-find,
+.ar-strip {
+  display: none;
+}
+@media (max-width: 999px) {
+  .ar-strip {
+    display: flex;
+    gap: 2px;
+    margin: 6px 0 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .ar-strip::-webkit-scrollbar {
+    display: none;
+  }
+  .ar-strip a {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 40px;
+    padding: 0 12px;
+    background: var(--ar-band);
+    color: #fff !important;
+    font-size: 14px;
+    text-decoration: none !important;
+    white-space: nowrap;
+  }
+  .ar-strip a.is-on {
+    background: var(--ar-blue);
+  }
+  .ar-strip b {
+    min-width: 18px;
+    padding: 0 5px;
+    background: #c62828;
+    font-size: 12px;
+    line-height: 18px;
+    text-align: center;
+  }
+}
+@media (max-width: 640px) {
+  .ar-find {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    margin-left: auto;
+    border: 0;
+    background: none;
+    color: #fff;
+    cursor: pointer;
+  }
+  .ar-find:hover {
+    background: var(--ar-hover);
+  }
+  .ar-bar .ar-search {
+    display: none;
+  }
+  /* opened: a full-width box over the bar until focus leaves it */
+  .ar-bar .ar-search.is-open {
+    display: block;
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    bottom: 6px;
+    z-index: 2;
+    max-width: none;
+    margin: 0;
+  }
+  .ar-bar .ar-search.is-open .asr-field {
+    min-height: 40px;
+  }
 }
