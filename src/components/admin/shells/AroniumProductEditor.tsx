@@ -15,16 +15,18 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast, toastError } from "@/components/admin/Toaster";
+import { askDiscard, Dialog } from "@/components/admin/ui";
+import { useLeaveGuard } from "@/components/admin/kit";
+import ProductStock from "@/components/admin/stock/ProductStock";
 import { AddPhotos, PhotoGroup } from "@/components/admin/editor/Photos";
 import { BoxSetup, BoxesBlock } from "@/components/admin/editor/Boxes";
 import { BundleBlock } from "@/components/admin/editor/Bundle";
 import { SHOWN_BRACKETS, type Rules } from "@/components/admin/editor/Pricing";
 import { StockHistory, TYPE_HINTS } from "@/components/admin/editor/Details";
 import { useBoxes, usePhotoManager } from "@/components/admin/editor/useProductParts";
-import { blockedText, publishCheck, warnText, type Api } from "@/components/admin/editor/ProductBasics";
+import { addOpeningStock, blockedText, keepQuery, publishCheck, SOLD_OUT_UNTIL, stockHref, warnText, type Api } from "@/components/admin/editor/ProductBasics";
 import CollectionChips from "@/components/admin/product/CollectionChips";
 import { photosFor } from "@/lib/product-photos";
-import { isAdminDemo } from "@/lib/admin-api";
 import type { AdminCategory, AdminProduct, AdminVariant, Spec, SubGroup, Subcategory } from "@/lib/admin-data";
 import { BRAND_NAMES, brandOf } from "@/lib/brand";
 import { GST_BRACKETS, supplierGst } from "@/lib/gst";
@@ -200,6 +202,10 @@ type Props = {
   // New product: Save makes it (name, group -> its id), then saves the rest
   // into it; done opens it as an ordinary product
   create?: { make: (name: string, categoryId: string) => Promise<string>; done: (id: string) => void };
+  // told whether there's unsaved typing (the list asks before opening another)
+  onDirty?: (dirty: boolean) => void;
+  // a new group, made from the Group list: its id
+  onNewGroup?: (name: string) => Promise<string>;
 };
 
 export default function AroniumProductEditor(props: Props) {
@@ -244,7 +250,7 @@ function Waiting({ title, product, nav, onClose, tab, setTab }: { title: string;
   );
 }
 
-function EditEditor({ product, categories, api, onChanged, onClose, nav, catalogue = [] }: Props) {
+function EditEditor({ product, categories, api, onChanged, onClose, nav, catalogue = [], onDirty, onNewGroup }: Props) {
   const [tab, setTab] = useState<Tab>("Details");
   const { costs, shop } = useCosts(product);
   // things done at once (photos, boxes, bundle): then the product is read again
@@ -268,12 +274,12 @@ function EditEditor({ product, categories, api, onChanged, onClose, nav, catalog
   const photos = usePhotoManager(product, api, run, (n) => toast(`${n} photo${n === 1 ? "" : "s"} added to ${product.name}`));
   const boxes = useBoxes(product, categories, api, run);
   if (!costs || !shop) return <Waiting title={product.name} {...{ product, nav, onClose, tab, setTab }} />;
-  return <Body key={product.id} {...{ product, categories, api, onClose, nav, catalogue, tab, setTab, costs, shop, run, reload, photos, boxes }} />;
+  return <Body key={product.id} {...{ product, categories, api, onClose, nav, catalogue, tab, setTab, costs, shop, run, reload, photos, boxes, onDirty, onNewGroup }} />;
 }
 
 // New product: Aronium's tabs and Options; photos are held here and uploaded
 // once it's made. Nothing touches the database until Add to shop / Save as draft.
-function NewEditor({ product: blank, categories, api, onClose, catalogue = [], create }: Props & { create: NonNullable<Props["create"]> }) {
+function NewEditor({ product: blank, categories, api, onClose, catalogue = [], create, onDirty, onNewGroup }: Props & { create: NonNullable<Props["create"]> }) {
   // the blank as first given: the parent makes a new one every render
   const [product] = useState(blank);
   const [tab, setTab] = useState<Tab>("Details");
@@ -281,7 +287,7 @@ function NewEditor({ product: blank, categories, api, onClose, catalogue = [], c
   const reload = useCallback(async () => {}, []);
   const run = useCallback(async () => false, []);
   if (!costs || !shop) return <Waiting title="New product" {...{ product, onClose, tab, setTab }} />;
-  return <Body {...{ product, categories, api, onClose, catalogue, tab, setTab, costs, shop, run, reload, photos: null, boxes: null, create }} />;
+  return <Body {...{ product, categories, api, onClose, catalogue, tab, setTab, costs, shop, run, reload, photos: null, boxes: null, create, onDirty, onNewGroup }} />;
 }
 
 type Parts = {
@@ -300,22 +306,39 @@ type Parts = {
   photos: ReturnType<typeof usePhotoManager> | null;
   boxes: ReturnType<typeof useBoxes> | null;
   create?: Props["create"];
+  onDirty?: Props["onDirty"];
+  onNewGroup?: Props["onNewGroup"];
 };
 
-function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, costs, shop, run, reload, photos, boxes, create }: Parts) {
+function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, costs, shop, run, reload, photos, boxes, create, onDirty, onNewGroup }: Parts) {
   const saved = useMemo(() => draftOf(product, costs, shop), [product, costs, shop]);
   const [d, setD] = useState<Draft>(saved);
+  const [busy, setBusy] = useState(false);
   const [base, setBase] = useState<Draft>(saved);
   if (base !== saved && JSON.stringify(base) !== JSON.stringify(saved)) {
     setBase(saved);
     setD(saved);
   }
-  const dirty = JSON.stringify(d) !== JSON.stringify(base);
   const set = (patch: Partial<Draft>) => setD((x) => ({ ...x, ...patch }));
   const setOpt = (key: string, patch: Partial<Opt>) => setD((x) => ({ ...x, options: x.options.map((o) => (o.key === key ? { ...o, ...patch } : o)) }));
-  const [busy, setBusy] = useState(false);
   // a new product's photos, held until it's made
   const [pending, setPending] = useState<{ file: File; url: string }[]>([]);
+  // a new product's opening stock: how many there are now ("" none yet)
+  const [opening, setOpening] = useState("");
+  // the stock dialog (Add stock / Stock adjustment), over the editor
+  const [stockOpen, setStockOpen] = useState(false);
+  // the second option: both names asked for at once
+  const [naming, setNaming] = useState<{ a: string; b: string } | null>(null);
+  // a new group, named from the Group list
+  const [newGrp, setNewGrp] = useState<string | null>(null);
+  // unsaved: typed fields, photos held for a new product, its opening stock
+  const dirty = !busy && (JSON.stringify(d) !== JSON.stringify(base) || pending.length > 0 || opening !== "" || (naming !== null && !!(naming.a || naming.b)));
+  useEffect(() => {
+    onDirty?.(dirty);
+  }, [dirty, onDirty]);
+  const closeAsk = () => {
+    if (askDiscard(dirty)) onClose();
+  };
   // the name is only marked once it has been typed in and emptied
   const [touched, setTouched] = useState(false);
   const holdFiles = (files: File[]) => setPending((x) => [...x, ...files.filter((f) => f.type.startsWith("image/")).map((file) => ({ file, url: URL.createObjectURL(file) }))]);
@@ -341,6 +364,7 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
 
   function check(): string {
     if (!d.name.trim()) return "The product needs a name.";
+    if (!d.category_id) return "Choose the product's group (on Details).";
     if (!live.length) return "Keep at least one option.";
     for (const o of live) {
       if (!o.label.trim()) return "Every option needs a name.";
@@ -471,7 +495,24 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
       for (let i = 0; i < pending.length; i++) await api.uploadProductImage(target.id, pending[i].file, i, null);
       const warn = going && rule.recommended.length ? ` ${warnText(rule.recommended, "on Price & tax")}` : "";
       if (create) {
-        toast(`${draft.name.trim()} ${draft.active ? "is on the shop" : "saved as a draft, not on the shop yet"}.${warn}`, warn ? { tone: "info" } : {});
+        // the opening stock, counted in now it exists (as Add stock without a bill)
+        const qty = Number(opening) || 0;
+        let stockNote = "";
+        if (!draft.service) {
+          if (qty > 0 && !many) {
+            try {
+              await addOpeningStock(draft.options.find((o) => !o.remove)?.id, qty);
+              stockNote = ` ${qty} in stock.`;
+            } catch (e) {
+              stockNote = ` The opening stock couldn't be added (${errText(e)}). ${SOLD_OUT_UNTIL}`;
+            }
+          } else stockNote = ` ${SOLD_OUT_UNTIL}`;
+        }
+        const noStock = stockNote.includes(SOLD_OUT_UNTIL);
+        toast(`${draft.name.trim()} ${draft.active ? "is on the shop" : "saved as a draft, not on the shop yet"}.${stockNote}${warn}`, {
+          ...(warn || noStock ? { tone: "info" as const } : {}),
+          ...(noStock ? { link: { label: "Add stock", href: stockHref(target.id) } } : {}),
+        });
         create.done(target.id);
         return;
       }
@@ -486,7 +527,26 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
   const cat = categories.find((c) => c.id === d.category_id);
   const tabs: Tab[] = !photos || !boxes ? [...AR_TABS, "Options"] : [...AR_TABS, "Options", ...(photos.many ? (["Photos"] as Tab[]) : []), "Boxes & bundles", "Sub-categories & tags", "Shop page", "Stock history"];
   const shown = tabs.includes(tab) ? tab : "Details";
-  const stockLink = `/admin/inventory/stock?product=${product.id}${isAdminDemo() ? "&demo=1" : ""}`;
+  // the stock dialog, in place (not for a product that isn't made yet)
+  const stockBtn = (label: string) =>
+    create ? null : (
+      <button type="button" className="arpx-tool" onClick={() => setStockOpen(true)}>
+        {label}
+      </button>
+    );
+  // the second option: name both at once (the first is usually still "Default")
+  const startOptions = () => {
+    setTab("Options");
+    if (live.length === 1) setNaming({ a: live[0].label === "Default" ? "" : live[0].label, b: "" });
+  };
+  const nameBoth = () => {
+    const first = live[0];
+    if (!naming || !first || !naming.a.trim() || !naming.b.trim()) return;
+    const [a, b] = [naming.a.trim(), naming.b.trim()];
+    setD((x) => ({ ...x, options: [...x.options.map((o) => (o.key === first.key ? { ...o, label: a } : o)), newOpt(b)] }));
+    setNaming(null);
+  };
+  const newOpt = (label: string): Opt => ({ key: `new-${crypto.randomUUID()}`, label, price: live[0]?.price ?? "", compare_at: "", sku: "", barcode: "", weight_g: live[0]?.weight_g ?? "", is_visible: true, buy: "", gst: "", gAmt: "" });
 
   return (
     <Frame
@@ -494,6 +554,7 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
       nav={nav}
       product={product}
       onClose={onClose}
+      onCancel={closeAsk}
       tab={shown}
       onTab={setTab}
       tabs={tabs}
@@ -507,7 +568,7 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
             <button type="button" className="ara-panel-btn" disabled={busy} onClick={() => void save(false)}>
               Save as draft
             </button>
-            <button type="button" className="ara-panel-btn" onClick={onClose}>
+            <button type="button" className="ara-panel-btn" onClick={closeAsk}>
               <span aria-hidden="true">✕</span> Cancel
             </button>
           </>
@@ -516,7 +577,7 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
           <button type="button" className="ara-panel-btn" disabled={!dirty || busy} title={dirty ? undefined : "Nothing changed yet"} onClick={() => void save()}>
             <span aria-hidden="true">✓</span> {busy ? "Saving…" : "Save"}
           </button>
-          <button type="button" className="ara-panel-btn" onClick={onClose}>
+          <button type="button" className="ara-panel-btn" onClick={closeAsk}>
             <span aria-hidden="true">✕</span> Cancel
           </button>
         </>
@@ -537,15 +598,60 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
           <button type="button" className="arpx-link" disabled={many || !cur} title={many ? NOT_KEPT.many : "An in-store EAN-13 (starts with 2)"} onClick={() => cur && setOpt(cur.key, { barcode: inStoreBarcode() })}>
             Generate barcode
           </button>
-          <Fld label="Group" w="mid">
-            <select className="adm-input" value={d.category_id} onChange={(e) => set({ category_id: e.target.value, subcategory_ids: [] })}>
+          <Fld label="Group" w="mid" invalid={touched && !d.category_id} hint={!d.category_id ? "Choose the group it sits in on the shop" : undefined}>
+            <select
+              className="adm-input"
+              value={newGrp !== null ? "__new" : d.category_id}
+              aria-invalid={touched && !d.category_id}
+              onChange={(e) => {
+                if (e.target.value === "__new") return setNewGrp("");
+                setNewGrp(null);
+                set({ category_id: e.target.value, subcategory_ids: [] });
+              }}
+            >
+              {!d.category_id && <option value="">Choose a group…</option>}
               {categories.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
                 </option>
               ))}
+              {onNewGroup && <option value="__new">+ New group…</option>}
             </select>
           </Fld>
+          {newGrp !== null && onNewGroup && (
+            <span className="arpx-row arpx-newgrp">
+              <input
+                className="adm-input"
+                autoFocus
+                maxLength={60}
+                aria-label="New group name"
+                placeholder="New group's name, then Enter"
+                value={newGrp}
+                onChange={(e) => setNewGrp(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.stopPropagation();
+                    setNewGrp(null);
+                  }
+                  if (e.key !== "Enter") return;
+                  e.preventDefault();
+                  const name = newGrp.trim();
+                  if (!name) return;
+                  onNewGroup(name).then(
+                    (id) => {
+                      set({ category_id: id, subcategory_ids: [] });
+                      setNewGrp(null);
+                      toast(`Group ${name} added, on the shop`);
+                    },
+                    (x) => toastError(errText(x)),
+                  );
+                }}
+              />
+              <button type="button" className="arpx-link" onClick={() => setNewGrp(null)}>
+                Cancel
+              </button>
+            </span>
+          )}
           {/* the price and photos on the first screen: what a product needs to sell */}
           {many ? (
             <small className="arpx-note">Each option has its own price: see the Options tab.</small>
@@ -556,6 +662,41 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
               </Fld>
             )
           )}
+          {/* the GST slab on the first tab too (the HSN code and the rest are on Price & tax) */}
+          <Fld label="GST" w="short" title="The GST slab this product is sold at">
+            <select className="adm-input" value={d.gst_rate == null ? "" : String(d.gst_rate)} onChange={(e) => set({ gst_rate: e.target.value === "" ? null : Number(e.target.value) })}>
+              <option value="">Shop ({shop.rate}%)</option>
+              {GST_BRACKETS.map((b) => (
+                <option key={b} value={String(b)}>
+                  {b}%
+                </option>
+              ))}
+            </select>
+          </Fld>
+          {create && !many && !d.service && (
+            <Fld label="Opening stock" w="qty" hint={opening ? undefined : "How many you have now. Empty: sold out until you add stock"}>
+              <input className="adm-input is-num" inputMode="numeric" placeholder="0" value={opening} onChange={(e) => setOpening(e.target.value.replace(/\D/g, "").slice(0, 6))} />
+            </Fld>
+          )}
+          <div className="arpx-row is-full">
+            {!many && (
+              <button type="button" className="arpx-link" onClick={startOptions} title="Sizes, colours or packs, each with its own price and stock">
+                + Sizes or colours
+              </button>
+            )}
+            {boxes && (
+              <button
+                type="button"
+                className="arpx-link"
+                onClick={() => {
+                  if (!boxes.boxMode) boxes.enable();
+                  setTab("Boxes & bundles");
+                }}
+              >
+                {boxes.boxMode ? "Box sizes" : "+ Sell in boxes"}
+              </button>
+            )}
+          </div>
           <div className="arpx-fld is-full">
             <span>Photos</span>
             <div className="arpx-row">
@@ -628,10 +769,23 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
 
       {shown === "Stock control" && (
         <div className="arpx-tab">
-          <ArInfo>
-            Set low stock quantity rules that can be used as a stock reorder point.{" "}
-            <Link href={stockLink}>Learn more</Link>
-          </ArInfo>
+          <ArInfo>Set low stock quantity rules that can be used as a stock reorder point.</ArInfo>
+          {create ? (
+            <small className="arpx-note">{many ? "Add each option's stock once the product is added." : "The opening stock is on Details."}</small>
+          ) : (
+            <div className="arpx-fld is-full">
+              <span>In stock</span>
+              <ul className="arpx-stocklist">
+                {loose(product).map((v) => (
+                  <li key={v.id}>
+                    <span>{many ? v.label : "In stock"}</span>
+                    <b>{v.track_stock ? v.stock_qty : "Not counted"}</b>
+                  </li>
+                ))}
+              </ul>
+              <div className="arpx-row">{stockBtn("+ Add or adjust stock")}</div>
+            </div>
+          )}
           <Fld label="Supplier" w="supplier" title={NOT_KEPT.supplier}>
             <select className="adm-input" disabled value="">
               <option value="">(none)</option>
@@ -758,18 +912,48 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
             <button
               type="button"
               className="arpx-tool"
-              onClick={() =>
-                set({
-                  options: [...d.options, { key: `new-${Date.now()}`, label: "", price: live[0]?.price ?? "", compare_at: "", sku: "", barcode: "", weight_g: live[0]?.weight_g ?? "", is_visible: true, buy: "", gst: "", gAmt: "" }],
-                })
-              }
+              disabled={naming !== null}
+              onClick={() => (live.length === 1 ? startOptions() : set({ options: [...d.options, newOpt("")] }))}
             >
               <span aria-hidden="true">+</span> Add option
             </button>
-            <Link className="arpx-tool" href={stockLink}>
-              Add or adjust stock in Inventory
-            </Link>
+            {stockBtn("Add or adjust stock")}
           </div>
+          {/* going from one option to two: both names at once, no "Default" to rename */}
+          {naming && (
+            <div className="arpx-naming" role="group" aria-label="Name the two options">
+              <b>Name the two options</b>
+              <div className="arpx-row">
+                <input className="adm-input" autoFocus aria-label="First option" placeholder="First, e.g. Red" maxLength={80} value={naming.a} onChange={(e) => setNaming({ ...naming, a: e.target.value })} />
+                <input
+                  className="adm-input"
+                  aria-label="Second option"
+                  placeholder="Second, e.g. Blue"
+                  maxLength={80}
+                  value={naming.b}
+                  onChange={(e) => setNaming({ ...naming, b: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter") return;
+                    e.preventDefault();
+                    nameBoth();
+                  }}
+                />
+                <button
+                  type="button"
+                  className="arpx-tool is-pri"
+                  disabled={!naming.a.trim() || !naming.b.trim()}
+                  title={!naming.a.trim() || !naming.b.trim() ? "Type both names" : undefined}
+                  onClick={nameBoth}
+                >
+                  Add
+                </button>
+                <button type="button" className="arpx-link" onClick={() => setNaming(null)}>
+                  Cancel
+                </button>
+              </div>
+              <small className="arpx-note">The second starts at the same price; change either below.</small>
+            </div>
+          )}
           <small className="arpx-note">Sizes, colours or packs of this product, each with its own price, codes and stock. Cost is the buying price before GST; the GST paid on it is on Price & tax.</small>
         </div>
       )}
@@ -871,15 +1055,27 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
               </li>
             ))}
           </ul>
-          <div className="arpx-row">
-            <Link className="arpx-tool" href={stockLink}>
-              Add or adjust stock in Inventory
-            </Link>
-          </div>
+          <div className="arpx-row">{stockBtn("+ Add or adjust stock")}</div>
           <StockHistory variants={product.variants} />
         </div>
       )}
 
+      {/* Add stock / Stock adjustment, the same dialog as Inventory > Stock, over the editor */}
+      {!create && (
+        <Dialog open={stockOpen} onClose={() => setStockOpen(false)} wide>
+          {stockOpen && (
+            <div className="arpx-stockdlg">
+              <div className="arpx-row">
+                <b>{product.name}</b>
+                <button type="button" className="arpx-link" onClick={() => setStockOpen(false)}>
+                  Done
+                </button>
+              </div>
+              <ProductStock product={product} rules={{ rate }} onChanged={() => void reload()} />
+            </div>
+          )}
+        </Dialog>
+      )}
     </Frame>
   );
 }
@@ -891,6 +1087,7 @@ function Frame({
   nav,
   product,
   onClose,
+  onCancel,
   tab,
   onTab,
   tabs,
@@ -902,6 +1099,8 @@ function Frame({
   nav?: Parts["nav"];
   product: AdminProduct;
   onClose: () => void;
+  // closing with unsaved typing: asks first (the default asks with dirty)
+  onCancel?: () => void;
   tab: Tab;
   onTab: (t: Tab) => void;
   tabs: Tab[];
@@ -909,12 +1108,15 @@ function Frame({
   footer?: React.ReactNode;
   children: React.ReactNode;
 }) {
+  // ×, Cancel and Esc ask before throwing away typing; so does leaving the page
+  const close = onCancel ?? (() => askDiscard(dirty) && onClose());
+  useLeaveGuard(!!dirty);
   useEffect(() => {
-    // Esc closes, unless it's closing the tax picker over the panel
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector("dialog[open]") && onClose();
+    // Esc closes, unless it's closing a dialog over the panel
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector("dialog[open]") && close();
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
-  }, [onClose]);
+  });
   const hold = dirty ? "Save or cancel the changes first" : undefined;
   return (
     <div className="ara-panel arpx" role="dialog" aria-label={`Edit ${product.name}`}>
@@ -934,10 +1136,18 @@ function Frame({
               </button>
             </span>
           )}
-          <Link className="arpx-full" href={`/admin/products/edit?id=${product.id}${isAdminDemo() ? "&demo=1" : ""}`}>
-            Open full page
-          </Link>
-          <button type="button" className="ara-panel-x" aria-label="Close" title="Close (Esc)" onClick={onClose}>
+          {dirty && (
+            <span className="arpx-unsaved" role="status">
+              Unsaved changes
+            </span>
+          )}
+          {/* a product not made yet has no page of its own */}
+          {product.id && (
+            <Link className="arpx-full" href={keepQuery(`/admin/products/edit?id=${product.id}`)}>
+              Open full page
+            </Link>
+          )}
+          <button type="button" className="ara-panel-x" aria-label="Close" title="Close (Esc)" onClick={close}>
             <svg viewBox="0 0 20 20" width="26" height="26" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M3 10h14M11 4l6 6-6 6" />
             </svg>
@@ -954,7 +1164,7 @@ function Frame({
       <div className="ara-panel-body">{children}</div>
       <footer>
         {footer ?? (
-          <button type="button" className="ara-panel-btn" onClick={onClose}>
+          <button type="button" className="ara-panel-btn" onClick={close}>
             <span aria-hidden="true">✕</span> Cancel
           </button>
         )}
@@ -1128,7 +1338,7 @@ function Organise({ api, d, set, catName, productId }: { api: Api; d: Draft; set
         ) : (
           <small>This group has no sub-categories yet.</small>
         )}
-        <Link className="arpx-link" href={`/admin/products/categories?id=${d.category_id}`}>
+        <Link className="arpx-link" href={keepQuery(`/admin/products/categories?id=${d.category_id}`)}>
           Manage sub-categories
         </Link>
       </div>

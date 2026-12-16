@@ -7,6 +7,7 @@ import { ProductPicker, Stepper, type Pick } from "@/components/admin/OrderForms
 import { MethodChips } from "@/components/admin/PaymentForms";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { money } from "@/components/admin/ui";
+import { useLeaveGuard } from "@/components/admin/kit";
 import { STATES } from "@/lib/addresses";
 import { bill, gstLabel } from "@/lib/gst";
 import { createOrder, customerAccount, customerAddresses,errText, getSettings, listCustomers, type Customer, type CustomerAddress, type StoreSettings } from "@/lib/orders-db";
@@ -46,6 +47,9 @@ function NewOrderPageOriginal() {
   const gstinOk = gstin === "" || /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  // anything typed: leaving the page (a link, closing the tab) asks first
+  const [made, setMade] = useState(false);
+  useLeaveGuard(!made && (lines.length > 0 || !!contact.name.trim() || !!contact.phone.trim() || !!notes.trim() || !!addr.line1.trim()));
 
   useEffect(() => {
     getSettings()
@@ -159,6 +163,7 @@ function NewOrderPageOriginal() {
       });
       if (o.payErr) toastError(new Error(`Order ${o.number} created, but not marked paid: ${o.payErr} Mark it paid on the order.`));
       else toast(`Order ${o.number} created${paid ? ` as paid by ${method}` : ""}`);
+      setMade(true);
       router.push(`/admin/orders/view?id=${o.id}`);
     } catch (e) {
       setErr(errText(e));

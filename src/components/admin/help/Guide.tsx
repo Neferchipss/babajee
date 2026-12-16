@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { adminHref, safeAdminFrom } from "@/lib/admin-style";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Figure } from "./figures";
@@ -28,7 +29,8 @@ const plain = (a: Article) => [a.title, a.intro, ...(a.steps ?? []).map((s) => s
 export default function Guide() {
   const q = useSearchParams();
   const router = useRouter();
-  const from = q.get("from") ?? "";
+  // only one of the admin's own addresses (path and filters) is a way back
+  const from = safeAdminFrom(q.get("from"));
   const asked = q.get("a");
   const id = (asked && ALL.some((a) => a.id === asked) ? asked : null) ?? (from ? articleFor(from) : null) ?? GUIDE[0].articles[0].id;
   const i = ALL.findIndex((a) => a.id === id);
@@ -96,7 +98,7 @@ export default function Guide() {
         </button>
         <ul className="hg-toc-list">{GUIDE.map(contents)}</ul>
         {from && (
-          <Link href={from} className="hg-backto">
+          <Link href={adminHref(from)} className="hg-backto">
             ← Back to the screen
           </Link>
         )}

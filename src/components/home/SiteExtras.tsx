@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { getLook, listRows, type MenuLink } from "@/lib/content";
+import { getLook, shopRows, type MenuLink } from "@/lib/content";
 import { applyColours } from "@/lib/shop-colours-apply";
 import { inColoursPreview, startColoursPreview } from "@/lib/colours-preview";
 import type { ShopColours } from "@/lib/shop-colours";
@@ -32,7 +32,7 @@ let menusP: Promise<MenuLink[]> | null = null;
 function menus(): Promise<MenuLink[]> {
   const had = cached<MenuLink[]>(MENU_KEY);
   if (had) return Promise.resolve(had);
-  return (menusP ??= listRows("site_menus").then((l) => {
+  return (menusP ??= shopRows("site_menus").then((l) => {
     const shown = l.filter((m) => m.is_visible).sort((a, b) => a.position - b.position);
     keep(MENU_KEY, shown);
     return shown;

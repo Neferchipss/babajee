@@ -10,6 +10,8 @@ import { isoDay } from "@/lib/dates";
 import { download } from "@/lib/orders-csv";
 import { errText, getCosts, getSettings, type StoreSettings } from "@/lib/orders-db";
 import { can, useStaff } from "@/lib/staff";
+import { changedPrice } from "@/lib/percent-sale";
+import { batchSaid } from "@/lib/percent-sale-db";
 import { ArGrid, ArIcon, ArScreen, ArStepper, ArToolbar, menuOf, Tick, useArKeys, useArMenu, type ArCol } from "./aronium-kit";
 import { ArField, ArHelp, ArPanel } from "./aronium-help";
 
@@ -113,14 +115,19 @@ export default function AroniumPriceLists() {
   }
 
   async function setPrices(list: { r: Row; price: number }[]) {
-    try {
-      for (const { r, price } of list) await api.upsertVariant(r.p.id, { ...r.v, price });
-      await load();
-      toast(list.length === 1 ? `${name(list[0].r)}: ${money(list[0].price)}` : `${list.length} prices changed`);
-    } catch (e) {
-      toastError(e);
-      await load();
+    const failed: string[] = [];
+    for (const { r, price } of list) {
+      try {
+        await api.upsertVariant(r.p.id, { id: r.v.id, price });
+      } catch {
+        failed.push(name(r));
+      }
     }
+    await load();
+    const done = list.length - failed.length;
+    const head = list.length === 1 && done === 1 ? `${name(list[0].r)}: ${money(list[0].price)}` : `${done} of ${list.length} price${list.length === 1 ? "" : "s"} changed`;
+    if (failed.length) toastError(new Error(batchSaid(head, failed, "try them again")));
+    else toast(head);
   }
 
   const cols: ArCol<Row>[] = [
@@ -271,9 +278,10 @@ function PriceForm({ title, price, cost, onCancel, onSave }: { title: string; pr
     return x == null ? "" : x.toFixed(2);
   });
   const n = Number(v);
-  const ok = v !== "" && n >= 0 && n !== price;
+  const ok = v !== "" && n > 0 && n !== price;
+  const why = v === "" || !(n > 0) ? "Type a price above ₹0: every option needs a price to be sold" : n === price ? "That's the price it has now" : undefined;
   return (
-    <ArPanel open title={title} width="mid" canSave={ok} onClose={onCancel} onSave={() => ok && onSave(Math.round(n * 100) / 100)}>
+    <ArPanel open title={title} width="mid" canSave={ok} saveReason={why} dirty={v !== (price ? String(price) : "")} onClose={onCancel} onSave={() => ok && onSave(Math.round(n * 100) / 100)}>
       <ArField label="Cost" size="short">
         <input className="adm-input is-num" readOnly tabIndex={-1} value={cost != null ? money(cost) : "Not known"} />
       </ArField>
@@ -290,7 +298,7 @@ function PriceForm({ title, price, cost, onCancel, onSave }: { title: string; pr
           }}
         />
       </ArField>
-      <ArField label="Sale price" size="short" invalid={v === ""}>
+      <ArField label="Sale price" size="short" invalid={v === "" || !(n > 0)} hint={v !== "" && !(n > 0) ? "Above ₹0" : undefined}>
         <input
           className="adm-input is-num"
           type="number"
@@ -320,13 +328,11 @@ function EditPrices({ rows, name, where, onCancel, onApply }: { rows: Row[]; nam
   const [higher, setHigher] = useState(true);
   const [to, setTo] = useState(0);
   const [skip, setSkip] = useState<Set<string>>(new Set());
-  const next = (price: number) => {
-    const x = price * (1 + ((up ? 1 : -1) * by) / 100);
-    if (!to) return Math.max(0, Math.round(x * 100) / 100);
-    return Math.max(0, (higher ? Math.ceil(x / to - 1e-9) : Math.floor(x / to + 1e-9)) * to);
-  };
+  const next = (price: number) => changedPrice(price, { up, by, to, higher });
   const priced = rows.filter((r) => r.v.price > 0);
-  const chosen = priced.filter((r) => !skip.has(r.v.id) && next(r.v.price) !== r.v.price);
+  // a price can't drop to ₹0: those are left out, with a note
+  const zero = priced.filter((r) => !skip.has(r.v.id) && next(r.v.price) <= 0).length;
+  const chosen = priced.filter((r) => !skip.has(r.v.id) && next(r.v.price) !== r.v.price && next(r.v.price) > 0);
   return (
     <div className="ara-dlg ara-wiz">
       <div className="ara-wiz-title">Edit prices</div>
@@ -367,7 +373,7 @@ function EditPrices({ rows, name, where, onCancel, onApply }: { rows: Row[]; nam
             </select>
           </fieldset>
           <div className="ara-wiz-btns">
-            <button type="button" className="adm-btn" disabled={!by && !to} onClick={() => setStep(2)}>
+            <button type="button" className="adm-btn" disabled={!by && !to} title={!by && !to ? "Set a percentage or a rounding first" : undefined} onClick={() => setStep(2)}>
               Next
             </button>
             <button type="button" className="adm-btn" onClick={onCancel}>
@@ -420,11 +426,12 @@ function EditPrices({ rows, name, where, onCancel, onApply }: { rows: Row[]; nam
             </table>
             {!priced.length && <p className="aro-none">No priced options here. {NEEDED}: set one with Product prices first.</p>}
           </div>
+          {zero > 0 && <p className="ara-help">{zero} would drop to ₹0 and {zero === 1 ? "is" : "are"} left out.</p>}
           <div className="ara-wiz-btns">
             <button type="button" className="adm-btn" onClick={() => setStep(1)}>
               Back
             </button>
-            <button type="button" className="adm-btn pri" disabled={!chosen.length} onClick={() => onApply(chosen.map((r) => ({ r, price: next(r.v.price) })))}>
+            <button type="button" className="adm-btn pri" disabled={!chosen.length} title={!chosen.length ? "Nothing would change: tick some products or go back and change the percentage" : undefined} onClick={() => onApply(chosen.map((r) => ({ r, price: next(r.v.price) })))}>
               Change {chosen.length} price{chosen.length === 1 ? "" : "s"}
             </button>
             <button type="button" className="adm-btn" onClick={onCancel}>

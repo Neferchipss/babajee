@@ -15,6 +15,7 @@ import { useAdminStyle } from "@/lib/admin-style";
 import AroniumCustomerView from "@/components/admin/shells/AroniumCustomerView";
 import CustomerCredit from "@/components/admin/counter/CustomerCredit";
 import { AddressEditor, ContactEditor } from "@/components/admin/customer/contact";
+import { useLeaveGuard } from "@/components/admin/kit";
 
 // One customer: what they have spent, their orders, saved addresses and the
 // staff's private notes about them.
@@ -206,7 +207,7 @@ function CustomerViewOriginal() {
               For grouping customers: wholesale, regular, café owner. Only staff see them.
             </p>
           </section>
-          <AccountCard id={c.id} />
+          <AccountCard id={c.id} onSaved={load} />
           <CustomerCredit id={c.id} />
           <section className="adm-card">
             <h2>Contact</h2>
@@ -273,6 +274,8 @@ function CustomerViewOriginal() {
 function CustomerTags({ tags, onChange }: { tags: string[]; onChange: (tags: string[]) => void }) {
   const [list, setList] = useState(tags);
   const [draft, setDraft] = useState("");
+  // Backspace in the empty box marks the last tag; a second Backspace removes it
+  const [armed, setArmed] = useState(false);
   const commit = (next: string[]) => {
     setList(next);
     onChange(next);
@@ -287,8 +290,8 @@ function CustomerTags({ tags, onChange }: { tags: string[]; onChange: (tags: str
   }
   return (
     <div className="cus-tagbox">
-      {list.map((t) => (
-        <span key={t} className="cus-tag">
+      {list.map((t, i) => (
+        <span key={t} className="cus-tag" style={armed && i === list.length - 1 ? { outline: "2px solid var(--adm-bad, #b42318)" } : undefined}>
           {t}
           <button type="button" aria-label={`Remove tag ${t}`} onClick={() => commit(list.filter((x) => x !== t))}>
             ×
@@ -298,17 +301,20 @@ function CustomerTags({ tags, onChange }: { tags: string[]; onChange: (tags: str
       <input
         aria-label="Add a tag"
         value={draft}
-        placeholder={list.length ? "Add another" : "wholesale, regular…"}
-        onChange={(e) => (e.target.value.includes(",") ? add(e.target.value) : setDraft(e.target.value))}
+        placeholder={armed ? `Backspace again removes ${list[list.length - 1]}` : list.length ? "Add another" : "wholesale, regular…"}
+        onChange={(e) => (setArmed(false), e.target.value.includes(",") ? add(e.target.value) : setDraft(e.target.value))}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             e.preventDefault();
             add(draft);
           } else if (e.key === "Backspace" && !draft && list.length) {
-            commit(list.slice(0, -1));
-          }
+            if (armed) {
+              setArmed(false);
+              commit(list.slice(0, -1));
+            } else setArmed(true);
+          } else setArmed(false);
         }}
-        onBlur={() => draft.trim() && add(draft)}
+        onBlur={() => (setArmed(false), draft.trim() && add(draft))}
       />
     </div>
   );
@@ -317,25 +323,41 @@ function CustomerTags({ tags, onChange }: { tags: string[]; onChange: (tags: str
 // The customer's account (0066): names, gender, individual or business with
 // its GSTIN, and status. Blocked: they can't order for themselves (the shop
 // still can, from New order). Hidden until the database has these.
-function AccountCard({ id }: { id: string }) {
+function AccountCard({ id, onSaved }: { id: string; onSaved: () => unknown }) {
   const [a, setA] = useState<CustomerAccount | null>(null);
+  // what's saved, to tell unsaved changes apart
+  const [was, setWas] = useState<CustomerAccount | null>(null);
   const [err, setErr] = useState("");
   const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
   useEffect(() => {
-    customerAccount(id).then(setA, () => setA(null));
+    customerAccount(id).then(
+      (x) => (setA(x), setWas(x)),
+      () => setA(null),
+    );
   }, [id]);
+  const dirty = !!a && JSON.stringify(a) !== JSON.stringify(was);
+  // leaving the page with the account changed but not saved asks first
+  useLeaveGuard(dirty);
   if (!a) return null;
-  const set = (patch: Partial<CustomerAccount>) => setA({ ...a, ...patch });
+  // a GSTIN makes them a business customer (it goes on their orders' invoices)
+  const set = (patch: Partial<CustomerAccount>) => (setA({ ...a, ...patch, ...(patch.gstin ? { customer_type: "business" as const } : {}) }), setSaved(false));
   const gstOk = a.gstin === "" || /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(a.gstin);
   async function save() {
     setErr("");
     setSaved(false);
+    setBusy(true);
     try {
       await updateCustomer(id, a!);
+      setWas(a);
       setSaved(true);
+      toast("Account saved");
+      // the name at the top follows
+      await onSaved();
     } catch (e) {
       setErr(errText(e));
     }
+    setBusy(false);
   }
   return (
     <section className="adm-card">
@@ -365,17 +387,15 @@ function AccountCard({ id }: { id: string }) {
             <option value="business">Business</option>
           </select>
         </label>
-        {a.customer_type === "business" && (
-          <>
-            <label className="adm-label">
-              Business name
-              <input className="adm-input" value={a.business_name} onChange={(e) => set({ business_name: e.target.value })} />
-            </label>
-            <label className="adm-label">
-              GSTIN
-              <input className="adm-input" value={a.gstin} maxLength={15} aria-invalid={!gstOk} onChange={(e) => set({ gstin: e.target.value.toUpperCase().replace(/\s/g, "") })} />
-            </label>
-          </>
+        <label className="adm-label">
+          GSTIN (for a GST invoice)
+          <input className="adm-input" value={a.gstin} maxLength={15} aria-invalid={!gstOk} placeholder="27ABCDE1234F1Z5" onChange={(e) => set({ gstin: e.target.value.toUpperCase().replace(/\s/g, "") })} />
+        </label>
+        {(a.customer_type === "business" || a.gstin) && (
+          <label className="adm-label">
+            Business name (optional)
+            <input className="adm-input" value={a.business_name} onChange={(e) => set({ business_name: e.target.value })} />
+          </label>
         )}
         <label className="adm-label">
           Status
@@ -395,10 +415,10 @@ function AccountCard({ id }: { id: string }) {
       {!gstOk && <p className="adm-err">A GSTIN is 15 characters, like 27ABCDE1234F1Z5.</p>}
       {err && <p className="adm-err">{err}</p>}
       <div className="adm-actions" style={{ marginTop: 10 }}>
-        <button type="button" className="adm-btn pri" disabled={!gstOk} onClick={save}>
-          Save account
+        <button type="button" className="adm-btn pri" disabled={!gstOk || !dirty || busy} title={!gstOk ? "Fix the GSTIN first" : !dirty ? "Nothing changed yet" : undefined} onClick={save}>
+          {busy ? "Saving" : "Save account"}
         </button>
-        {saved && <span className="adm-muted adm-small">Saved</span>}
+        {saved && !dirty ? <span className="adm-muted adm-small">Saved</span> : dirty ? <span className="adm-small">Not saved yet</span> : null}
       </div>
     </section>
   );

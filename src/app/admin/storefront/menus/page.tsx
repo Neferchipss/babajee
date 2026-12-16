@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useLeaveGuard } from "@/components/admin/kit";
+import { Failed, useLeaveGuard } from "@/components/admin/kit";
+import { plainError } from "@/lib/plain-error";
 import { PagePicker, usePageLinks, type PageLink } from "@/components/admin/page-links";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { deleteRow, listRows, reorder, saveRow, type MenuLink } from "@/lib/content";
-import { errText } from "@/lib/orders-db";
 import "@/components/admin/storefront.css";
 import AroniumMenus from "@/components/admin/shells/AroniumMenus";
 import { useAdminStyle } from "@/lib/admin-style";
@@ -27,7 +27,12 @@ function MenusPageOriginal() {
   // a new link being written, at the top of its menu; nothing is saved until Save
   const [draft, setDraft] = useState<{ location: "header" | "footer"; label: string; href: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const load = () => listRows("site_menus").then((l) => setList(l.slice().sort((a, b) => a.position - b.position)));
+  const [err, setErr] = useState("");
+  const load = () =>
+    listRows("site_menus").then(
+      (l) => (setErr(""), setList(l.slice().sort((a, b) => a.position - b.position))),
+      (e) => setErr(plainError(e, "Couldn't load the menus. Check the internet connection and try again.")),
+    );
   useEffect(() => {
     void load();
   }, []);
@@ -45,15 +50,17 @@ function MenusPageOriginal() {
       setDraft(null);
       await load();
     } catch (e) {
-      toastError(errText(e));
+      toastError(e);
     }
     setBusy(false);
   }
   async function move(location: string, i: number, d: number) {
+    const was = list;
     const mine = (list ?? []).filter((m) => m.location === location);
     [mine[i], mine[i + d]] = [mine[i + d], mine[i]];
     setList([...(list ?? []).filter((m) => m.location !== location), ...mine]);
-    await reorder("site_menus", mine.map((m) => m.id)).catch(toastError);
+    // a failure puts the order on screen back as it's saved
+    await reorder("site_menus", mine.map((m) => m.id)).catch((e) => (setList(was), toastError(e)));
   }
   // delete at once, with Undo in the notice
   async function remove(m: MenuLink) {
@@ -64,7 +71,7 @@ function MenusPageOriginal() {
       void _id;
       toast(`${m.label} deleted`, { undo: () => void saveRow("site_menus", back).then(load, toastError) });
     } catch (e) {
-      toastError(errText(e));
+      toastError(e);
     }
   }
 
@@ -74,7 +81,9 @@ function MenusPageOriginal() {
         <h1>Menus</h1>
         <p>Links to your pages, blog posts, collections or anywhere else, in the shop&apos;s header and footer.</p>
       </header>
-      {PLACES.map(([loc, name, about]) => {
+      {err && <Failed error={err} onRetry={() => void load()} />}
+      {!err && list === null && <p className="adm-muted">Loading.</p>}
+      {list && PLACES.map(([loc, name, about]) => {
         const mine = (list ?? []).filter((m) => m.location === loc);
         const writing = draft?.location === loc ? draft : null;
         const ready = !!writing?.label.trim() && !!writing.href.trim();
@@ -119,18 +128,21 @@ function MenusPageOriginal() {
 
 function MenuRow({ m, links, first, last, onMove, onDelete, onChanged }: { m: MenuLink; links: PageLink[]; first: boolean; last: boolean; onMove: (d: number) => void; onDelete: () => void; onChanged: () => void }) {
   const [d, setD] = useState(m);
-  const dirty = JSON.stringify(d) !== JSON.stringify(m);
+  // what is saved now; only the words and address count as a change
+  const [saved, setSaved] = useState(m);
+  const dirty = d.label !== saved.label || d.href !== saved.href;
   useLeaveGuard(dirty);
   // Shown: saves at once, on its own, with Undo
   async function show(on: boolean) {
     setD((x) => ({ ...x, is_visible: on }));
     try {
       await saveRow("site_menus", { id: d.id, is_visible: on });
+      setSaved((x) => ({ ...x, is_visible: on }));
       toast(on ? `${d.label} shown` : `${d.label} hidden`, { undo: () => void show(!on) });
       onChanged();
     } catch (e) {
       setD((x) => ({ ...x, is_visible: !on }));
-      toastError(errText(e));
+      toastError(e);
     }
   }
   async function save(x: Partial<MenuLink> = {}) {
@@ -141,10 +153,12 @@ function MenuRow({ m, links, first, last, onMove, onDelete, onChanged }: { m: Me
     }
     try {
       await saveRow("site_menus", next);
+      setD(next);
+      setSaved(next);
       toast("Saved");
       onChanged();
     } catch (e) {
-      toastError(errText(e));
+      toastError(e);
     }
   }
   return (

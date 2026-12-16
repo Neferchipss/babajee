@@ -88,17 +88,25 @@ async function db() {
 type Key = keyof Tables;
 const ORDER: Record<Key, string> = { site_banners: "position", home_sections: "position", site_pages: "updated_at", faqs: "position", site_menus: "position", page_seo: "path" };
 
-// every row (the admin sees switched-off ones too; the shop only live ones)
+// every row (the admin sees switched-off ones too). A failed read throws, so
+// the admin says "Couldn't load" rather than "No banners yet".
 export async function listRows<K extends Key>(table: K): Promise<Tables[K]> {
   if (isAdminDemo()) return structuredClone(demo()[table]);
-  const sb = await loadSupabase();
-  if (!sb) return [] as unknown as Tables[K];
-  const { data, error } = await sb
+  const { data, error } = await (await db())
     .from(table)
     .select("*")
     .order(ORDER[table], { ascending: table !== "site_pages" });
-  if (error) return [] as unknown as Tables[K];
+  if (error) throw error;
   return (data ?? []) as Tables[K];
+}
+
+// the shop's reads: a failed read is nothing, so the shop still works
+export async function shopRows<K extends Key>(table: K): Promise<Tables[K]> {
+  try {
+    return await listRows(table);
+  } catch {
+    return [] as unknown as Tables[K];
+  }
 }
 
 export async function saveRow<K extends Key>(table: K, row: Partial<Tables[K][number]> & { id?: string; path?: string }): Promise<string> {
@@ -149,7 +157,8 @@ export async function deleteRow(table: Key, id: string) {
 
 // new positions for a reordered list
 export async function reorder(table: "site_banners" | "home_sections" | "faqs" | "site_menus", ids: string[]) {
-  await Promise.all(ids.map((id, position) => saveRow(table, { id, position } as never)));
+  const done = await Promise.allSettled(ids.map((id, position) => saveRow(table, { id, position } as never)));
+  if (done.some((r) => r.status === "rejected")) throw new Error("Couldn't save the new order. It's back as it was; try again.");
 }
 
 export async function getLook(): Promise<Look> {
@@ -184,7 +193,7 @@ export async function uploadBannerImage(file: File): Promise<string> {
 // ---------------------------------------------------------------- the shop's reads
 export async function liveBanners(): Promise<Banner[]> {
   const now = Date.now();
-  return (await listRows("site_banners")).filter((b) => b.is_visible && (!b.starts_at || Date.parse(b.starts_at) <= now) && (!b.ends_at || Date.parse(b.ends_at) > now));
+  return (await shopRows("site_banners")).filter((b) => b.is_visible && (!b.starts_at || Date.parse(b.starts_at) <= now) && (!b.ends_at || Date.parse(b.ends_at) > now));
 }
 
 export async function bestSellerSlugs(limit = 12): Promise<string[]> {
@@ -205,7 +214,7 @@ export async function findPage(kind: "page" | "post", slug: string): Promise<Sit
 }
 
 export async function listPosts(): Promise<SitePage[]> {
-  return (await listRows("site_pages")).filter((p) => p.kind === "post" && p.is_visible).sort((a, b) => (b.published_at ?? "").localeCompare(a.published_at ?? ""));
+  return (await shopRows("site_pages")).filter((p) => p.kind === "post" && p.is_visible).sort((a, b) => (b.published_at ?? "").localeCompare(a.published_at ?? ""));
 }
 
 export const slugify = (s: string) => slugifyAs(s, { max: 80, fallback: "page" });

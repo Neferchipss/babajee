@@ -3,15 +3,14 @@
 import { useEffect, useState } from "react";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { deleteRow, listRows, reorder, saveRow, uploadBannerImage, type Banner, type Tone } from "@/lib/content";
-import { errText } from "@/lib/orders-db";
 import "@/components/admin/storefront.css";
 import { ArEmpty, ArGrid, ArScreen, ArSection, ArSwitch, ArToolbar, stdMenu, Tick, useArKeys, type ArCol } from "./aronium-kit";
 import { ArField, ArHelp, ArInfo, ArPanel } from "./aronium-help";
-import { ArConfirm } from "./aronium-d-kit";
-import { useLeaveGuard } from "../kit";
+import { Failed } from "../kit";
+import { plainError } from "@/lib/plain-error";
 
 // Storefront • Banners as an Aronium list: the homepage's rotating banners
-// in the order they turn, a row each. New banner / Edit / Delete / Move up /
+// in the order they turn, a row each. New banner / Edit / Delete (at once, with Undo) / Move up /
 // Move down / Show on the homepage from the toolbar and the right-click
 // menu; Edit opens Aronium's slide-in panel with a preview, the words, where
 // it goes, the colour or picture and the dates it runs between. Showing or
@@ -34,7 +33,6 @@ export default function AroniumBanners() {
   const [err, setErr] = useState("");
   const [sel, setSel] = useState<string | null>(null);
   const [edit, setEdit] = useState<Banner | null>(null);
-  const [del, setDel] = useState<Banner | null>(null);
   const [help, setHelp] = useState(false);
   const load = () =>
     listRows("site_banners").then(
@@ -42,7 +40,7 @@ export default function AroniumBanners() {
         setList(l.slice().sort((a, b) => a.position - b.position));
         setErr("");
       },
-      (e) => setErr(errText(e)),
+      (e) => setErr(plainError(e, "Couldn't load the banners. Check the internet connection and try again.")),
     );
   useEffect(() => {
     void load();
@@ -58,13 +56,16 @@ export default function AroniumBanners() {
   }
   async function move(k: number, d: number) {
     if (k + d < 0 || k + d >= rows.length) return;
+    const was = list;
     const next = rows.slice();
     [next[k], next[k + d]] = [next[k + d], next[k]];
     setList(next);
     try {
       await reorder("site_banners", next.map((b) => b.id));
     } catch (e) {
-      toastError(errText(e));
+      // the order on screen goes back to what's saved
+      setList(was);
+      toastError(e);
     }
   }
   async function show(b: Banner, on: boolean) {
@@ -74,20 +75,23 @@ export default function AroniumBanners() {
       toast(on ? "Banner on the homepage" : "Banner off the homepage", { undo: () => void show({ ...b, is_visible: on }, !on) });
     } catch (e) {
       setList((l) => (l ?? []).map((x) => (x.id === b.id ? { ...x, is_visible: !on } : x)));
-      toastError(errText(e));
+      toastError(e);
     }
   }
+  // delete at once, with Undo in the notice (it puts the banner back as it was)
   async function remove(b: Banner) {
     try {
       await deleteRow("site_banners", b.id);
       setSel(null);
       await load();
-      toast("Banner deleted");
+      const { id: _id, ...back } = b;
+      void _id;
+      toast(`Banner "${b.title || "untitled"}" deleted`, { undo: () => void saveRow("site_banners", back).then(load, toastError) });
     } catch (e) {
-      toastError(errText(e));
+      toastError(e);
     }
   }
-  useArKeys({ add: () => void add(), del: picked ? () => setDel(picked) : undefined, edit: picked ? () => setEdit(picked) : undefined, refresh: () => void load() });
+  useArKeys({ add: () => void add(), del: picked ? () => void remove(picked) : undefined, edit: picked ? () => setEdit(picked) : undefined, refresh: () => void load() });
 
   const cols: ArCol<Banner>[] = [
     { k: "pos", label: "#", right: true, render: (b) => rows.indexOf(b) + 1 },
@@ -106,7 +110,7 @@ export default function AroniumBanners() {
       add: () => void add(),
       addLabel: "New banner",
       edit: () => b && setEdit(b),
-      del: () => b && setDel(b),
+      del: () => b && void remove(b),
       refresh: () => void load(),
       has: !!b,
       extra: [
@@ -124,16 +128,17 @@ export default function AroniumBanners() {
           { icon: "refresh", label: "Refresh", onClick: () => void load() },
           { icon: "add", label: "New banner", onClick: () => void add() },
           { icon: "edit", label: "Edit", disabled: !picked, reason: "Pick a row in the list first", onClick: () => picked && setEdit(picked) },
-          { icon: "del", label: "Delete", disabled: !picked, reason: "Pick a row in the list first", onClick: () => picked && setDel(picked) },
+          { icon: "del", label: "Delete", disabled: !picked, reason: "Pick a row in the list first", onClick: () => picked && void remove(picked) },
           { icon: "export", label: "Move up", disabled: !picked || i === 0, reason: !picked ? "Pick a row in the list first" : "Already first", onClick: () => move(i, -1) },
           { icon: "import", label: "Move down", disabled: !picked || i === rows.length - 1, reason: !picked ? "Pick a row in the list first" : "Already last", onClick: () => move(i, 1) },
           { icon: "preview", label: picked?.is_visible ? "Hide" : "Show", disabled: !picked, reason: "Pick a row in the list first", onClick: () => picked && show(picked, !picked.is_visible) },
           { icon: "help", label: "Help", onClick: () => setHelp(true) },
         ]}
       />
-      {err && <p className="adm-err">{err}</p>}
       <ArSection title="Banners" n={rows.length} />
-      {list === null && !err ? (
+      {err && list === null ? (
+        <Failed error={err} onRetry={() => void load()} />
+      ) : list === null ? (
         <p className="ard4-loading">Loading…</p>
       ) : !rows.length ? (
         <ArEmpty title="No banners yet" action="Add a banner" onAction={() => void add()} />
@@ -142,10 +147,6 @@ export default function AroniumBanners() {
       )}
 
       {edit && <BannerPanel key={edit.id || "new"} b={edit} onClose={() => setEdit(null)} onShow={(on) => show(edit, on)} onSaved={load} />}
-
-      <ArConfirm open={!!del} title={`Delete ${del?.title || "this banner"}?`} onYes={() => del && remove(del)} onClose={() => setDel(null)}>
-        <p>It comes off the homepage and goes for good.</p>
-      </ArConfirm>
 
       <ArHelp open={help} onClose={() => setHelp(false)} title="Banners">
         <p>The banners that turn on the homepage, in this order: use Move up and Move down to change it. A banner with dates only shows between them.</p>
@@ -163,7 +164,8 @@ function BannerPanel({ b, onClose, onShow, onSaved }: { b: Banner; onClose: () =
   // what's saved: the banner as it came, with a picture uploaded since
   const [base, setBase] = useState(b);
   const dirty = fresh ? !!d.title.trim() : JSON.stringify({ ...d, is_visible: base.is_visible }) !== JSON.stringify(base);
-  useLeaveGuard(dirty);
+  // anything typed: closing (and leaving the page) asks first
+  const typed = JSON.stringify({ ...d, is_visible: b.is_visible }) !== JSON.stringify({ ...base, is_visible: b.is_visible });
 
   async function save(show = fresh ? d.is_visible : base.is_visible) {
     for (const u of [d.link_url, d.image_url])
@@ -189,7 +191,7 @@ function BannerPanel({ b, onClose, onShow, onSaved }: { b: Banner; onClose: () =
       await onSaved();
       onClose();
     } catch (e) {
-      toastError(errText(e));
+      toastError(e);
     }
     setBusy(false);
   }
@@ -207,7 +209,7 @@ function BannerPanel({ b, onClose, onShow, onSaved }: { b: Banner; onClose: () =
         void onSaved();
       }
     } catch (e) {
-      toastError(errText(e));
+      toastError(e);
     }
     setBusy(false);
   }
@@ -222,6 +224,7 @@ function BannerPanel({ b, onClose, onShow, onSaved }: { b: Banner; onClose: () =
       saveLabel={fresh ? (d.is_visible ? "Save and show" : "Save hidden") : "Save"}
       onSave={() => void save()}
       onClose={onClose}
+      dirty={typed}
     >
       <div className="sfm-banner-preview ard4-preview" data-tone={d.tone} style={d.image_url ? { backgroundImage: `url("${d.image_url.replace(/"/g, "")}")` } : undefined}>
         <b>{d.title || "Heading"}</b>

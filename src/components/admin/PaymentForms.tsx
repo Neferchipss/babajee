@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { money } from "@/components/admin/ui";
+import { useEffect, useState } from "react";
+import { askDiscard, money } from "@/components/admin/ui";
 import { isoDay } from "@/lib/dates";
 import { addCustomerNote, addOrderComment, errText, markPaid, type Order, type SupportChannel } from "@/lib/orders-db";
 
@@ -10,7 +10,7 @@ import { addCustomerNote, addOrderComment, errText, markPaid, type Order, type S
 // a call or WhatsApp with the customer about paying. Both open in a Dialog,
 // from the Payment pending tab and from the order itself.
 
-export function MarkPaidForm({ order: o, methods, onDone, onCancel }: { order: Order; methods: string[]; onDone: () => void; onCancel: () => void }) {
+export function MarkPaidForm({ order: o, methods, onDone, onCancel, onDirty }: { order: Order; methods: string[]; onDone: () => void; onCancel: () => void; onDirty?: (dirty: boolean) => void }) {
   const [method, setMethod] = useState(methods[0] ?? "");
   const [other, setOther] = useState("");
   const [ref, setRef] = useState("");
@@ -21,6 +21,8 @@ export function MarkPaidForm({ order: o, methods, onDone, onCancel }: { order: O
   const chosen = method === "__other" ? other.trim() : method;
   // cash has no transaction number; everything else usually does
   const wantsRef = !/cash/i.test(chosen);
+  const dirty = !!(ref.trim() || note.trim() || other.trim());
+  useEffect(() => onDirty?.(dirty), [dirty, onDirty]);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -77,7 +79,7 @@ export function MarkPaidForm({ order: o, methods, onDone, onCancel }: { order: O
       </div>
       {err && <p className="adm-err">{err}</p>}
       <div className="adm-actions" style={{ justifyContent: "flex-end" }}>
-        <button type="button" className="adm-btn" onClick={onCancel}>
+        <button type="button" className="adm-btn" onClick={() => askDiscard(dirty) && onCancel()}>
           Back
         </button>
         <button className="adm-btn pri" disabled={busy}>
@@ -94,7 +96,7 @@ const OUTCOMES = ["No answer", "Will pay today", "Will pay later", "Call back", 
 const CH_NAME: Partial<Record<SupportChannel, string>> = { call: "Call", whatsapp: "WhatsApp", email: "Email" };
 const AFTER = ["No answer", "Call back", "Asked about delivery", "Address changed", "Complaint", "Sorted"];
 
-export function LogContactForm({ order: o, userId, onDone, onCancel }: { order: Order; userId: string | undefined; onDone: () => void; onCancel: () => void }) {
+export function LogContactForm({ order: o, userId, onDone, onCancel, onDirty }: { order: Order; userId: string | undefined; onDone: () => void; onCancel: () => void; onDirty?: (dirty: boolean) => void }) {
   const [channel, setChannel] = useState<SupportChannel>("call");
   const [outcome, setOutcome] = useState("");
   const [note, setNote] = useState("");
@@ -104,6 +106,11 @@ export function LogContactForm({ order: o, userId, onDone, onCancel }: { order: 
   const body = [outcome, note.trim()].filter(Boolean).join(": ");
   const unpaid = o.status === "pending";
   const outcomes = unpaid ? OUTCOMES : AFTER;
+  const dirty = !!(outcome || note.trim());
+  useEffect(() => onDirty?.(dirty), [dirty, onDirty]);
+  // a guest order has no account, so no follow-up can go on Home: the order's
+  // activity carries it instead, marked plainly
+  const wantsFollow = outcome === "Call back" || outcome === "Will pay later";
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -113,7 +120,7 @@ export function LogContactForm({ order: o, userId, onDone, onCancel }: { order: 
     setBusy(true);
     try {
       // a phone or guest order has no account: it goes on the order's activity instead
-      if (!o.profile_id) await addOrderComment(o.id, userId, `${CH_NAME[channel] ?? "Contact"}: ${unpaid ? "payment · " : ""}${body}`);
+      if (!o.profile_id) await addOrderComment(o.id, userId, `${CH_NAME[channel] ?? "Contact"}: ${unpaid ? "payment · " : ""}${body}${wantsFollow ? " · follow up (no reminder on Home: guest order)" : ""}`);
       else await addCustomerNote(o.profile_id, userId, `${unpaid ? "Payment for " : ""}${o.order_number}: ${body}`, { kind: "contact", channel, order_id: o.id, open: follow });
       onDone();
     } catch (x) {
@@ -170,6 +177,11 @@ export function LogContactForm({ order: o, userId, onDone, onCancel }: { order: 
         </span>
         <input className="adm-input" maxLength={300} placeholder={outcome === "Call back" ? "e.g. after 5 pm" : "Anything to remember"} value={note} onChange={(e) => setNote(e.target.value)} />
       </label>
+      {!o.profile_id && wantsFollow && (
+        <p className="ofm-diff owe" role="status" style={{ margin: 0 }}>
+          No reminder is set: this order has no customer account, so Home can&apos;t list a follow-up. The note goes on the order&apos;s activity marked &ldquo;follow up&rdquo;;{unpaid ? " the order stays in Payment pending." : " check the order again later."}
+        </p>
+      )}
       {o.profile_id && (
         <label className="adm-check">
           <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} />
@@ -178,7 +190,7 @@ export function LogContactForm({ order: o, userId, onDone, onCancel }: { order: 
       )}
       {err && <p className="adm-err">{err}</p>}
       <div className="adm-actions" style={{ justifyContent: "flex-end" }}>
-        <button type="button" className="adm-btn" onClick={onCancel}>
+        <button type="button" className="adm-btn" onClick={() => askDiscard(dirty) && onCancel()}>
           Back
         </button>
         <button className="adm-btn pri" disabled={busy}>

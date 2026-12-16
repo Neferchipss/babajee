@@ -1,12 +1,13 @@
 "use client";
 
+import { plainError } from "@/lib/plain-error";
 import Link from "next/link";
 import { Fragment, useContext, useEffect, useState } from "react";
 import { Bars, CompareOff, Delta, LineChart, money, Sparkline } from "@/components/admin/ui";
 import { AnalyticsTabs, RangePicker, rangeLabel, useRange } from "@/components/admin/RangePicker";
 import { addDays, dayLabel, daysBetween } from "@/lib/dates";
 import { itc, unpaidBills, type ItcMonth, type UnpaidBill } from "@/lib/stock-in/db";
-import { analytics, errText, failedDeliveries, profit, salesByAge, salesByCategory, savedProducts, type AgeSales, type Analytics, type CategorySales, type Profit, type SavedProduct } from "@/lib/orders-db";
+import { analytics, failedDeliveries, profit, salesByAge, salesByCategory, savedProducts, type AgeSales, type Analytics, type CategorySales, type Profit, type SavedProduct } from "@/lib/orders-db";
 import ArAnalyticsScreen from "@/components/admin/shells/AroniumAnalytics";
 import { ArPeriod } from "@/components/admin/shells/aronium-d-kit";
 import { useAdminStyle } from "@/lib/admin-style";
@@ -80,7 +81,7 @@ function AnalyticsPageOriginal({ ar = false }: { ar?: boolean }) {
         setPp(d);
         setDays(a.daily.map((d) => d.day));
       })
-      .catch((e) => setErr(errText(e)));
+      .catch((e) => setErr(plainError(e)));
     failedDeliveries(from, to).then(
       (n) => setFailed({ key: `${from}|${to}`, n }),
       () => {},
@@ -92,7 +93,7 @@ function AnalyticsPageOriginal({ ar = false }: { ar?: boolean }) {
     const key = `${from}|${to}`;
     Promise.all([itc(from, to), unpaidBills(180)]).then(
       ([rows, unpaid]) => setBills({ key, rows, unpaid }),
-      (e) => setBills({ key, err: errText(e) }),
+      (e) => setBills({ key, err: plainError(e) }),
     );
   }, [from, to]);
   const billsNow = bills?.key === `${from}|${to}` ? bills : null;

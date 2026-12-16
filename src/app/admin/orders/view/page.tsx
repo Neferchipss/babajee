@@ -8,6 +8,8 @@ import { EditForm, RefundForm, type EditInput, type RefundInput } from "@/compon
 import { LogContactForm, MarkPaidForm } from "@/components/admin/PaymentForms";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { Dialog, money, StatusPill, when } from "@/components/admin/ui";
+import { useLeaveGuard } from "@/components/admin/kit";
+import { invoiceSrc, printFrame } from "@/components/admin/print/printing";
 import { useAuth } from "@/lib/auth";
 import { actionsFor, editBlock, eventText, STEPS, type OrderAction, type OrderStatus } from "@/lib/order-status";
 import { gstLabel } from "@/lib/gst";
@@ -73,6 +75,10 @@ function OrderViewOriginal() {
   const [payments, setPayments] = useState<Payment[]>([]);
   const [contacts, setContacts] = useState<OrderContact[]>([]);
   const [methods, setMethods] = useState<string[]>(["UPI", "Card", "Bank transfer", "Cash"]);
+  // whether the open form has anything typed: Escape and Back ask first
+  const [formDirty, setFormDirty] = useState(false);
+  // an unsaved order note or comment: leaving the page asks first
+  useLeaveGuard((!!o && notes !== o.notes) || !!comment.trim());
   useEffect(() => {
     getSettings()
       .then((s) => setMethods(s.payment_methods))
@@ -130,6 +136,7 @@ function OrderViewOriginal() {
     try {
       await f();
       if (done) toast(done);
+      setFormDirty(false);
       setForm(null);
       setUndoing(null);
       setStepping(null);
@@ -142,15 +149,20 @@ function OrderViewOriginal() {
       setCancelling(false);
       await load();
     } catch (e) {
+      // the form stays open with what was typed, so it can be tried again
       setErr(errText(e));
       toastError(e);
-      setForm(null);
-      setUndoing(null);
-      setStepping(null);
-      setCancelling(false);
     }
     setBusy(false);
   }
+  // closing the refund/return/edit form clears what it was opened for
+  const closeForm = () => {
+    setForm(null);
+    setAnswering(null);
+    setComingBack(false);
+    setCancelling(false);
+    setFormDirty(false);
+  };
 
   async function postComment(e: React.FormEvent) {
     e.preventDefault();
@@ -194,7 +206,7 @@ function OrderViewOriginal() {
   const canRefund = ["paid", "packed", "shipped", "delivered"].includes(o.status) && left > 0;
   // paid or packed with an invoice: cancelling is a full refund with the items back in stock
   const cancelRefund = (o.status === "paid" || o.status === "packed") && !!o.invoice_number && canRefund;
-  const startCancelRefund = () => (setCancelling(true), setForm("refund"));
+  const startCancelRefund = () => (setAnswering(null), setComingBack(false), setCancelling(true), setForm("refund"));
   const canReturn = ["shipped", "delivered"].includes(o.status) && left > 0 && items.some((i) => i.quantity > (refunds.byItem.get(i.id) ?? 0));
   const balance = paid == null || o.status === "cancelled" || o.status === "refunded" ? 0 : Math.round((o.total - paid) * 100) / 100;
 
@@ -312,9 +324,9 @@ function OrderViewOriginal() {
               </button>
             )}
             {o.status !== "cancelled" && (
-              <Link href={`/admin/orders/print?ids=${o.id}&doc=slip`} className="adm-btn" target="_blank">
+              <button type="button" className="adm-btn" onClick={() => printFrame(invoiceSrc([o.id], "slip"), ".prt-page", (m) => toastError(new Error(m)))} title="Prints the packing slip here, without opening a new tab">
                 Packing slip
-              </Link>
+              </button>
             )}
             {STEPS.includes(o.status) && <span className="adm-muted adm-small">Or tap a step on the road, forward or back.</span>}
             <span className="ov-gap" />
@@ -340,12 +352,12 @@ function OrderViewOriginal() {
               </button>
             )}
             {canReturn && (
-              <button type="button" className="adm-btn" disabled={busy} onClick={() => setForm("return")}>
+              <button type="button" className="adm-btn" disabled={busy} onClick={() => (setAnswering(null), setComingBack(false), setCancelling(false), setForm("return"))}>
                 Return items
               </button>
             )}
             {canRefund && (
-              <button type="button" className="adm-btn bad" disabled={busy} onClick={() => setForm("refund")}>
+              <button type="button" className="adm-btn bad" disabled={busy} onClick={() => (setAnswering(null), setComingBack(false), setCancelling(false), setForm("refund"))}>
                 Refund
               </button>
             )}
@@ -391,6 +403,8 @@ function OrderViewOriginal() {
               disabled={busy}
               onClick={() => {
                 if (canReturn) {
+                  setAnswering(null);
+                  setCancelling(false);
                   setComingBack(true);
                   setForm("return");
                 } else setBackConfirm(true);
@@ -439,6 +453,8 @@ function OrderViewOriginal() {
                 disabled={busy || !canRefund}
                 title={canRefund ? undefined : "Nothing left to refund on this order"}
                 onClick={() => {
+                  setComingBack(false);
+                  setCancelling(false);
                   setAnswering(openReq);
                   setForm(openReq.kind === "cancel" ? "refund" : "return");
                 }}
@@ -689,13 +705,15 @@ function OrderViewOriginal() {
       <Dialog open={asking !== null} onClose={() => setAsking(null)}>
         {asking && <Confirm action={asking} order={o} busy={busy} onCancel={() => setAsking(null)} onConfirm={(opts) => run(asking, opts)} />}
       </Dialog>
-      <Dialog open={paying} onClose={() => setPaying(false)}>
+      <Dialog open={paying} onClose={() => (setPaying(false), setFormDirty(false))} dirty={paying && formDirty}>
         {paying && (
           <MarkPaidForm
             order={o}
             methods={methods}
-            onCancel={() => setPaying(false)}
+            onDirty={setFormDirty}
+            onCancel={() => (setPaying(false), setFormDirty(false))}
             onDone={() => {
+              setFormDirty(false);
               setPaying(false);
               toast(`${o.order_number} marked as paid`);
               void load();
@@ -703,13 +721,15 @@ function OrderViewOriginal() {
           />
         )}
       </Dialog>
-      <Dialog open={logging} onClose={() => setLogging(false)}>
+      <Dialog open={logging} onClose={() => (setLogging(false), setFormDirty(false))} dirty={logging && formDirty}>
         {logging && (
           <LogContactForm
             order={o}
             userId={user?.id}
-            onCancel={() => setLogging(false)}
+            onDirty={setFormDirty}
+            onCancel={() => (setLogging(false), setFormDirty(false))}
             onDone={() => {
+              setFormDirty(false);
               setLogging(false);
               toast(`Logged on ${o.order_number}`);
               void load();
@@ -911,13 +931,14 @@ function OrderViewOriginal() {
           />
         )}
       </Dialog>
-      <Dialog open={form !== null} onClose={() => (setForm(null), setAnswering(null), setComingBack(false), setCancelling(false))} wide={form === "edit"}>
+      <Dialog open={form !== null} onClose={closeForm} wide={form === "edit"} dirty={formDirty}>
         {(form === "refund" || form === "return") && (
           <RefundForm
             order={o}
             mode={form}
             busy={busy}
-            onCancel={() => (setForm(null), setAnswering(null), setComingBack(false), setCancelling(false))}
+            onCancel={closeForm}
+            onDirty={setFormDirty}
             onSubmit={(r: RefundInput) =>
               act(
                 async () => {
@@ -928,7 +949,7 @@ function OrderViewOriginal() {
                 comingBack
                   ? `${o.order_number} came back · ${money(r.amount)} refunded`
                   : cancelling
-                  ? `${o.order_number} cancelled · ${money(r.amount)} refunded, credit note issued`
+                  ? `${o.order_number} called off and refunded in full · ${money(r.amount)}, credit note issued. It now shows as Refunded.`
                   : answering
                   ? `${answering.kind === "cancel" ? "Cancellation" : "Return"} approved · ${money(r.amount)} refunded`
                   : `${r.returned ? "Return recorded" : "Refunded"} · ${money(r.amount)} on ${o.order_number}`,
@@ -948,7 +969,7 @@ function OrderViewOriginal() {
             }
           />
         )}
-        {form === "edit" && <EditForm order={o} busy={busy} onCancel={() => setForm(null)} onSubmit={(e: EditInput) => act(() => editOrder(o.id, e), `${o.order_number} updated`)} />}
+        {form === "edit" && <EditForm order={o} busy={busy} onCancel={closeForm} onDirty={setFormDirty} onSubmit={(e: EditInput) => act(() => editOrder(o.id, e), `${o.order_number} updated`)} />}
       </Dialog>
     </div>
   );

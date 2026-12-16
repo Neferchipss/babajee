@@ -1,9 +1,10 @@
 "use client";
 
+import { plainError } from "@/lib/plain-error";
 import { useEffect, useState } from "react";
 import { AnalyticsTabs } from "@/components/admin/RangePicker";
 import { money } from "@/components/admin/ui";
-import { errText, liveView, type LiveSession, type LiveView } from "@/lib/orders-db";
+import { liveView, type LiveSession, type LiveView } from "@/lib/orders-db";
 import ArAnalyticsScreen from "@/components/admin/shells/AroniumAnalytics";
 import { useAdminStyle } from "@/lib/admin-style";
 
@@ -56,7 +57,7 @@ function LivePageOriginal({ ar = false }: { ar?: boolean }) {
           setErr("");
           setNow(Date.now());
         },
-        (e) => !stop && setErr(errText(e)),
+        (e) => !stop && setErr(plainError(e)),
       );
     };
     load();

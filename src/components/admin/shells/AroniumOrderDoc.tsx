@@ -10,6 +10,7 @@ import { PreviewLayer } from "@/components/admin/print/ArPrintPreview";
 import { invoiceSrc, printFrame } from "@/components/admin/print/printing";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { Dialog, money, StatusPill, when } from "@/components/admin/ui";
+import { useLeaveGuard } from "@/components/admin/kit";
 import { BuyerGstin } from "@/components/admin/order/BuyerGstin";
 import { Confirm } from "@/components/admin/order/Confirm";
 import { OrderProfit } from "@/components/admin/order/OrderProfit";
@@ -107,6 +108,10 @@ export default function AroniumOrderDoc() {
   const [methods, setMethods] = useState<string[]>(["UPI", "Card", "Bank transfer", "Cash"]);
   const lineMenu = useArMenu();
   const payMenu = useArMenu();
+  // whether the open form has anything typed: Escape and Back ask first
+  const [formDirty, setFormDirty] = useState(false);
+  // an unsaved note or internal note: leaving the page asks first
+  useLeaveGuard((!!o && notes !== o.notes) || comment.trim() !== "");
 
   useEffect(() => {
     getSettings()
@@ -166,6 +171,7 @@ export default function AroniumOrderDoc() {
     try {
       await f();
       if (done) toast(done);
+      setFormDirty(false);
       setForm(null);
       setUndoing(null);
       setStepping(null);
@@ -178,15 +184,27 @@ export default function AroniumOrderDoc() {
       setCancelling(false);
       await load();
     } catch (e) {
+      // the form stays open with what was typed, so it can be tried again
       setErr(errText(e));
       toastError(e);
-      setForm(null);
-      setUndoing(null);
-      setStepping(null);
-      setCancelling(false);
     }
     setBusy(false);
   }
+  // closing the refund/return/edit form clears what it was opened for
+  const closeForm = () => {
+    setForm(null);
+    setAnswering(null);
+    setComingBack(false);
+    setCancelling(false);
+    setFormDirty(false);
+  };
+  // a plain refund, return or edit: nothing left over from a request or RTO
+  const openForm = (f: "refund" | "return" | "edit") => {
+    setAnswering(null);
+    setComingBack(false);
+    setCancelling(false);
+    setForm(f);
+  };
 
   // Save: the order's note if it changed, and the internal note as a staff comment
   async function save(which: "both" | "note" | "comment" = "both") {
@@ -240,7 +258,7 @@ export default function AroniumOrderDoc() {
   const editWhy = canEdit ? "" : editBlock(o, refunds.amount);
   // paid or packed with an invoice: cancelling is a full refund with the items back in stock
   const cancelRefund = (o.status === "paid" || o.status === "packed") && !!o.invoice_number && canRefund;
-  const startCancelRefund = () => (setCancelling(true), setForm("refund"));
+  const startCancelRefund = () => (setAnswering(null), setComingBack(false), setCancelling(true), setForm("refund"));
   const canReturn = ["shipped", "delivered"].includes(o.status) && left > 0 && items.some((i) => i.quantity > (refunds.byItem.get(i.id) ?? 0));
   const balance = paid == null || o.status === "cancelled" || o.status === "refunded" ? 0 : Math.round((o.total - paid) * 100) / 100;
   const failed = o.status === "shipped" && !!o.delivery_failed_at;
@@ -313,6 +331,8 @@ export default function AroniumOrderDoc() {
         await updateOrder(o.id, "cancelled", { note: `Cancelled at the customer's request${r.reason ? `: ${r.reason}` : ""}`, restock: true });
         await resolveRequest(r.id, true, "");
       }, `${o.order_number} cancelled at the customer's request`);
+    setComingBack(false);
+    setCancelling(false);
     setAnswering(r);
     setForm(r.kind === "cancel" ? "refund" : "return");
   };
@@ -320,6 +340,8 @@ export default function AroniumOrderDoc() {
   const startResend = () => (setReCarrier(ship?.carrier ?? ""), setReTracking(""), setResending(true));
   const startRto = () => {
     if (canReturn) {
+      setAnswering(null);
+      setCancelling(false);
       setComingBack(true);
       setForm("return");
     } else setBackConfirm(true);
@@ -337,19 +359,44 @@ export default function AroniumOrderDoc() {
       <DocStrip listHref={listHref} tab={o.order_number} closeHref={listHref} />
       <ArToolbar
         tools={[
-          { icon: nextStep ? (NEXT_ICON[nextStep.to] ?? "open") : "open", label: nextStep?.label ?? "Next step", disabled: busy || !nextStep || !!openReq || failed, onClick: () => nextStep && pickStep(nextStep.to) },
+          {
+            icon: nextStep ? (NEXT_ICON[nextStep.to] ?? "open") : "open",
+            label: nextStep?.label ?? "Next step",
+            disabled: busy || !nextStep || !!openReq || failed,
+            onClick: () => nextStep && pickStep(nextStep.to),
+            reason: openReq ? "Next step: answer the customer's request first (Accept or Decline above)" : failed ? "Next step: send it again or take it back in first" : !nextStep ? "Next step: nothing left to do on this order" : undefined,
+          },
           { icon: "history", label: "Log a contact", onClick: () => setLogging(true) },
           { icon: "truck", label: failed ? "Send again" : "Delivery failed", disabled: busy || o.status !== "shipped", onClick: failed ? startResend : startFail },
           { icon: "import", label: "Returned (RTO)", disabled: busy || !failed, onClick: startRto, title: "Returned to origin" },
-          { icon: "edit", label: "Edit order", disabled: busy || !canEdit, onClick: () => setForm("edit"), title: editWhy || undefined },
-          { icon: "import", label: "Return items", disabled: busy || !canReturn, onClick: () => setForm("return") },
-          { icon: "export", label: "Refund", disabled: busy || !canRefund, onClick: () => setForm("refund") },
+          o.status === "shipped" && { icon: "truck", label: "Edit tracking", disabled: busy, onClick: () => setTracking(true), title: "Fix or add the courier and tracking number; the order stays shipped" },
+          { icon: "edit", label: "Edit order", disabled: busy || !canEdit, onClick: () => openForm("edit"), title: editWhy ? `Edit: ${editWhy}` : undefined },
+          { icon: "import", label: "Return items", disabled: busy || !canReturn, onClick: () => openForm("return") },
+          { icon: "export", label: "Refund", disabled: busy || !canRefund, onClick: () => openForm("refund") },
           cancelRefund
             ? { icon: "clear", label: "Cancel and refund", disabled: busy, onClick: startCancelRefund, title: `Invoice ${o.invoice_number} is issued, so the order is called off with a full refund (a credit note), items back in stock` }
-            : { icon: "clear", label: cancel?.label ?? "Cancel order", disabled: busy || !cancel, onClick: () => cancel && setAsking(cancel) },
+            : {
+                icon: "clear",
+                label: cancel?.label ?? "Cancel order",
+                disabled: busy || !cancel,
+                onClick: () => cancel && setAsking(cancel),
+                reason: cancel
+                  ? undefined
+                  : o.status === "shipped" || o.status === "delivered"
+                    ? `Cancel: it's ${o.status === "shipped" ? "on its way" : "delivered"}, so it can't be cancelled. Refund it, or take a return`
+                    : o.status === "cancelled" || o.status === "refunded"
+                      ? `Cancel: it's already ${o.status}`
+                      : undefined,
+              },
           { icon: "print", label: "Packing slip", onClick: () => printDoc("slip"), disabled: o.status === "cancelled", title: "Items, quantities and the ship-to address, no prices" },
           { icon: "print", label: o.invoice_number ? "Invoice" : "Issue invoice", onClick: () => setPreview("invoice"), disabled: !canInvoice, title: o.invoice_number ? `Invoice ${o.invoice_number}` : "Issued on first print" },
-          { icon: "print", label: "Credit notes", onClick: () => setPreview("cn"), disabled: !(o.invoice_number && (o.order_refunds ?? []).length > 0) },
+          {
+            icon: "print",
+            label: "Credit notes",
+            onClick: () => setPreview("cn"),
+            disabled: !(o.invoice_number && (o.order_refunds ?? []).length > 0),
+            reason: !o.invoice_number ? "Credit notes: there's no invoice yet" : !(o.order_refunds ?? []).length ? "Credit notes: none yet, they're issued with a refund" : undefined,
+          },
           { icon: "refresh", label: "Refresh", onClick: () => void load() },
         ]}
       />
@@ -491,10 +538,10 @@ export default function AroniumOrderDoc() {
           <div className="arx-pane">
             <MiniBar
               tools={[
-                { icon: "edit", label: "Edit", disabled: busy || !canEdit, onClick: () => setForm("edit"), title: editWhy || (canEdit ? undefined : "This order can't be edited now") },
-                { icon: "clear", label: "Delete", disabled: busy || !canEdit || !selLine, onClick: () => setForm("edit") },
-                { icon: "import", label: "Return items", disabled: busy || !canReturn, onClick: () => setForm("return") },
-                { icon: "export", label: "Refund", disabled: busy || !canRefund, onClick: () => setForm("refund") },
+                { icon: "edit", label: "Edit", disabled: busy || !canEdit, onClick: () => openForm("edit"), title: editWhy || (canEdit ? undefined : "This order can't be edited now") },
+                { icon: "clear", label: "Remove item (in Edit)", disabled: busy || !canEdit || !selLine, onClick: () => openForm("edit"), title: !canEdit ? editWhy || "This order can't be edited now" : !selLine ? "Pick a line first" : "Opens Edit: set its quantity to 0 there" },
+                { icon: "import", label: "Return items", disabled: busy || !canReturn, onClick: () => openForm("return") },
+                { icon: "export", label: "Refund", disabled: busy || !canRefund, onClick: () => openForm("refund") },
               ]}
             >
               <span className="arx-sub">
@@ -507,11 +554,11 @@ export default function AroniumOrderDoc() {
                 lineMenu.open(
                   e,
                   menuOf(
-                    [{ label: "Edit", onClick: () => setForm("edit"), disabled: !canEdit || !selLine }],
-                    [{ label: "Delete", key: "Del", onClick: () => setForm("edit"), disabled: !canEdit || !selLine }],
+                    [{ label: "Edit", onClick: () => openForm("edit"), disabled: !canEdit || !selLine }],
+                    [{ label: "Remove item (in Edit)", onClick: () => openForm("edit"), disabled: !canEdit || !selLine }],
                     [
-                      { label: "Return items", onClick: () => setForm("return"), disabled: !canReturn },
-                      { label: "Refund", onClick: () => setForm("refund"), disabled: !canRefund },
+                      { label: "Return items", onClick: () => openForm("return"), disabled: !canReturn },
+                      { label: "Refund", onClick: () => openForm("refund"), disabled: !canRefund },
                     ],
                   ),
                 )
@@ -541,7 +588,7 @@ export default function AroniumOrderDoc() {
                       className={`${l.i.id === selLine ? "is-sel" : ""} ${l.back === l.i.quantity ? "is-back" : ""}`}
                       onClick={() => setSelLine(l.i.id)}
                       onContextMenu={() => setSelLine(l.i.id)}
-                      onDoubleClick={() => canEdit && setForm("edit")}
+                      onDoubleClick={() => canEdit && openForm("edit")}
                     >
                       <td>{l.n}</td>
                       <td>{l.i.sku ?? ""}</td>
@@ -853,8 +900,8 @@ export default function AroniumOrderDoc() {
           <div className="arx-pane">
             <MiniBar
               tools={[
-                { icon: "import", label: "Return items", bordered: true, disabled: busy || !canReturn, onClick: () => setForm("return") },
-                { icon: "export", label: "Refund", disabled: busy || !canRefund, onClick: () => setForm("refund") },
+                { icon: "import", label: "Return items", bordered: true, disabled: busy || !canReturn, onClick: () => openForm("return") },
+                { icon: "export", label: "Refund", disabled: busy || !canRefund, onClick: () => openForm("refund") },
                 { icon: "print", label: "Credit notes", onClick: () => setPreview("cn"), disabled: !(o.invoice_number && (o.order_refunds ?? []).length > 0) },
               ]}
             />
@@ -1015,13 +1062,15 @@ export default function AroniumOrderDoc() {
       <Dialog open={asking !== null} onClose={() => setAsking(null)}>
         {asking && <Confirm action={asking} order={o} busy={busy} onCancel={() => setAsking(null)} onConfirm={(opts) => run(asking, opts)} />}
       </Dialog>
-      <Dialog open={paying} onClose={() => setPaying(false)}>
+      <Dialog open={paying} onClose={() => (setPaying(false), setFormDirty(false))} dirty={paying && formDirty}>
         {paying && (
           <MarkPaidForm
             order={o}
             methods={methods}
-            onCancel={() => setPaying(false)}
+            onDirty={setFormDirty}
+            onCancel={() => (setPaying(false), setFormDirty(false))}
             onDone={() => {
+              setFormDirty(false);
               setPaying(false);
               toast(`${o.order_number} marked as paid`);
               void load();
@@ -1029,13 +1078,15 @@ export default function AroniumOrderDoc() {
           />
         )}
       </Dialog>
-      <Dialog open={logging} onClose={() => setLogging(false)}>
+      <Dialog open={logging} onClose={() => (setLogging(false), setFormDirty(false))} dirty={logging && formDirty}>
         {logging && (
           <LogContactForm
             order={o}
             userId={user?.id}
-            onCancel={() => setLogging(false)}
+            onDirty={setFormDirty}
+            onCancel={() => (setLogging(false), setFormDirty(false))}
             onDone={() => {
+              setFormDirty(false);
               setLogging(false);
               toast(`Logged on ${o.order_number}`);
               void load();
@@ -1073,13 +1124,14 @@ export default function AroniumOrderDoc() {
           />
         )}
       </Dialog>
-      <Dialog open={form !== null} onClose={() => (setForm(null), setAnswering(null), setComingBack(false), setCancelling(false))} wide={form === "edit"}>
+      <Dialog open={form !== null} onClose={closeForm} wide={form === "edit"} dirty={formDirty}>
         {(form === "refund" || form === "return") && (
           <RefundForm
             order={o}
             mode={form}
             busy={busy}
-            onCancel={() => (setForm(null), setAnswering(null), setComingBack(false), setCancelling(false))}
+            onCancel={closeForm}
+            onDirty={setFormDirty}
             onSubmit={(r: RefundInput) =>
               act(
                 async () => {
@@ -1090,13 +1142,13 @@ export default function AroniumOrderDoc() {
                 comingBack
                   ? `${o.order_number} came back · ${money(r.amount)} refunded`
                   : cancelling
-                    ? `${o.order_number} cancelled · ${money(r.amount)} refunded, credit note issued`
+                    ? `${o.order_number} called off and refunded in full · ${money(r.amount)}, credit note issued. It now shows as Refunded.`
                     : answering
                     ? `${answering.kind === "cancel" ? "Cancellation" : "Return"} approved · ${money(r.amount)} refunded`
                     : `${r.returned ? "Return recorded" : "Refunded"} · ${money(r.amount)} on ${o.order_number}`,
               )
             }
-            onEdit={canEdit && !answering ? () => setForm("edit") : undefined}
+            onEdit={canEdit && !answering ? () => openForm("edit") : undefined}
             preset={
               comingBack
                 ? { everything: true, restock: true, keepDelivery: true, title: "Came back:", note: `Came back undelivered${o.delivery_failed_reason ? `: ${o.delivery_failed_reason}` : ""}` }
@@ -1110,7 +1162,7 @@ export default function AroniumOrderDoc() {
             }
           />
         )}
-        {form === "edit" && <EditForm order={o} busy={busy} onCancel={() => setForm(null)} onSubmit={(e: EditInput) => act(() => editOrder(o.id, e), `${o.order_number} updated`)} />}
+        {form === "edit" && <EditForm order={o} busy={busy} onCancel={closeForm} onDirty={setFormDirty} onSubmit={(e: EditInput) => act(() => editOrder(o.id, e), `${o.order_number} updated`)} />}
       </Dialog>
 
       {/* the small confirmations, as Aronium's band */}
@@ -1134,7 +1186,7 @@ export default function AroniumOrderDoc() {
           </>
         )}
       </Band>
-      <Band open={failing} title="Delivery failed?" ok="Record it" busy={busy} onCancel={() => setFailing(false)} onOk={() => void act(() => deliveryFailed(o.id, failWhy, failNote.trim()), `${o.order_number}: delivery failed recorded`)}>
+      <Band open={failing} title="Delivery failed?" ok="Record it" busy={busy} dirty={!!failNote.trim()} onCancel={() => setFailing(false)} onOk={() => void act(() => deliveryFailed(o.id, failWhy, failNote.trim()), `${o.order_number}: delivery failed recorded`)}>
         <p className="arx-sub">From what the courier told you. The order stays shipped; next you send it again, or take it back in when it returns.</p>
         <label>
           What happened
@@ -1149,7 +1201,7 @@ export default function AroniumOrderDoc() {
           <input className="arx-input" value={failNote} onChange={(e) => setFailNote(e.target.value)} placeholder="Courier tried twice, gate locked" />
         </label>
       </Band>
-      <Band open={resending} title="Send it again" ok="Sent again" busy={busy} onCancel={() => setResending(false)} onOk={() => void act(() => sendAgain(o.id, { carrier: reCarrier, tracking: reTracking }), `${o.order_number} sent again`)}>
+      <Band open={resending} title="Send it again" ok="Sent again" busy={busy} dirty={!!reTracking.trim() || reCarrier !== (ship?.carrier ?? "")} onCancel={() => setResending(false)} onOk={() => void act(() => sendAgain(o.id, { carrier: reCarrier, tracking: reTracking }), `${o.order_number} sent again`)}>
         <p className="arx-sub">The order carries on as shipped. Add the new tracking number if the courier gave one.</p>
         <label>
           Courier
@@ -1169,6 +1221,7 @@ export default function AroniumOrderDoc() {
         ok="Decline"
         okDanger
         canOk={!!reply.trim()}
+        dirty={!!reply.trim()}
         busy={busy}
         onCancel={() => setDeclining(null)}
         onOk={() => declining && reply.trim() && void act(() => resolveRequest(declining.id, false, reply.trim()), `${declining.kind === "cancel" ? "Cancellation" : "Return"} request declined`)}

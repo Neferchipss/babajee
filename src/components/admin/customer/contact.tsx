@@ -3,6 +3,8 @@
 import { useState } from "react";
 import AddressMap from "@/components/admin/AddressMap";
 import { toast } from "@/components/admin/Toaster";
+import { useLeaveGuard } from "@/components/admin/kit";
+import { askDiscard } from "@/components/admin/ui";
 import { STATES } from "@/lib/addresses";
 import { deleteCustomerAddress, errText, saveCustomerAddress, updateCustomerContact, type Customer, type CustomerAddress } from "@/lib/orders-db";
 
@@ -19,6 +21,8 @@ export function ContactEditor({ c, aronium, onSaved }: { c: Customer; aronium?: 
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const dirty = phone.trim() !== c.phone || email.trim().toLowerCase() !== c.email.toLowerCase();
+  // leaving the page with a changed phone or email asks first
+  useLeaveGuard(dirty && !busy);
   async function save() {
     setBusy(true);
     setErr("");
@@ -80,9 +84,15 @@ type Draft = { id?: string; label: string; recipient_name: string; phone: string
 const blank = (c: Customer): Draft => ({ label: "Home", recipient_name: c.full_name, phone: c.phone, line1: "", line2: "", city: "", state: "", pincode: "", is_default: false });
 
 export function AddressEditor({ c, addresses, aronium, onChanged }: { c: Customer; addresses: CustomerAddress[]; aronium?: boolean; onChanged: () => unknown }) {
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const [draft, setDraftState] = useState<Draft | null>(null);
+  // the address as it was when opened, to tell typed changes apart
+  const [opened, setOpened] = useState("");
+  const setDraft = (d: Draft | null) => setDraftState(d);
+  const open = (d: Draft) => (setDraftState(d), setOpened(JSON.stringify(d)));
+  const typed = !!draft && JSON.stringify(draft) !== opened;
   const [dropping, setDropping] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  useLeaveGuard(typed && !busy);
   const [err, setErr] = useState("");
   const pinBad = !!draft && draft.pincode !== "" && !/^[1-9][0-9]{5}$/.test(draft.pincode);
   const empty = !!draft && ![draft.line1, draft.line2, draft.city, draft.state, draft.pincode].some((x) => x.trim());
@@ -156,7 +166,7 @@ export function AddressEditor({ c, addresses, aronium, onChanged }: { c: Custome
             {line(a) || "(no address typed)"}
           </span>
           <span style={{ display: "flex", gap: 10, marginTop: 4 }}>
-            <button type="button" className={aronium ? "arb-link" : "adm-link adm-small"} onClick={() => setDraft({ id: a.id, label: a.label, recipient_name: a.recipient_name, phone: a.phone, line1: a.line1, line2: a.line2, city: a.city, state: a.state, pincode: a.pincode, is_default: a.is_default })}>
+            <button type="button" className={aronium ? "arb-link" : "adm-link adm-small"} onClick={() => open({ id: a.id, label: a.label, recipient_name: a.recipient_name, phone: a.phone, line1: a.line1, line2: a.line2, city: a.city, state: a.state, pincode: a.pincode, is_default: a.is_default })}>
               Edit
             </button>
             {!a.is_default && (
@@ -242,7 +252,7 @@ export function AddressEditor({ c, addresses, aronium, onChanged }: { c: Custome
               <button type="button" className={btn(aronium, true)} disabled={busy || !!why} title={why || undefined} onClick={() => void save()}>
                 {busy ? "Saving…" : draft.id ? "Save address" : "Add address"}
               </button>
-              <button type="button" className={btn(aronium)} onClick={() => (setDraft(null), setErr(""))}>
+              <button type="button" className={btn(aronium)} onClick={() => askDiscard(typed) && (setDraft(null), setErr(""))}>
                 Cancel
               </button>
             </span>
@@ -251,7 +261,7 @@ export function AddressEditor({ c, addresses, aronium, onChanged }: { c: Custome
       ) : (
         <>
           {err && <p className="adm-err">{err}</p>}
-          <button type="button" className={btn(aronium)} style={{ marginTop: 8 }} onClick={() => setDraft(blank(c))}>
+          <button type="button" className={btn(aronium)} style={{ marginTop: 8 }} onClick={() => open(blank(c))}>
             + Add address
           </button>
         </>

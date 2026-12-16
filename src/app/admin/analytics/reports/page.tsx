@@ -1,10 +1,11 @@
 "use client";
 
+import { plainError } from "@/lib/plain-error";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { AnalyticsTabs, RangePicker, useRange } from "@/components/admin/RangePicker";
-import { errText, getSettings, report, type ReportKind, type ReportRow } from "@/lib/orders-db";
+import { getSettings, report, type ReportKind, type ReportRow } from "@/lib/orders-db";
 import { csv, left, n, REPORTS, show, value } from "@/components/admin/reports-config";
 import { companyOf, reportSheet } from "@/components/admin/print/docs";
 import { printSheets } from "@/components/admin/print/printing";
@@ -38,7 +39,7 @@ function ReportsPageOriginal() {
   useEffect(() => {
     report(kind, range.from, range.to)
       .then((rows) => setRes({ ask, rows }))
-      .catch((e) => setRes({ ask, err: errText(e) }));
+      .catch((e) => setRes({ ask, err: plainError(e) }));
   }, [ask, kind, range.from, range.to]);
 
   const def = REPORTS.find((r) => r.id === kind)!;

@@ -46,7 +46,14 @@ function ReviewsPageOriginal() {
     try {
       await setReviewStatus(r.id, status);
       setRows((all) => (all ?? []).map((x) => (x.id === r.id ? { ...x, status } : x)));
-      toast(status === "approved" ? "Review published" : status === "hidden" ? "Review hidden" : "Review moved back to waiting");
+      const was = r.status;
+      toast(status === "approved" ? "Review published" : status === "hidden" ? "Review hidden" : "Review moved back to waiting", {
+        undo: () =>
+          void setReviewStatus(r.id, was).then(
+            () => setRows((all) => (all ?? []).map((x) => (x.id === r.id ? { ...x, status: was } : x))),
+            (e) => toastError(errText(e)),
+          ),
+      });
     } catch (e) {
       toastError(errText(e));
     } finally {
@@ -65,7 +72,22 @@ function ReviewsPageOriginal() {
         n++;
         setRows((all) => (all ?? []).map((x) => (x.id === r.id ? { ...x, status: "approved" } : x)));
       }
-      toast(`${n} review${n === 1 ? "" : "s"} published`);
+      // Undo: every one of them back to waiting
+      toast(`${n} review${n === 1 ? "" : "s"} published`, {
+        undo: async () => {
+          let k = 0;
+          try {
+            for (const r of list) {
+              await setReviewStatus(r.id, "pending");
+              k++;
+              setRows((all) => (all ?? []).map((x) => (x.id === r.id ? { ...x, status: "pending" } : x)));
+            }
+            toast(`Undone: ${k} review${k === 1 ? "" : "s"} back to waiting`);
+          } catch (e) {
+            toastError(`${k} moved back, then: ${errText(e)}`);
+          }
+        },
+      });
     } catch (e) {
       toastError(`${n} published, then: ${errText(e)}`);
     } finally {

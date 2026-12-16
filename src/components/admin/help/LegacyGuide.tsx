@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { adminHref, safeAdminFrom } from "@/lib/admin-style";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { LegacyFigure } from "./legacy-figures";
@@ -101,7 +102,8 @@ function Blocks({ blocks, go }: { blocks: Block[]; go: (id: string) => void }) {
 export default function LegacyGuide() {
   const q = useSearchParams();
   const router = useRouter();
-  const from = q.get("from") ?? "";
+  // only one of the admin's own addresses (path and filters) is a way back
+  const from = safeAdminFrom(q.get("from"));
   const asked = q.get("a");
   const start = (asked && LALL.some((s) => s.id === asked) ? asked : null) ?? (from ? legacyFor(from) : null) ?? LEGACY[0].sections[0].id;
   const [active, setActive] = useState(start);
@@ -281,7 +283,7 @@ export default function LegacyGuide() {
 
           <header className="lg-header">
             {back && (
-              <Link href={back} className="lg-backto">
+              <Link href={adminHref(back)} className="lg-backto">
                 ← Back to the page
               </Link>
             )}

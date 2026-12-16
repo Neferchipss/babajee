@@ -7,7 +7,8 @@ import { PreviewLayer } from "@/components/admin/print/ArPrintPreview";
 import { invoiceSrc, printFrame } from "@/components/admin/print/printing";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { Dialog, money, SortTh, StatusPill, useSort, when } from "@/components/admin/ui";
-import { askedFirst, BULK, ExportForm, openRequest, rememberList, TABS, telOf, useServerSearch, waiting, waOf, type Step } from "@/components/admin/order/list";
+import { askedFirst, BULK, ExportForm, openRequest, rememberList, tabOf, TABS, telOf, useServerSearch, waiting, waOf, type Step } from "@/components/admin/order/list";
+import { RequestForm } from "@/components/admin/order/Request";
 import { bulkSummary, runEach, ShipForm, type BulkResult } from "@/components/admin/order/Ship";
 import { useAuth } from "@/lib/auth";
 import { STATUSES } from "@/lib/order-status";
@@ -54,6 +55,10 @@ export default function AroniumOrders() {
   const [logging, setLogging] = useState<Order | null>(null);
   // shipping over the list: one order's Ship, or the ticked ones
   const [shipping, setShipping] = useState<Order[] | null>(null);
+  // a customer's request answered from the list
+  const [answering, setAnswering] = useState<Order | null>(null);
+  // whether the open dialog's form has anything typed
+  const [formDirty, setFormDirty] = useState(false);
 
   const load = () =>
     listOrders()
@@ -94,23 +99,28 @@ export default function AroniumOrders() {
   // orders older than the newest 1000 are found
   const { found } = useServerSearch(number.trim() || customer.trim());
   const all = useMemo(() => withFound(rows, found), [rows, found]);
+  // a customer or number typed looks through every order, whatever the order
+  // type; each match says where it sits
+  const searching = !!(customer.trim() || number.trim());
   const shown = useMemo(() => {
     const p = product.trim().toLowerCase();
     const c = customer.trim().toLowerCase();
+    const cd = c.replace(/\D/g, "");
     const n = number.trim().toLowerCase();
     return (all ?? []).filter((o) => {
-      if (!kind.match(o)) return false;
+      if (!searching && !kind.match(o)) return false;
       if (paid === "paid" && o.paid_total == null) return false;
       if (paid === "unpaid" && o.paid_total != null) return false;
       if (n && !o.order_number.toLowerCase().includes(n) && !(o.invoice_number ?? "").toLowerCase().includes(n)) return false;
-      if (c && ![o.contact_name, o.contact_email, o.contact_phone, o.address_city].some((x) => (x ?? "").toLowerCase().includes(c))) return false;
+      // a phone number matches by its digits, however it was typed
+      if (c && ![o.contact_name, o.contact_email, o.address_city].some((x) => (x ?? "").toLowerCase().includes(c)) && !(cd.length >= 3 && o.contact_phone.replace(/\D/g, "").includes(cd))) return false;
       if (p && !(o.order_items ?? []).some((i) => `${i.product_name} ${i.variant_label} ${i.sku ?? ""}`.toLowerCase().includes(p))) return false;
       const d = istDay(o.created_at);
       if (from && d < from) return false;
       if (to && d > to) return false;
       return true;
     });
-  }, [all, kind, product, customer, paid, number, from, to]);
+  }, [all, kind, product, customer, paid, number, from, to, searching]);
 
   const { sorted, sort, toggle: sortBy } = useSort(shown, {
     number: { get: (o) => Number(o.order_number.replace(/\D/g, "")) || o.order_number },
@@ -133,6 +143,7 @@ export default function AroniumOrders() {
 
   async function move(o: Order, s: Step) {
     if (s.to === "ship") return setShipping([o]);
+    if (s.to === "open" && openRequest(o)) return setAnswering(o);
     if (s.to === "open") return router.push(`/admin/orders/view?id=${o.id}`);
     if (s.to === "paid") return setPaying(o);
     setBusy(true);
@@ -227,14 +238,14 @@ export default function AroniumOrders() {
               disabled: !o.contact_phone,
               onClick: () => window.open(`https://wa.me/${waOf(o.contact_phone)}?text=${encodeURIComponent(`Hi ${o.contact_name.split(" ")[0]}, this is Babajee about your order ${o.order_number} for ${money(o.total)}.`)}`, "_blank", "noreferrer"),
             },
-            { label: "Log contact", onClick: () => setLogging(o) },
           ]
         : [],
+      [{ label: "Log a contact", disabled: !o, onClick: () => o && setLogging(o) }],
       [
         { label: ticked.has(o?.id ?? "") ? "Untick" : "Tick", disabled: !o, onClick: () => o && tick(o.id) },
         { label: "Export to Excel", disabled: !shown.length, onClick: () => setExporting(true) },
       ],
-      [{ label: "Delete", key: "Del", disabled: true }],
+      [{ label: "Delete", key: "Del", disabled: true, reason: "An order isn't deleted: open it and cancel it instead" }],
       [{ label: "Refresh", key: "F5", onClick: () => void load() }],
     );
   };
@@ -340,12 +351,14 @@ export default function AroniumOrders() {
               <SortTh k="items" label="Items" sort={sort} onSort={sortBy} right />
               <th>Invoice</th>
               <SortTh k="total" label="Total" sort={sort} onSort={sortBy} right />
+              <th aria-label="Actions" />
             </tr>
           </thead>
           <tbody>
             {sorted.map((o) => {
               const n = o.order_items?.reduce((a, i) => a + i.quantity, 0) ?? 0;
               const ask = openRequest(o);
+              const rs = stepFor(o);
               return (
                 <tr
                   key={o.id}
@@ -382,6 +395,7 @@ export default function AroniumOrders() {
                     <StatusPill status={o.status} />
                     {ask && <span className="aro-flag">{ask.kind === "cancel" ? "Cancel asked" : "Return asked"}</span>}
                     {o.status === "shipped" && o.delivery_failed_at && <span className="aro-flag">Delivery failed</span>}
+                    {searching && !kind.match(o) && <span className="aro-last">In {tabOf(o)}</span>}
                     {o.status === "pending" && !o.is_test && <span className={`aro-clock ${waiting(o, hold).urgent ? "is-urgent" : ""}`}>{waiting(o, hold).text}</span>}
                     {o.status === "pending" && contacts.get(o.id)?.[0] && (
                       <span className="aro-last" title={contacts.get(o.id)![0].body}>
@@ -394,13 +408,27 @@ export default function AroniumOrders() {
                   <td className="r">{n}</td>
                   <td>{o.invoice_number ?? ""}</td>
                   <td className="r">{money(o.total)}</td>
+                  {/* the row's own next step and Log, as on the ordinary list: no selecting first */}
+                  <td className="aro-acts" onDoubleClick={(e) => e.stopPropagation()}>
+                    {rs && (
+                      <button type="button" className={ask ? "is-b" : ""} disabled={busy} onClick={() => move(o, rs)}>
+                        {rs.label}
+                      </button>
+                    )}
+                    {o.status === "pending" && (
+                      <button type="button" onClick={() => setLogging(o)} title="Log a call or message about paying">
+                        Log
+                      </button>
+                    )}
+                  </td>
                 </tr>
               );
             })}
           </tbody>
         </table>
-        {rows && !shown.length && <p className="aro-none">{rows.length ? "No orders match the filter." : "No orders yet."}</p>}
+        {rows && !shown.length && <p className="aro-none">{rows.length ? (searching ? "No order matches, in any order type." : "No orders match the filter.") : "No orders yet."}</p>}
       </div>
+      {searching && rows && kind.id !== "all" && <p className="arx-sub">Customer or Order number looks through every order, not only {kind.label.toLowerCase()}.</p>}
       {rows && rows.length >= LIST_CAP && !number.trim() && !customer.trim() && (
         <p className="arx-sub">Showing the newest {LIST_CAP} orders. Customer or Order number finds older ones too.</p>
       )}
@@ -442,13 +470,30 @@ export default function AroniumOrders() {
       <Dialog open={exporting} onClose={() => setExporting(false)}>
         {exporting && <ExportForm shown={shown} picked={shown.filter((o) => ticked.has(o.id))} tab={kind.id === "all" ? "All" : kind.label} searching={!!(product || customer || number || from || to || paid !== "all")} onClose={() => setExporting(false)} />}
       </Dialog>
-      <Dialog open={logging !== null} onClose={() => setLogging(null)}>
+      <Dialog open={answering !== null} onClose={() => (setAnswering(null), setFormDirty(false))} dirty={answering !== null && formDirty} wide>
+        {answering && (
+          <RequestForm
+            order={answering}
+            onDirty={setFormDirty}
+            onCancel={() => (setAnswering(null), setFormDirty(false))}
+            onDone={(said) => {
+              setAnswering(null);
+              setFormDirty(false);
+              toast(said);
+              void load();
+            }}
+          />
+        )}
+      </Dialog>
+      <Dialog open={logging !== null} onClose={() => (setLogging(null), setFormDirty(false))} dirty={logging !== null && formDirty}>
         {logging && (
           <LogContactForm
             order={logging}
             userId={user?.id}
-            onCancel={() => setLogging(null)}
+            onDirty={setFormDirty}
+            onCancel={() => (setLogging(null), setFormDirty(false))}
             onDone={() => {
+              setFormDirty(false);
               toast(`Logged on ${logging.order_number}`);
               setLogging(null);
               void load();
@@ -470,13 +515,15 @@ export default function AroniumOrders() {
           />
         )}
       </Dialog>
-      <Dialog open={paying !== null} onClose={() => setPaying(null)}>
+      <Dialog open={paying !== null} onClose={() => (setPaying(null), setFormDirty(false))} dirty={paying !== null && formDirty}>
         {paying && (
           <MarkPaidForm
             order={paying}
             methods={methods}
-            onCancel={() => setPaying(null)}
+            onDirty={setFormDirty}
+            onCancel={() => (setPaying(null), setFormDirty(false))}
             onDone={() => {
+              setFormDirty(false);
               toast(`${paying.order_number} marked as paid`);
               setPaying(null);
               void load();

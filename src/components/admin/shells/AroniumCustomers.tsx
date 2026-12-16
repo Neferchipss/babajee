@@ -4,10 +4,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast, toastError } from "@/components/admin/Toaster";
-import { Dialog, money } from "@/components/admin/ui";
+import { askDiscard, Dialog, money } from "@/components/admin/ui";
 import { STATES } from "@/lib/addresses";
 import { customersCsv, download } from "@/lib/orders-csv";
-import { addCustomerWithBusiness, customerAccount, deleteSegment, errText, listCustomers, listSegments, samePhone, saveSegment, updateCustomer, type Customer, type CustomerAccount, type Segment } from "@/lib/orders-db";
+import { addCustomerWithBusiness, customerAccount, customerFlags, deleteSegment, errText, listCustomers, listSegments, samePhone, saveSegment, updateCustomer, type Customer, type CustomerAccount, type Segment } from "@/lib/orders-db";
 import { GroupBuilder, SEGMENTS } from "@/components/admin/customer/groups";
 import { useAuth } from "@/lib/auth";
 import { blankRule, describe, meetsAll, type Rule } from "@/lib/customer-groups";
@@ -49,6 +49,9 @@ export default function AroniumCustomers() {
   const [seg, setSeg] = useState("all");
   const [building, setBuilding] = useState<{ id?: string; name: string; rules: Rule[] } | null>(null);
   const [dropping, setDropping] = useState<Segment | null>(null);
+  const [groupDirty, setGroupDirty] = useState(false);
+  // each customer's GSTIN and status, for the Tax number and Active columns
+  const [flags, setFlags] = useState<Map<string, { gstin: string; status: string }>>(new Map());
   const tree = useArMenu();
 
   const load = () =>
@@ -58,6 +61,7 @@ export default function AroniumCustomers() {
         setSuppliers(s);
         setGroups(g);
         setErr("");
+        customerFlags().then(setFlags, () => setFlags(new Map()));
       },
       (e) => setErr(errText(e)),
     );
@@ -96,14 +100,13 @@ export default function AroniumCustomers() {
   const cols: ArCol<Row>[] = [
     { k: "code", label: "Code", render: (r) => (r.c ? r.c.id.slice(0, 6).toUpperCase() : "") },
     { k: "name", label: "Name", render: (r) => nameOf(r) + (r.c?.is_test ? " (test)" : ""), sort: nameOf },
-    { k: "tax", label: "Tax number", render: (r) => r.s?.gstin || "(none)" },
+    { k: "tax", label: "Tax number", render: (r) => (r.c ? flags.get(r.c.id)?.gstin : r.s?.gstin) || "(none)", sort: (r) => (r.c ? flags.get(r.c.id)?.gstin : r.s?.gstin) ?? "" },
     { k: "addr", label: "Address", render: (r) => (r.c ? [r.c.city, r.c.state].filter(Boolean).join(", ") || "(none)" : "(none)") },
     { k: "country", label: "Country", render: () => "India" },
     { k: "phone", label: "Phone number", render: (r) => (r.c ? r.c.phone : r.s!.phone) || "(none)" },
     { k: "email", label: "Email", render: (r) => r.c?.email || "(none)" },
-    { k: "active", label: "Active", center: true, render: (r) => <Tick on={r.c ? true : r.s!.active} /> },
+    { k: "active", label: "Active", center: true, render: (r) => (r.c ? flags.get(r.c.id)?.status === "blocked" ? "Blocked" : <Tick on={(flags.get(r.c.id)?.status ?? "active") === "active"} /> : <Tick on={r.s!.active} />) },
     { k: "customer", label: "Customer", center: true, render: (r) => <Tick on={r.kind === "customer" && r.c?.role !== "admin"} /> },
-    { k: "taxex", label: "Tax exempt", center: true, render: () => <Tick on={false} /> },
     { k: "supplier", label: "Supplier", center: true, render: (r) => <Tick on={r.kind === "supplier"} /> },
     { k: "tags", label: "Tags", render: (r) => (r.c?.tags.length ? <span className="arb-tags">{r.c.tags.map((t) => <i key={t}>{t}</i>)}</span> : "") },
     { k: "orders", label: "Orders", right: true, render: (r) => (r.c ? r.c.orders : ""), sort: (r) => r.c?.orders ?? -1 },
@@ -175,7 +178,7 @@ export default function AroniumCustomers() {
           { icon: "del", label: "Delete", disabled: !picked?.s?.active, onClick: () => del(picked), title: "Suppliers only: set inactive" },
           { icon: "import", label: "Import", disabled: true },
           { icon: "export", label: "Export", disabled: !customers?.length, onClick: () => customers && download("babajee-customers.csv", customersCsv(customers)) },
-          { icon: "help", label: "Help", href: "/admin/customers/sign-ins", title: "Customers' sign-ins" },
+          { icon: "help", label: "Sign-ins", href: "/admin/customers/sign-ins", title: "Who signed in, and when" },
           { icon: "folderAdd", label: "New group", onClick: newGroup, title: "A customer group made from rules" },
           { icon: "folderEdit", label: "Edit group", disabled: !own, onClick: editGroup },
           { icon: "del", label: "Delete group", disabled: !own, onClick: () => own && setDropping(own) },
@@ -263,7 +266,7 @@ export default function AroniumCustomers() {
         <div className="arb-slide" role="dialog" aria-label={building.id ? "Edit group" : "New group"}>
           <header>
             <h2>{building.id ? `Edit group "${building.name}"` : "New group"}</h2>
-            <button type="button" aria-label="Close" onClick={() => setBuilding(null)}>
+            <button type="button" aria-label="Close" onClick={() => askDiscard(groupDirty) && (setBuilding(null), setGroupDirty(false))}>
               <ArIcon name="open" size={22} />
             </button>
           </header>
@@ -274,7 +277,8 @@ export default function AroniumCustomers() {
               tags={allTags}
               cities={[...new Set((customers ?? []).map((c) => c.city).filter(Boolean))].sort()}
               states={[...new Set((customers ?? []).map((c) => c.state).filter(Boolean))].sort()}
-              onCancel={() => setBuilding(null)}
+              onCancel={() => (setBuilding(null), setGroupDirty(false))}
+              onDirty={setGroupDirty}
               onSave={saveGroup}
               onDelete={building.id ? () => removeGroup(groups.find((g) => g.id === building.id)!) : undefined}
             />
@@ -378,12 +382,18 @@ function PartyPanel({ row, customers, onClose, onSaved, onOpenPage }: { row: Row
   });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  // the form as it started, to tell typing apart
+  const [start, setStart] = useState(() => JSON.stringify(d));
   // a customer's account details (first and last name, GSTIN, status)
   useEffect(() => {
     if (!c) return;
     customerAccount(c.id).then((a) => {
       setAcct(a);
-      if (a) setD((x) => ({ ...x, name: [a.first_name, a.last_name].filter(Boolean).join(" ") || x.name, gstin: a.gstin || "", active: a.status === "active" }));
+      if (!a) return;
+      // the form and its starting point take the same details, so loading isn't "typed"
+      const fill = <T extends { name: string }>(x: T) => ({ ...x, name: [a.first_name, a.last_name].filter(Boolean).join(" ") || x.name, gstin: a.gstin || "", active: a.status === "active" });
+      setD(fill);
+      setStart((was) => JSON.stringify(fill(JSON.parse(was))));
     });
   }, [c]);
   const set = <K extends keyof typeof d>(k: K, v: (typeof d)[K]) => setD({ ...d, [k]: v });
@@ -403,13 +413,22 @@ function PartyPanel({ row, customers, onClose, onSaved, onOpenPage }: { row: Row
           { name: d.name.trim(), phone: d.phone.trim(), email: d.email.trim(), address: d.city.trim() || d.state || d.street.trim() || d.pincode.trim() ? { line1: d.street.trim(), line2: "", city: d.city.trim(), state: d.state, pincode: d.pincode.trim() } : null, tags: [] },
           d.gstin.trim() || d.business.trim() ? { name: d.business.trim() || d.name.trim(), gstin: d.gstin } : null,
         );
-        onSaved(`${d.name.trim()} added`, id);
+        // Active switched off: added as inactive
+        if (!d.active) {
+          try {
+            await updateCustomer(id, { status: "inactive" });
+          } catch {
+            onSaved(`${d.name.trim()} added, but still active: set them inactive on their page`, id);
+            return;
+          }
+        }
+        onSaved(`${d.name.trim()} added${d.active ? "" : " as inactive"}`, id);
       } else if (isNew || s) {
         await saveSupplier({ ...(s ? { id: s.id } : {}), name: d.name.trim(), phone: d.phone.trim(), gstin: d.gstin.trim().toUpperCase(), notes: d.notes, active: d.active });
         onSaved(`${d.name.trim()} saved`);
       } else if (c) {
         const [first, ...rest] = d.name.trim().split(/\s+/);
-        await updateCustomer(c.id, { first_name: first ?? "", last_name: rest.join(" "), gstin: d.gstin.trim().toUpperCase(), status: d.active ? "active" : acct?.status === "blocked" ? "blocked" : "inactive" });
+        await updateCustomer(c.id, { first_name: first ?? "", last_name: rest.join(" "), gstin: d.gstin.trim().toUpperCase(), ...(d.gstin.trim() ? { customer_type: "business" as const } : {}), status: d.active ? "active" : acct?.status === "blocked" ? "blocked" : "inactive" });
         onSaved(`${d.name.trim()} saved`);
       }
     } catch (x) {
@@ -419,8 +438,11 @@ function PartyPanel({ row, customers, onClose, onSaved, onOpenPage }: { row: Row
   }
 
   const title = isNew ? "New customer / supplier" : `Edit "${c?.full_name || c?.email || s?.name}"`;
+  // typed but not saved: ×, Cancel and Escape ask first
+  const dirty = !busy && JSON.stringify(d) !== start && (!c || acct !== null);
+  const why = busy ? "Saving" : !d.name.trim() ? "Type a name first" : same ? `${same.full_name || "Someone"} already has this phone number: open their page instead` : gstBad ? "Fix the GSTIN first (15 characters)" : undefined;
   return (
-    <ArPanel open title={title} onClose={onClose} onSave={() => void save()} canSave={!busy && !!d.name.trim() && !same && !gstBad}>
+    <ArPanel open title={title} onClose={onClose} onSave={() => void save()} canSave={!why} saveReason={why} dirty={dirty}>
       <PanelTabs tabs={TABS} on={tab} onPick={setTab} />
       {c?.is_test && <InfoBox tone="bad">This is a test account used to try the shop. We strongly suggest you do not modify it.</InfoBox>}
       {tab === "general" && (
@@ -498,7 +520,7 @@ function PartyPanel({ row, customers, onClose, onSaved, onOpenPage }: { row: Row
             </ArField>
           )}
           <div className="arb-toggles">
-            <ArSwitch on={d.active} onChange={(v) => set("active", v)} label="Active" />
+            <ArSwitch on={d.active} onChange={(v) => set("active", v)} label="Active" title={isNew && isCustomer ? "Off: added as inactive" : undefined} />
             <ArSwitch on={isCustomer} onChange={(v) => !lockKind && setIsCustomer(v)} label="Customer" />
             <ArSwitch on={!isCustomer} onChange={(v) => !lockKind && setIsCustomer(!v)} label="Supplier" />
           </div>

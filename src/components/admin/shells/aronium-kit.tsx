@@ -62,7 +62,10 @@ type Tool = { icon: string; label: string; onClick?: () => void; href?: string; 
 
 // the band of big buttons across the top of a screen
 export function ArToolbar({ tools, children }: { tools: (Tool | null | false)[]; children?: React.ReactNode }) {
-  const why = [...new Set((tools.filter(Boolean) as Tool[]).filter((x) => x.disabled && x.reason).map((x) => x.reason as string))];
+  // a button that can't be used says why, in words along the bar (its
+  // reason, or its title when that's all it has), not only in a tooltip
+  const reasonOf = (x: Tool) => (x.disabled ? x.reason || x.title || "" : "");
+  const why = [...new Set((tools.filter(Boolean) as Tool[]).map(reasonOf).filter(Boolean))];
   return (
     <div className="art-bar" role="toolbar">
       {tools.filter(Boolean).map((t) => {
@@ -78,7 +81,7 @@ export function ArToolbar({ tools, children }: { tools: (Tool | null | false)[];
             {inner}
           </Link>
         ) : (
-          <button key={x.label} type="button" className="art-btn" disabled={x.disabled} onClick={x.onClick} title={x.disabled && x.reason ? x.reason : x.title}>
+          <button key={x.label} type="button" className="art-btn" disabled={x.disabled} onClick={x.onClick} title={x.disabled ? reasonOf(x) || undefined : x.title}>
             {inner}
           </button>
         );

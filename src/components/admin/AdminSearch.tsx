@@ -5,6 +5,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { money, StatusPill, when } from "@/components/admin/ui";
 import { listProducts, type AdminProduct } from "@/lib/admin-data";
 import { listCustomers, listOrders, type Customer, type Order } from "@/lib/orders-db";
+import { adminHref } from "@/lib/admin-style";
 import { can, canOpen, useStaff, type StaffRole } from "@/lib/staff";
 
 // One search box across the admin: orders (number, name, phone, email, city,
@@ -14,12 +15,19 @@ import { can, canOpen, useStaff, type StaffRole } from "@/lib/staff";
 
 type Hit = { key: string; group: string; href: string; title: string; meta?: string; order?: Order };
 
-const PAGES: { title: string; href: string; words: string }[] = [
-  { title: "Home", href: "/admin", words: "home today dashboard" },
-  { title: "Orders", href: "/admin/orders", words: "orders unpaid pack ship" },
+// names: the page's other names, both designs' (Aronium calls Orders
+// "Documents"); a name typed in full ranks the page first
+const PAGES: { title: string; href: string; words: string; names?: string[] }[] = [
+  { title: "Home", href: "/admin", words: "home today dashboard", names: ["Dashboard"] },
+  { title: "Orders", href: "/admin/orders", words: "orders unpaid pack ship documents sales", names: ["Documents", "View documents", "All orders"] },
+  { title: "Customer requests", href: "/admin/orders?tab=requests", words: "customer requests cancel return refund asked", names: ["Requests"] },
+  { title: "On the way", href: "/admin/orders?tab=shipped", words: "shipped on the way in transit tracking" },
+  { title: "Delivery problems", href: "/admin/orders?tab=problems", words: "delivery problems failed undelivered rto late" },
+  { title: "Categories", href: "/admin/products/categories", words: "categories product groups sections", names: ["Product groups"] },
+  { title: "Import from a sheet", href: "/admin/products/import", words: "import upload sheet csv excel bulk products", names: ["Import"] },
   { title: "New order", href: "/admin/orders/new", words: "new order create phone whatsapp counter manual draft" },
   { title: "Carts", href: "/admin/orders/carts", words: "carts abandoned active jar left recovery remind" },
-  { title: "Products", href: "/admin/products", words: "products catalogue categories" },
+  { title: "Products", href: "/admin/products", words: "products catalogue catalog items", names: ["Catalogue"] },
   { title: "Stock", href: "/admin/inventory/stock", words: "stock inventory count quantity add stock adjust levels" },
   { title: "Low stock", href: "/admin/inventory/stock?show=low", words: "low stock running out reorder restock" },
   { title: "Stock history", href: "/admin/inventory/history", words: "stock history movements changes log" },
@@ -42,20 +50,20 @@ const PAGES: { title: string; href: string; words: string }[] = [
   { title: "Price lists", href: "/admin/price-lists", words: "price lists wholesale prices customer group" },
   { title: "Promotions", href: "/admin/promotions", words: "promotions discounts offers coupons sale" },
   { title: "Countries", href: "/admin/countries", words: "countries country states shipping regions" },
-  { title: "Shipping and couriers", href: "/admin/settings?t=delivery", words: "shipping delivery charge free couriers settings" },
+  { title: "Shipping and couriers", href: "/admin/settings?t=delivery", words: "shipping delivery charge free couriers settings", names: ["Shipping", "Delivery and couriers"] },
   { title: "Documentation", href: "/admin/help", words: "help documentation guide how to manual" },
   { title: "GST & HSN", href: "/admin/finance/gst", words: "gst hsn tax rate finance" },
   { title: "Admin design", href: "/admin/settings/design", words: "admin design theme look layout legacy aronium" },
   { title: "Add a product", href: "/admin/products/new", words: "new product add create" },
   { title: "Reviews", href: "/admin/products/reviews", words: "reviews ratings stars approve moderate feedback" },
-  { title: "Collections", href: "/admin/products/collections", words: "collections staff picks gift ideas hand-picked lists featured" },
+  { title: "Collections", href: "/admin/products/collections", words: "collections gift ideas hand-picked lists featured staff picks" },
   { title: "Sign-ins", href: "/admin/customers/sign-ins", words: "sign-ins logins login history failed password security" },
-  { title: "Team and roles", href: "/admin/settings/team", words: "admins team staff users access people roles" },
+  { title: "Team and roles", href: "/admin/settings/team", words: "admins team staff users access people roles security permissions", names: ["Users & security", "Users and security", "Users", "Staff", "Team"] },
   { title: "Activity log", href: "/admin/settings/activity", words: "activity log audit history changes who changed" },
   { title: "Customers", href: "/admin/customers", words: "customers people buyers" },
   { title: "Analytics", href: "/admin/analytics", words: "analytics stats sales profit visitors" },
-  { title: "Reports", href: "/admin/analytics/reports", words: "reports export csv download finance gst stock sales by product customer" },
-  { title: "Settings", href: "/admin/settings", words: "settings store business gst rate tax state input credit bank" },
+  { title: "Reports", href: "/admin/analytics/reports", words: "reports reporting export csv download finance gst stock sales by product customer", names: ["Reporting"] },
+  { title: "Settings", href: "/admin/settings", words: "settings store business gst rate tax state input credit bank company shop details address invoice", names: ["My company", "Shop settings", "Store"] },
 ];
 
 type Data = { orders: Order[]; products: AdminProduct[]; customers: Customer[] };
@@ -91,7 +99,20 @@ function search(q: string, d: Data | null): Hit[] {
   if (!words.length) return [];
   const hits: Hit[] = [];
 
-  for (const p of PAGES) if (matches(words, `${p.title} ${p.words}`)) hits.push({ key: `p${p.href}`, group: "Pages", href: p.href, title: p.title });
+  // pages, best first: a name typed in full, then a name that starts with
+  // it, then one that holds it, then any of the page's words
+  const typed = words.join(" ");
+  const rank = (p: (typeof PAGES)[number]) => {
+    const names = [p.title, ...(p.names ?? [])].map(fold);
+    if (names.some((n) => n === typed)) return 0;
+    if (names.some((n) => n.startsWith(typed))) return 1;
+    if (names.some((n) => words.every((w) => n.includes(w)))) return 2;
+    return 3;
+  };
+  const pages = PAGES.filter((p) => matches(words, `${p.title} ${(p.names ?? []).join(" ")} ${p.words}`))
+    .map((p, i) => ({ p, i, r: rank(p) }))
+    .sort((a, b) => a.r - b.r || a.i - b.i);
+  for (const { p } of pages) hits.push({ key: `p${p.href}`, group: "Pages", href: p.href, title: p.title });
   if (!d) return hits;
 
   const orders = d.orders.filter((o) =>
@@ -176,7 +197,7 @@ export function AdminSearch() {
     setOpen(false);
     setQ("");
     input.current?.blur();
-    router.push(h.href);
+    router.push(adminHref(h.href));
   }
 
   function onKeyDown(e: React.KeyboardEvent) {
@@ -243,7 +264,7 @@ export function AdminSearch() {
                     id={`${list}-${i}`}
                     role="option"
                     aria-selected={i === cur}
-                    href={h.href}
+                    href={adminHref(h.href)}
                     className={i === cur ? "is-on" : ""}
                     onMouseMove={() => i !== cur && setAt(i)}
                     onClick={(e) => {

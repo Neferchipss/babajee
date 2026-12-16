@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { Dialog } from "@/components/admin/ui";
-import { errText, getSettings, saveSettings } from "@/lib/orders-db";
+import { errText, getSettings } from "@/lib/orders-db";
+import { savePaymentTypes } from "@/lib/payment-types";
 import { can, useStaff } from "@/lib/staff";
 import { ArEmpty, ArGrid, ArIcon, ArScreen, ArStepper, ArSwitch, ArToolbar, stdMenu, Tick, useArKeys, type ArCol } from "./aronium-kit";
 import { ArField, ArHelp, ArInfo, ArPanel } from "./aronium-help";
@@ -45,12 +46,12 @@ export default function AroniumPaymentTypes() {
     void load();
   }, []);
 
-  async function save(next: string[], msg: string) {
+  async function save(next: string[], msg: string, change?: { was: string; now: string | null }) {
     setBusy(true);
     try {
-      await saveSettings({ payment_methods: next });
+      const also = await savePaymentTypes(next, change);
       setList(next);
-      toast(msg);
+      toast(msg + (also ? `.${also}` : ""));
     } catch (e) {
       toastError(e);
     }
@@ -132,6 +133,7 @@ export default function AroniumPaymentTypes() {
         tab={tab}
         onTab={setTab}
         canSave={valid && !busy}
+        dirty={!!edit && (edit.name.trim() !== (edit.was ?? "") || (!!edit.was && edit.at !== (rows.find((r) => r.name === edit.was)?.at ?? edit.at)))}
         onClose={() => setEdit(null)}
         onSave={() => {
           if (!edit || !list) return;
@@ -140,7 +142,7 @@ export default function AroniumPaymentTypes() {
           const without = edit.was ? list.map((x) => (x === edit.was ? name : x)).filter((x) => x !== name) : list;
           const pos = Math.max(0, Math.min(without.length, edit.at - 1));
           const next = [...without.slice(0, pos), name, ...without.slice(pos)];
-          void save(next, edit.was ? `${name} saved` : `${name} added`).then(() => setSel(name));
+          void save(next, edit.was ? `${name} saved` : `${name} added`, edit.was && edit.was !== name ? { was: edit.was, now: name } : undefined).then(() => setSel(name));
           setEdit(null);
         }}
       >
@@ -209,13 +211,13 @@ export default function AroniumPaymentTypes() {
             method="dialog"
             onSubmit={(e) => {
               e.preventDefault();
-              if (list) void save(list.filter((x) => x !== del), `${del} deleted`);
+              if (list) void save(list.filter((x) => x !== del), `${del} deleted`, { was: del, now: null });
               setSel(null);
               setDel(null);
             }}
           >
             <h2>Delete {del}?</h2>
-            <p className="ara-help">Staff can no longer pick it in Mark paid. Orders already paid this way keep it.</p>
+            <p className="ara-help">Staff can no longer pick it in Mark paid or at the till. Orders already paid this way keep it.</p>
             <div className="ara-btns">
               <button className="adm-btn bad">Delete</button>
               <button type="button" className="adm-btn" onClick={() => setDel(null)}>

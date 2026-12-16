@@ -9,10 +9,12 @@ import { invoiceSrc, printFrame } from "@/components/admin/print/printing";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { money } from "@/components/admin/ui";
 import type { CreditNoteRow } from "@/lib/credit-note";
-import { creditNotesIn, errText, getOrders, invoicedOrders, issueInvoices, uninvoicedPaidIn, type Order } from "@/lib/orders-db";
+import { creditNotesIn, errText, getOrders, invoicedOrders, issueInvoicesNamed, uninvoicedPaidEver, uninvoicedPaidIn, type Order } from "@/lib/orders-db";
 import { invoiceMatch } from "@/lib/invoice";
 import { ArSection, ArToolbar, menuOf, useArKeys, useArMenu } from "./aronium-kit";
 import { DocTabs, dmy } from "./aronium-docs";
+import { ArConfirm } from "./aronium-d-kit";
+import { isoDay } from "@/lib/dates";
 import "./aronium-screens-docs.css";
 
 // Invoices and credit notes in the Aronium-style design, as an Aronium grid
@@ -21,7 +23,7 @@ import "./aronium-screens-docs.css";
 // (double-click opens the order; right-click for its menu). Same data as the
 // ordinary page: every tax document dated in the period, invoices issued when
 // an order is paid, credit notes when an invoiced order is refunded.
-type Data = { ask: string; invoices: Order[]; notes: CreditNoteRow[]; noteOrders: Map<string, Order>; missing: string[] };
+type Data = { ask: string; invoices: Order[]; notes: CreditNoteRow[]; noteOrders: Map<string, Order>; missing: string[]; ever: { ids: string[]; first: string | null } };
 type Tab = "invoices" | "notes";
 const sum = (xs: number[]) => Math.round(xs.reduce((a, b) => a + b, 0) * 100) / 100;
 
@@ -40,9 +42,9 @@ export default function AroniumInvoices() {
 
   useEffect(() => {
     (async () => {
-      const [invoices, notes, missing] = await Promise.all([invoicedOrders(range.from, range.to), creditNotesIn(range.from, range.to), uninvoicedPaidIn(range.from, range.to)]);
+      const [invoices, notes, missing, ever] = await Promise.all([invoicedOrders(range.from, range.to), creditNotesIn(range.from, range.to), uninvoicedPaidIn(range.from, range.to), uninvoicedPaidEver()]);
       const noteOrders = new Map((await getOrders([...new Set(notes.map((n) => n.order_id))])).map((o) => [o.id, o]));
-      setRes({ ask, invoices: invoices.filter((o) => !o.is_test), notes, noteOrders, missing });
+      setRes({ ask, invoices: invoices.filter((o) => !o.is_test), notes, noteOrders, missing, ever });
     })().catch((e) => setRes({ ask, err: errText(e) || "Couldn't load the invoices. Sign in again and retry." }));
   }, [ask, range.from, range.to]);
 
@@ -53,12 +55,15 @@ export default function AroniumInvoices() {
   // the search: invoice or order number, customer, GSTIN
   const invoices = d ? d.invoices.filter((o) => invoiceMatch(q, [o.invoice_number, o.order_number, o.contact_name, o.buyer_gstin])) : [];
   const notes = d ? d.notes.filter((n) => invoiceMatch(q, [n.number, d.noteOrders.get(n.order_id)?.invoice_number, d.noteOrders.get(n.order_id)?.order_number, d.noteOrders.get(n.order_id)?.contact_name])) : [];
+  // issuing makes tax documents dated today that can't be changed, so it asks first
+  const [asking, setAsking] = useState<string[] | null>(null);
   async function issueAll(ids: string[]) {
+    setAsking(null);
     setIssuing(true);
     try {
-      const got = await issueInvoices(ids);
-      const n = got.filter((g) => g.invoice_number).length;
-      toast(`${n} invoice${n === 1 ? "" : "s"} issued, dated today`);
+      const { issued, failed } = await issueInvoicesNamed(ids);
+      if (failed.length) toastError(new Error(`${issued} invoice${issued === 1 ? "" : "s"} issued, dated today. Not issued: ${failed.slice(0, 6).join(", ")}${failed.length > 6 ? ` and ${failed.length - 6} more` : ""}. Open ${failed.length === 1 ? "that order" : "those orders"} to check ${failed.length === 1 ? "it's" : "they're"} paid and not cancelled.`));
+      else toast(`${issued} invoice${issued === 1 ? "" : "s"} issued, dated today`);
       refresh();
     } catch (e) {
       toastError(e);
@@ -122,19 +127,45 @@ export default function AroniumInvoices() {
         </label>
       </div>
       {err && <p className="adm-err">{err}</p>}
-      {d && d.missing.length > 0 && (
+      {d && (d.missing.length > 0 || d.ever.ids.length > 0) && (
         <div className="arx-info is-warn">
           <p>
-            <b>
-              {d.missing.length} paid order{d.missing.length === 1 ? "" : "s"} placed in this period {d.missing.length === 1 ? "has" : "have"} no invoice yet
-            </b>{" "}
-            · paid before invoices were issued automatically. Issued now, {d.missing.length === 1 ? "it's" : "they're"} dated today.{" "}
-            <button type="button" className="adm-btn pri" disabled={issuing} onClick={() => void issueAll(d.missing)}>
-              {issuing ? "Issuing…" : `Issue ${d.missing.length === 1 ? "it" : `all ${d.missing.length}`}`}
-            </button>
+            {d.missing.length > 0 ? (
+              <>
+                <b>
+                  {d.missing.length} paid order{d.missing.length === 1 ? "" : "s"} placed in this period {d.missing.length === 1 ? "has" : "have"} no invoice yet
+                </b>{" "}
+                · paid before invoices were issued automatically. Issued now, {d.missing.length === 1 ? "it's" : "they're"} dated today.{" "}
+              </>
+            ) : (
+              <b>None missing in this period. </b>
+            )}
+            {d.ever.ids.length > d.missing.length && (
+              <>
+                {d.ever.ids.length - d.missing.length} more paid order{d.ever.ids.length - d.missing.length === 1 ? "" : "s"} from other dates {d.ever.ids.length - d.missing.length === 1 ? "has" : "have"} none ({d.ever.ids.length} in all).{" "}
+                <button type="button" className="adm-btn" onClick={() => setRange({ id: "custom", from: d.ever.first ?? range.from, to: isoDay(0) })}>
+                  Show all of them
+                </button>{" "}
+              </>
+            )}
+            {d.missing.length > 0 && (
+              <button type="button" className="adm-btn pri" disabled={issuing} onClick={() => setAsking(d.missing)}>
+                {issuing ? "Issuing…" : `Issue ${d.missing.length === 1 ? "it" : `all ${d.missing.length}`}`}
+              </button>
+            )}
           </p>
         </div>
       )}
+      <ArConfirm
+        open={!!asking}
+        danger={false}
+        title={`Issue ${asking?.length === 1 ? "an invoice" : `${asking?.length ?? 0} invoices`} dated today?`}
+        yes={`Issue ${asking?.length === 1 ? "it" : `all ${asking?.length ?? 0}`}`}
+        onYes={() => asking && void issueAll(asking)}
+        onClose={() => setAsking(null)}
+      >
+        Invoices are tax documents. Each gets the next invoice number and today&apos;s date, can&apos;t be changed or deleted afterwards, and counts in this month&apos;s GST return, not the month the order was placed.
+      </ArConfirm>
       {d && (
         <p className="arx-kpis">
           <span>

@@ -1425,7 +1425,8 @@
   border-radius: 8px;
   background: var(--ap-plate);
   object-fit: contain;
-  color: var(--color-char, #111);
+  /* the page's own text colour: dark on the light plate, light on the dark one */
+  color: var(--ap-ink);
   font-weight: 700;
 }
 /* a cell reads as text until you click into it */
@@ -1475,7 +1476,8 @@ select.apt-in {
   padding: 1px 6px;
   border-radius: 6px;
   background: color-mix(in srgb, var(--color-rasta-gold) 18%, transparent);
-  color: var(--color-rasta-gold);
+  /* gold toned toward the text colour, so it reads on light and dark */
+  color: color-mix(in srgb, var(--color-rasta-gold) 35%, var(--ap-ink));
   font-size: 0.68rem;
   font-style: normal;
   font-weight: 700;
@@ -1738,7 +1740,7 @@ select.apt-in {
   height: 40px;
   border: 1px dashed var(--ap-muted);
   border-radius: 8px;
-  color: var(--color-rasta-gold);
+  color: var(--ap-ink);
   font-size: 1.3rem;
 }
 /* empty cells show their outline, so it reads as a row to fill in */

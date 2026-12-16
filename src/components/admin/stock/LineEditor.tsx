@@ -5,6 +5,7 @@ import { formatPrice } from "@/lib/currency";
 import { GST_BRACKETS } from "@/lib/gst";
 import type { Candidate } from "@/lib/stock-in/match";
 import { paisa, priceOf, priceTyping } from "@/lib/stock-in/price";
+import { toast } from "@/components/admin/Toaster";
 import "./stockin.css";
 
 // unit_price is NaN until a price has been typed: "not entered" is not the same as 0
@@ -30,7 +31,12 @@ export function lineTotals(lines: Line[]) {
 export const lineName = (c: Candidate | undefined) => (c ? (c.option ? `${c.product}, ${c.option}` : c.product) : "Unknown option");
 
 // The lines of a bill: type to find an option (product, option or SKU), Enter
-// adds the top match, then set quantity and the buying price before GST.
+// adds the top match with quantity 1 and puts the cursor in its price; Enter
+// in the price goes back to the search for the next line. Remove takes a line
+// off at once, with Undo on the message.
+export const FIND_ID = "sti-find-q";
+const priceId = (variant_id: string) => `sti-price-${variant_id}`;
+const focusSoon = (id: string) => setTimeout(() => (document.getElementById(id) as HTMLInputElement | null)?.select?.(), 0);
 export default function LineEditor({
   catalogue,
   lines,
@@ -40,7 +46,7 @@ export default function LineEditor({
 }: {
   catalogue: Candidate[];
   lines: Line[];
-  onChange: (l: Line[]) => void;
+  onChange: (l: Line[] | ((prev: Line[]) => Line[])) => void;
   gstOf: (variant_id: string) => number;
   // a warning to show on a line, if any
   noteOf?: (variant_id: string) => string | null;
@@ -64,6 +70,14 @@ export default function LineEditor({
     if (at >= 0) onChange(lines.map((l, i) => (i === at ? { ...l, qty: l.qty + 1 } : l)));
     else onChange([...lines, { variant_id: c.variant_id, qty: 1, unit_price: NaN, gst_rate: gstOf(c.variant_id) }]);
     setQ("");
+    focusSoon(priceId(c.variant_id));
+  };
+  const remove = (i: number) => {
+    const gone = lines[i];
+    onChange(lines.filter((_, k) => k !== i));
+    toast(`Removed ${lineName(byId.get(gone.variant_id))}`, {
+      undo: () => onChange((ls) => (ls.some((l) => l.variant_id === gone.variant_id) ? ls : [...ls.slice(0, i), gone, ...ls.slice(i)])),
+    });
   };
   const patch = (i: number, p: Partial<Line>) => onChange(lines.map((l, k) => (k === i ? { ...l, ...p } : l)));
   const t = lineTotals(lines);
@@ -74,6 +88,7 @@ export default function LineEditor({
         <label className="adm-label">
           Add a product
           <input
+            id={FIND_ID}
             className="adm-input"
             value={q}
             placeholder="Type a product, option or SKU"
@@ -107,7 +122,7 @@ export default function LineEditor({
       ) : (
         <ul className="sti-rows">
           {lines.map((l, i) => (
-            <Row key={l.variant_id} line={l} pack={byId.get(l.variant_id)?.pack ?? 1} name={lineName(byId.get(l.variant_id))} note={noteOf?.(l.variant_id) ?? null} onPatch={(p) => patch(i, p)} onRemove={() => onChange(lines.filter((_, k) => k !== i))} />
+            <Row key={l.variant_id} line={l} pack={byId.get(l.variant_id)?.pack ?? 1} name={lineName(byId.get(l.variant_id))} note={noteOf?.(l.variant_id) ?? null} onPatch={(p) => patch(i, p)} onRemove={() => remove(i)} />
           ))}
         </ul>
       )}
@@ -160,11 +175,23 @@ function Row({ line, name, pack, note, onPatch, onRemove }: { line: Line; name: 
       <div className="sti-row-grid">
         <label className="adm-label">
           {pack > 1 ? "Boxes" : "Qty"}
-          <input className="adm-input" inputMode="numeric" value={line.qty ? String(line.qty) : ""} placeholder="0" onChange={(e) => onPatch({ qty: Number(e.target.value.replace(/\D/g, "")) })} />
+          <input
+            className="adm-input"
+            inputMode="numeric"
+            value={line.qty ? String(line.qty) : ""}
+            placeholder="0"
+            onChange={(e) => onPatch({ qty: Number(e.target.value.replace(/\D/g, "")) })}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter") return;
+              e.preventDefault();
+              focusSoon(priceId(line.variant_id));
+            }}
+          />
         </label>
         <label className="adm-label">
           {pack > 1 ? "Price per box before GST" : "Price before GST"}
           <input
+            id={priceId(line.variant_id)}
             className="adm-input"
             inputMode="decimal"
             value={price}
@@ -174,6 +201,12 @@ function Row({ line, name, pack, note, onPatch, onRemove }: { line: Line; name: 
               if (!priceTyping(v)) return;
               setPrice(v);
               onPatch({ unit_price: priceOf(v) });
+            }}
+            onKeyDown={(e) => {
+              // the next line, not the Post button
+              if (e.key !== "Enter") return;
+              e.preventDefault();
+              focusSoon(FIND_ID);
             }}
           />
         </label>

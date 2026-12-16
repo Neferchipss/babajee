@@ -3,12 +3,12 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { toast, toastError } from "@/components/admin/Toaster";
-import { useLeaveGuard } from "@/components/admin/kit";
+import { Failed, useLeaveGuard } from "@/components/admin/kit";
+import { plainError } from "@/lib/plain-error";
 import { adminApi } from "@/lib/admin-api";
 import type { AdminCategory } from "@/lib/admin-data";
 import { listCollections, type Collection } from "@/lib/collections";
 import { deleteRow, getLook, listRows, reorder, saveLook, saveRow, SECTION_KINDS, type HomeSection, type Look, type SectionKind } from "@/lib/content";
-import { errText } from "@/lib/orders-db";
 import "@/components/admin/storefront.css";
 import AroniumStorefront from "@/components/admin/shells/AroniumStorefront";
 import ColourEditor from "@/components/admin/colours/ColourEditor";
@@ -34,9 +34,9 @@ function StorefrontPageOriginal() {
         setLook(l);
         setLine({ announcement: l.announcement, announcement_link: l.announcement_link });
       },
-      (e) => setErr(errText(e)),
+      (e) => setErr(plainError(e, "Couldn't load the shop's look. Check the internet connection and try again.")),
     );
-    listRows("home_sections").then(setSections, (e) => setErr(errText(e)));
+    listRows("home_sections").then(setSections, (e) => setErr(plainError(e, "Couldn't load the homepage sections. Check the internet connection and try again.")));
     adminApi().listCategories().then(setCats, () => {});
     listCollections().then(setCols, () => {});
   }, []);
@@ -53,11 +53,15 @@ function StorefrontPageOriginal() {
       setLook((l) => (l ? { ...l, announcement: line.announcement, announcement_link: line.announcement_link } : l));
       toast(line.announcement.trim() ? "Announcement saved" : "Announcement taken down");
     } catch (x) {
-      toastError(errText(x));
+      toastError(x);
     }
   }
 
-  const reload = () => listRows("home_sections").then(setSections);
+  const reload = () =>
+    listRows("home_sections").then(
+      (l) => (setErr(""), setSections(l)),
+      (e) => setErr(plainError(e, "Couldn't load the homepage sections. Check the internet connection and try again.")),
+    );
   // the same rule as banners, menus and pages: a switch or picker saves at
   // once; typed words wait for Save (with Undo) so half a sentence never goes live
   const [drafts, setDrafts] = useState<Record<string, { title?: string; body?: string }>>({});
@@ -77,19 +81,22 @@ function StorefrontPageOriginal() {
       const was = Object.fromEntries(Object.keys(patch).map((k) => [k, s[k as keyof HomeSection]])) as Partial<HomeSection>;
       toast(said, undoable ? { undo: () => void update({ ...s, ...patch }, was, "Undone") } : {});
     } catch (e) {
-      toastError(errText(e));
+      toastError(e);
       void reload();
     }
   }
   async function move(i: number, d: number) {
     if (!sections) return;
+    const was = sections;
     const next = sections.slice();
     [next[i], next[i + d]] = [next[i + d], next[i]];
     setSections(next.map((s, k) => ({ ...s, position: k })));
     try {
       await reorder("home_sections", next.map((s) => s.id));
     } catch (e) {
-      toastError(errText(e));
+      // the order on screen goes back to what's saved
+      setSections(was);
+      toastError(e);
     }
   }
   async function add(kind: SectionKind) {
@@ -106,7 +113,7 @@ function StorefrontPageOriginal() {
       });
       await reload();
     } catch (e) {
-      toastError(errText(e));
+      toastError(e);
     }
   }
   // delete at once, with Undo in the notice (it puts the section back where it was)
@@ -120,7 +127,7 @@ function StorefrontPageOriginal() {
       void _id;
       toast(`${label} removed from the homepage`, { undo: () => void saveRow("home_sections", back).then(reload, toastError) });
     } catch (e) {
-      toastError(errText(e));
+      toastError(e);
     }
   }
   // leaving with typed words not yet saved asks first
@@ -156,7 +163,9 @@ function StorefrontPageOriginal() {
         <p className="adm-muted adm-small">
           Top to bottom, for every shop design except the painted walk-in. Banners come from <Link href="/admin/storefront/banners">Banners</Link>.
         </p>
-        {sections === null ? (
+        {sections === null && err ? (
+          <Failed error={err} onRetry={() => void reload()} />
+        ) : sections === null ? (
           <p className="adm-muted adm-small">Loading.</p>
         ) : (
           <ol>

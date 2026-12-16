@@ -58,7 +58,8 @@ type PostReceiptInput = {
   bill_date?: string;
   notes?: string;
   // unit_price null: no price given, only for "quick" (no bill) (0088)
-  lines: { variant_id: string; qty: number; unit_price: number | null; gst_rate: number }[];
+  // gst_rate null: the product's own slab (or the shop's)
+  lines: { variant_id: string; qty: number; unit_price: number | null; gst_rate: number | null }[];
 };
 
 function db() {

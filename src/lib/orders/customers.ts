@@ -61,6 +61,13 @@ export async function listCustomers(): Promise<Customer[]> {
   if (error) throw error;
   return ((data ?? []) as Customer[]).map((c) => ({ ...c, orders: toNumber(c.orders), spent: toNumber(c.spent) }));
 }
+// every customer's GSTIN and status (active, inactive, blocked), for the
+// customer grid's Tax number and Active columns; empty if it can't be read
+export async function customerFlags(): Promise<Map<string, { gstin: string; status: string }>> {
+  const { data, error } = await (await db()).from("profiles").select("id, gstin, status").limit(5000);
+  if (error) return new Map();
+  return new Map(((data ?? []) as { id: string; gstin: string | null; status: string | null }[]).map((r) => [r.id, { gstin: r.gstin ?? "", status: r.status ?? "active" }]));
+}
 // One customer's row (0080); before 0080 is applied, picked out of the full list.
 export async function getCustomer(id: string): Promise<Customer | null> {
   const { data, error } = await (await db()).rpc("admin_customer", { p_id: id });
@@ -203,7 +210,7 @@ export async function updateCustomer(id: string, patch: Partial<CustomerAccount>
 }
 // ---------------------------------------------------------------- contact and addresses (0090)
 // Before 0090 is applied these say so instead of a database error.
-export const NEEDS_0090 = "Editing phone, email and addresses needs database update 0090.";
+export const NEEDS_0090 = "Editing phone, email and addresses isn't switched on yet. Ask whoever looks after the website.";
 const or0090 = (e: { code?: string; message?: string }) =>
   e.code === "PGRST202" || e.code === "42883" || /Could not find the function/i.test(e.message ?? "") ? new Error(NEEDS_0090) : e;
 export async function updateCustomerContact(id: string, patch: { phone?: string; email?: string }) {
@@ -257,6 +264,15 @@ export async function uninvoicedPaidIn(from: string, to: string): Promise<string
   const { data, error } = await (await db()).from("orders").select("id").is("invoice_number", null).not("paid_total", "is", null).neq("status", "cancelled").eq("is_test", false).gte("created_at", a).lt("created_at", b).limit(1000);
   if (error) throw error;
   return (data ?? []).map((r) => String(r.id));
+}
+// the same, whatever date they were placed: [ids, first day, last day], so a
+// page can say how many are outside the dates it shows and jump to them
+export async function uninvoicedPaidEver(): Promise<{ ids: string[]; first: string | null; last: string | null }> {
+  const { data, error } = await (await db()).from("orders").select("id, created_at").is("invoice_number", null).not("paid_total", "is", null).neq("status", "cancelled").eq("is_test", false).order("created_at").limit(1000);
+  if (error) throw error;
+  const rows = (data ?? []) as { id: string; created_at: string }[];
+  const day = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  return { ids: rows.map((r) => String(r.id)), first: rows.length ? day(rows[0].created_at) : null, last: rows.length ? day(rows[rows.length - 1].created_at) : null };
 }
 export async function customerDetail(id: string) {
   const sb = (await db());

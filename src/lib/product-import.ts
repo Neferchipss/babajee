@@ -397,5 +397,15 @@ export function planSummary(p: ImportPlan): string {
   return bits.length ? bits.join(", ") : "Nothing to do";
 }
 
+// New products (and new options) with no stock count on the sheet start at 0,
+// so they show as sold out on the shop until stock is added: say so before
+// and after the import. "" when every new one has a count.
+export function noStockNote(p: ImportPlan): string {
+  const n = p.newProducts.filter((np) => np.options.some((o) => o.stock == null)).length + p.newOptions.filter((o) => o.stock == null).length;
+  if (!n) return "";
+  const what = `${n} new ${n === 1 ? "product or option has" : "products or options have"} no stock count`;
+  return `${what}${p.unmapped.includes("stock") ? " (the sheet has no Stock column)" : ""}: they show as sold out until you add stock.`;
+}
+
 // a sheet to start from, with every column the import reads
 export const TEMPLATE_HEADER = ["Product", "Category", "Option", "Selling price", "MRP", "Stock", "SKU", "Barcode", "Brand", "HSN", "GST %", "Buying price", "Weight (g)", "Search keywords", "Description"];

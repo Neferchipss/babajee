@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { listCollections } from "@/lib/collections";
-import { bestSellerSlugs, blocks, inline, listRows, liveBanners, type Banner, type HomeSection } from "@/lib/content";
+import { bestSellerSlugs, blocks, inline, shopRows, liveBanners, type Banner, type HomeSection } from "@/lib/content";
 import { formatPrice } from "@/lib/currency";
 import CategoryIcon from "@/components/CategoryIcon";
 import type { HomeProduct } from "@/lib/catalog-db";
@@ -46,7 +46,7 @@ export default function ShopHome({ design, products, categories }: { design: Exc
   const [cols, setCols] = useState<Map<string, { name: string; tagline: string; slugs: string[] }>>(new Map());
 
   useEffect(() => {
-    listRows("home_sections").then((s) => {
+    shopRows("home_sections").then((s) => {
       const shown = s.filter((x) => x.is_visible).sort((a, b) => a.position - b.position);
       if (shown.length) setSections(shown);
     });

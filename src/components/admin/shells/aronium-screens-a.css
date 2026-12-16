@@ -9,7 +9,8 @@
 .ara-dlg {
   display: grid;
   gap: 10px;
-  min-width: min(520px, 86vw);
+  /* the window is as wide as its content needs (below); the form fills it */
+  min-width: 0;
   color: #fff;
 }
 #site .adm-frame[data-adm-style="aronium"] .ara-dlg h2 {
@@ -66,6 +67,7 @@
 }
 .ara-btns {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 4px;
   margin-top: 8px;
@@ -75,6 +77,11 @@
   min-height: 48px;
 }
 #site .adm-frame[data-adm-style="aronium"] .adm-dialog:has(.ara-dlg) {
+  /* wide enough for the words and both buttons, never wider than the screen;
+     nothing scrolls sideways */
+  width: min(580px, calc(100vw - 32px));
+  overflow-x: hidden;
+  box-sizing: border-box;
   border: 0;
   border-radius: 0;
   background: #333;
@@ -260,6 +267,13 @@
   justify-content: flex-end;
   gap: 4px;
   padding: 10px 0 12px;
+}
+.ara-panel-why {
+  align-self: center;
+  margin-right: auto;
+  padding: 0 8px;
+  color: #c9c9c9;
+  font-size: 14px;
 }
 .ara-panel-btn {
   min-width: 150px;
@@ -724,6 +738,30 @@
 }
 .aro-table tr.is-sel .aro-last {
   color: #e8f6fd;
+}
+/* Orders: the row's own next step and Log, without selecting it first */
+.aro-acts {
+  white-space: nowrap;
+  text-align: right;
+}
+.aro-acts button {
+  min-height: 28px;
+  margin-left: 6px;
+  padding: 2px 10px;
+  border: 1px solid var(--ar-blue, #2c8fd6);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.aro-acts button.is-b {
+  background: var(--ar-blue, #2c8fd6);
+  color: #fff;
+}
+.aro-acts button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 /* Products: Babajee's Show box in the search row */
@@ -1267,4 +1305,60 @@
     padding: 6px 10px;
     font-size: 14px;
   }
+}
+/* Products grid: the price typed on the row, and the status switch */
+.arp-grid .arp-price {
+  justify-content: flex-end;
+}
+.arp-grid .arp-price .ape-inline {
+  text-align: right;
+}
+.arp-grid .arp-price .ape-inline:focus {
+  background: #1b1b1b;
+  border-color: var(--ar-blue);
+}
+.arp-grid .arp-price .ape-inline::placeholder {
+  color: var(--ar-link);
+}
+.arp-grid .arp-cell .art-switch {
+  margin: 0;
+  gap: 6px;
+  font-size: 13px;
+}
+#site .adm-frame .arp-grid .arp-cell .art-switch button {
+  width: 34px;
+  min-width: 34px;
+  height: 16px;
+  min-height: 0;
+  padding: 0;
+}
+#site .adm-frame .arp-grid .arp-cell .art-switch button i {
+  width: 10px;
+  height: 16px;
+}
+/* Product editor: the unsaved mark beside the title, naming two options, the stock dialog */
+.arpx-unsaved {
+  color: #f0b44c;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.arpx-naming {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid var(--ar-blue);
+}
+.arpx-naming .adm-input {
+  width: 180px;
+}
+.arpx-newgrp .adm-input {
+  width: 220px;
+}
+.arpx-row.is-full {
+  flex-basis: 100%;
+}
+.arpx-stockdlg > .arpx-row {
+  justify-content: space-between;
+  margin-bottom: 8px;
 }

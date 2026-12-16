@@ -89,6 +89,21 @@ export async function issueInvoices(ids: string[]) {
   if (error) throw error;
   return (data ?? []) as { order_id: string; invoice_number: string | null; invoice_date: string | null }[];
 }
+// the same, with what didn't get one named by its order number, for the
+// "Issue all" buttons to say exactly which orders to look at
+export async function issueInvoicesNamed(ids: string[]): Promise<{ issued: number; failed: string[] }> {
+  const got = await issueInvoices(ids);
+  const ok = new Set(got.filter((g) => g.invoice_number).map((g) => g.order_id));
+  const bad = ids.filter((id) => !ok.has(id));
+  let failed = bad.map((id) => id.slice(0, 8));
+  if (bad.length) {
+    try {
+      const os = await getOrders(bad);
+      failed = bad.map((id) => os.find((o) => o.id === id)?.order_number ?? id.slice(0, 8));
+    } catch {}
+  }
+  return { issued: ok.size, failed };
+}
 export async function getOrder(id: string): Promise<Order | null> {
   const { data, error } = await (await db()).from("orders").select(FULL).eq("id", id).maybeSingle();
   if (error) throw error;

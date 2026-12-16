@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { toast, toastError } from "@/components/admin/Toaster";
-import { Dialog, money, SortTh, useSort, when } from "@/components/admin/ui";
+import { askDiscard, Dialog, money, SortTh, useSort, when } from "@/components/admin/ui";
 import { useAuth } from "@/lib/auth";
 import { blankRule, describe, meetsAll, type Rule } from "@/lib/customer-groups";
 import { customersCsv, download } from "@/lib/orders-csv";
@@ -30,6 +30,8 @@ function CustomersPageOriginal() {
   // the group being built or edited, and the add-a-customer form
   const [building, setBuilding] = useState<{ id?: string; name: string; rules: Rule[] } | null>(null);
   const [adding, setAdding] = useState(false);
+  const [addDirty, setAddDirty] = useState(false);
+  const [groupDirty, setGroupDirty] = useState(false);
 
   useEffect(() => {
     Promise.all([listCustomers(), listSegments()])
@@ -228,7 +230,7 @@ function CustomersPageOriginal() {
         )}
       </div>
 
-      <Dialog wide open={building !== null} onClose={() => setBuilding(null)}>
+      <Dialog wide open={building !== null} dirty={groupDirty} onClose={() => (setBuilding(null), setGroupDirty(false))}>
         {building && (
           <GroupBuilder
             start={building}
@@ -236,19 +238,22 @@ function CustomersPageOriginal() {
             tags={[...new Set((rows ?? []).flatMap((c) => c.tags))].sort()}
             cities={[...new Set((rows ?? []).map((c) => c.city).filter(Boolean))].sort()}
             states={[...new Set((rows ?? []).map((c) => c.state).filter(Boolean))].sort()}
-            onCancel={() => setBuilding(null)}
+            onCancel={() => (setBuilding(null), setGroupDirty(false))}
+            onDirty={setGroupDirty}
             onSave={saveGroup}
             onDelete={building.id ? () => removeGroup(groups.find((g) => g.id === building.id)!) : undefined}
           />
         )}
       </Dialog>
 
-      <Dialog wide open={adding} onClose={() => setAdding(false)}>
+      <Dialog wide open={adding} dirty={addDirty} onClose={() => (setAdding(false), setAddDirty(false))}>
         {adding && (
           <AddCustomer
             rows={rows ?? []}
-            onCancel={() => setAdding(false)}
+            onDirty={setAddDirty}
+            onCancel={() => askDiscard(addDirty) && (setAdding(false), setAddDirty(false))}
             onAdded={(id, name) => {
+              setAddDirty(false);
               setAdding(false);
               toast(`${name} added`);
               router.push(`/admin/customers/view?id=${id}`);
@@ -261,9 +266,14 @@ function CustomersPageOriginal() {
 }
 
 // A customer typed in by the shop: someone who ordered by phone or WhatsApp.
-function AddCustomer({ rows, onCancel, onAdded }: { rows: Customer[]; onCancel: () => void; onAdded: (id: string, name: string) => void }) {
+function AddCustomer({ rows, onCancel, onAdded, onDirty }: { rows: Customer[]; onCancel: () => void; onAdded: (id: string, name: string) => void; onDirty: (dirty: boolean) => void }) {
   const [f, setF] = useState({ name: "", phone: "", email: "", line1: "", line2: "", city: "", state: "", pincode: "", tags: "", business: "", gstin: "" });
-  const [isBusiness, setIsBusiness] = useState(false);
+  // a GSTIN (or a business name) makes them a business customer: no tick needed
+  const isBusiness = !!(f.gstin.trim() || f.business.trim());
+  const typed = Object.values(f).some((x) => x.trim());
+  useEffect(() => {
+    onDirty(typed);
+  }, [typed, onDirty]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   // the customer who already has this phone number, to open instead
@@ -310,16 +320,11 @@ function AddCustomer({ rows, onCancel, onAdded }: { rows: Customer[]; onCancel: 
         {field("name", "Name", { placeholder: "Riya Sharma", wide: true })}
         {field("phone", "Phone", { placeholder: "+91 98765 43210", type: "tel", inputMode: "tel" })}
         {field("email", "Email (optional)", { placeholder: "riya@example.com", type: "email", inputMode: "email" })}
-        <label className="adm-label cus-wide" style={{ display: "flex", gap: 8, alignItems: "center" }}>
-          <input type="checkbox" checked={isBusiness} onChange={(e) => setIsBusiness(e.target.checked)} /> Buying as a business (GST invoice)
+        <label className="adm-label">
+          GSTIN (for a business: GST invoice)
+          <input className="adm-input" maxLength={15} aria-invalid={gstBad} value={f.gstin} placeholder="27ABCDE1234F1Z5" onChange={(e) => setF({ ...f, gstin: e.target.value.toUpperCase().replace(/\s/g, "") })} />
         </label>
-        {isBusiness && field("business", "Business name", { placeholder: "Sharma Traders" })}
-        {isBusiness && (
-          <label className="adm-label">
-            GSTIN
-            <input className="adm-input" maxLength={15} aria-invalid={gstBad} value={f.gstin} placeholder="27ABCDE1234F1Z5" onChange={(e) => setF({ ...f, gstin: e.target.value.toUpperCase().replace(/\s/g, "") })} />
-          </label>
-        )}
+        {field("business", "Business name (optional)", { placeholder: "Sharma Traders" })}
         {field("line1", "Street (optional)", { placeholder: "Flat, building, street", wide: true })}
         {field("line2", "Area", { placeholder: "Area or locality" })}
         {field("city", "City", { placeholder: "Pune" })}
@@ -340,7 +345,11 @@ function AddCustomer({ rows, onCancel, onAdded }: { rows: Customer[]; onCancel: 
         <button type="button" className="adm-btn" onClick={onCancel}>
           Cancel
         </button>
-        <button className="adm-btn pri" disabled={busy || !f.name.trim() || (!f.phone.trim() && !f.email.trim()) || gstBad || pinBad || !!same} title={same ? "This phone number is already a customer's" : undefined}>
+        <button
+          className="adm-btn pri"
+          disabled={busy || !f.name.trim() || (!f.phone.trim() && !f.email.trim()) || gstBad || pinBad || !!same}
+          title={same ? "This phone number is already a customer's" : !f.name.trim() ? "Type their name first" : !f.phone.trim() && !f.email.trim() ? "Type a phone number or an email" : gstBad ? "Fix the GSTIN first" : pinBad ? "Fix the pin code first" : undefined}
+        >
           {busy ? "Adding" : "Add customer"}
         </button>
       </div>

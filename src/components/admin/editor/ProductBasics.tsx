@@ -1,8 +1,9 @@
 "use client";
 
-import { type adminApi } from "@/lib/admin-api";
+import { isAdminDemo, type adminApi } from "@/lib/admin-api";
 import { type AdminProduct, type ProductStatus } from "@/lib/admin-data";
 import { photosFor } from "@/lib/product-photos";
+import { addStockHref } from "@/components/admin/stock/NewProductStockNote";
 
 export type Api = ReturnType<typeof adminApi>;
 // What a product still needs before it can sell: a photo, a price, to be shown.
@@ -50,9 +51,11 @@ export const warnText = (recommended: string[], where = "under Tax") =>
 
 // Several products to one status. Putting them on the shop follows the
 // publish rule: any without a name or price are skipped and named; the rest
-// go. Returns what to tell the person.
-export async function setStatusMany(api: Api, list: AdminProduct[], status: ProductStatus): Promise<{ done: number; message: string; skipped: string[] }> {
+// go. Returns what to tell the person, and the products it changed as they
+// were (for Undo: undoStatusMany puts each back).
+export async function setStatusMany(api: Api, list: AdminProduct[], status: ProductStatus): Promise<{ done: number; message: string; skipped: string[]; changed: AdminProduct[] }> {
   const skipped: string[] = [];
+  const changed: AdminProduct[] = [];
   let done = 0;
   let noHsn = 0;
   for (const p of list) {
@@ -64,14 +67,46 @@ export async function setStatusMany(api: Api, list: AdminProduct[], status: Prod
       }
       if (c.noHsn) noHsn++;
     }
-    if (p.status !== status) await api.setProductStatus(p, status);
+    if (p.status !== status) {
+      await api.setProductStatus(p, status);
+      changed.push(p);
+    }
     done++;
   }
   const parts = [`${done} product${done === 1 ? "" : "s"} ${STATUS_DONE[status]}.`];
   if (skipped.length) parts.push(`${skipped.length} skipped: no selling price yet (${skipped.slice(0, 3).join(", ")}${skipped.length > 3 ? "…" : ""}).`);
   if (noHsn) parts.push(`${noHsn} ha${noHsn === 1 ? "s" : "ve"} no HSN code yet; invoices need it.`);
-  return { done, message: parts.join(" "), skipped };
+  return { done, message: parts.join(" "), skipped, changed };
 }
+// Undo for setStatusMany: each changed product back to the status it had.
+export async function undoStatusMany(api: Api, changed: AdminProduct[]) {
+  for (const p of changed) await api.setProductStatus(p, p.status);
+  return `Undone: ${changed.length} product${changed.length === 1 ? "" : "s"} back as ${changed.length === 1 ? STATUS_WORD[changed[0].status].toLowerCase() : "they were"}.`;
+}
+// A new product's opening stock: the count it starts with, posted as a quick
+// stock in with no price (as Add stock without a bill). Empty or 0 adds none.
+export async function addOpeningStock(variantId: string | undefined, qty: number) {
+  if (!variantId || !(qty > 0)) return;
+  if (isAdminDemo()) throw new Error("the demo doesn't keep stock");
+  const m = await import("@/lib/stock-in/db");
+  await m.postReceipt({ kind: "quick", notes: "Opening stock, with the new product", lines: [{ variant_id: variantId, qty: Math.round(qty), unit_price: null, gst_rate: null }] });
+}
+// What a new product's message says about its stock: none counted in yet
+// shows as sold out.
+export const SOLD_OUT_UNTIL = "Shows as sold out until you add stock.";
+// An admin address that keeps this page's ?demo and ?look (trying the demo,
+// or a design without saving it, carries on across the link).
+export function keepQuery(href: string) {
+  if (typeof window === "undefined") return href;
+  const here = new URLSearchParams(window.location.search);
+  const [path, q = ""] = href.split("?");
+  const u = new URLSearchParams(q);
+  for (const k of ["demo", "look"]) if (here.has(k) && !u.has(k)) u.set(k, here.get(k) ?? "");
+  return u.size ? `${path}?${u}` : path;
+}
+// Stock, on the product with its add-stock form open (NewProductStockNote's link)
+export const stockHref = (id: string, variantId?: string) => keepQuery(addStockHref(id, variantId));
+
 export const needsWork = (p: AdminProduct) => Object.values(needsOf(p)).some(Boolean);
 // A product's main price: the one its options share (the most common; a price
 // over none). Options follow it unless one is given a price of its own.

@@ -1,9 +1,9 @@
 "use client";
 
+import { plainError } from "@/lib/plain-error";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { when } from "@/components/admin/ui";
-import { errText } from "@/lib/orders-db";
 import { AREA_NAME, AREAS, auditLog, fieldName, listAdmins, showValue, type Admin, type AuditEntry } from "@/lib/team";
 import AroniumActivity from "@/components/admin/shells/AroniumActivity";
 import { useAdminStyle } from "@/lib/admin-style";
@@ -34,7 +34,7 @@ function ActivityOriginal() {
           setRows((cur) => (before ? [...(cur ?? []), ...r] : r));
           setMore(r.length === PAGE);
         },
-        (e) => setErr(errText(e)),
+        (e) => setErr(plainError(e)),
       ),
     [tables, actor],
   );

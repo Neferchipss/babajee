@@ -6,7 +6,8 @@ import { toast, toastError } from "@/components/admin/Toaster";
 import { isAdminDemo, adminApi } from "@/lib/admin-api";
 import type { AdminCategory, AdminProduct } from "@/lib/admin-data";
 import { errText } from "@/lib/orders-db";
-import { FIELD_LABELS, planImport, planSummary, type ImportField, type ImportPlan } from "@/lib/product-import";
+import { FIELD_LABELS, noStockNote, planImport, planSummary, type ImportField, type ImportPlan } from "@/lib/product-import";
+import { keepQuery } from "@/components/admin/editor/ProductBasics";
 import { downloadTemplate, runImport, type ImportResult } from "@/lib/product-import-run";
 import { useAdminStyle } from "@/lib/admin-style";
 import AroniumImport from "@/components/admin/shells/AroniumImport";
@@ -59,11 +60,12 @@ function ImportOriginal() {
   async function apply() {
     if (!plan) return;
     const res = await runImport(api, plan, (done, of) => setGoing({ done, of }), { live });
+    const stockNote = noStockNote(plan);
     setGoing(null);
     setResult(res);
     setPlan(null);
     if (res.failed.length) toastError(`${res.failed.length} row${res.failed.length === 1 ? "" : "s"} didn't go in: see the list`);
-    else toast(`Import done: ${res.ok} change${res.ok === 1 ? "" : "s"}`);
+    else toast(`Import done: ${res.ok} change${res.ok === 1 ? "" : "s"}.${stockNote ? ` ${stockNote}` : ""}`, stockNote ? { tone: "info", link: { label: "Add stock", href: keepQuery("/admin/inventory/stock") } } : {});
     await load().catch(() => {});
   }
 
@@ -106,6 +108,11 @@ function ImportOriginal() {
               <p className="adm-small" style={{ margin: 0 }}>
                 {planSummary(plan)}
               </p>
+              {noStockNote(plan) && (
+                <p className="adm-small" style={{ margin: "4px 0 0" }}>
+                  {noStockNote(plan)}
+                </p>
+              )}
               <p className="adm-muted adm-small" style={{ margin: "4px 0 0" }}>
                 Columns found: {shownFields.map((f) => FIELD_LABELS[f]).join(", ") || "none"}
               </p>

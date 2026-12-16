@@ -75,6 +75,9 @@ export default function AroniumStock() {
   const [stopping, setStopping] = useState<Row | null>(null);
   const [pricing, setPricing] = useState<Row | null>(null);
   const [managing, setManaging] = useState<Row | null>(null);
+  // ?manage=<product>[&opt=<option>] (a product's page, a new product's
+  // message): its add-stock form opens straight away, as on Legacy
+  const [askedManage, setAskedManage] = useState(params.get("manage"));
   const [busyId, setBusyId] = useState("");
   const [company, setCompany] = useState<Company | null>(null);
 
@@ -161,7 +164,15 @@ export default function AroniumStock() {
   };
   const picked = shown.find((r) => r.v.id === sel) ?? null;
   // the open row, read again after every change so its count is fresh
-  const man = managing ? (all.find((r) => r.v.id === managing.v.id) ?? managing) : null;
+  const askedRow = askedManage ? (all.find((r) => r.p.id === askedManage && r.v.id === params.get("opt")) ?? all.find((r) => r.p.id === askedManage && (!r.v.track_stock || r.v.stock_qty <= 0)) ?? all.find((r) => r.p.id === askedManage) ?? null) : null;
+  const man = managing ? (all.find((r) => r.v.id === managing.v.id) ?? managing) : askedRow;
+  const closeManage = () => {
+    setManaging(null);
+    if (askedManage) {
+      setAskedManage(null);
+      router.replace(`/admin/inventory/stock?${focus ? `product=${focus}&` : ""}${demoQ}`, { scroll: false });
+    }
+  };
   const m = (n: number | null) => (n == null ? "" : money(Math.round(n * 100) / 100));
 
   const cols: ArCol<Row>[] = [
@@ -183,6 +194,17 @@ export default function AroniumStock() {
           Add or adjust
         </button>
       ),
+    },
+    {
+      k: "count",
+      label: "Counting",
+      // one click, as on Legacy: on at once (with Undo), off asks first
+      render: (r) => (
+        <span onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+          <ArSwitch on={r.v.track_stock} label={r.v.track_stock ? "Counted" : "Off"} disabled={busyId === r.v.id} onChange={() => (setSel(r.v.id), toggleCount(r))} title={r.v.track_stock ? `Stop counting ${name(r)}` : `Start counting ${name(r)}`} />
+        </span>
+      ),
+      sort: (r) => (r.v.track_stock ? 1 : 0),
     },
     { k: "code", label: "Code", render: (r) => r.v.sku ?? "", sort: (r) => r.v.sku ?? "" },
     { k: "name", label: "Name", render: name, sort: name },
@@ -269,7 +291,8 @@ export default function AroniumStock() {
   };
   const demoQ = isAdminDemo() ? "demo=1" : "";
   useArKeys({ refresh: () => void load(), edit: () => picked && setManaging(picked) });
-  const pickFirst = "Click a row first";
+  // one line on the bar for both row buttons
+  const rowFirst = "Counting and Buying price: click a row first (or use the Counting switch on the row).";
   const menu = (r: Row | null): ArMenuItem[] => [
     { label: "Add or adjust", key: "Enter", disabled: !r, onClick: () => r && setManaging(r) },
     { label: "Quick inventory", disabled: !r?.v.track_stock, onClick: () => r && setCounting(r) },
@@ -287,8 +310,8 @@ export default function AroniumStock() {
       <ArToolbar
         tools={[
           { icon: "import", label: "Stock in", href: `/admin/inventory/purchases?new=bill${demoQ ? `&${demoQ}` : ""}`, title: "Enter a new supplier bill" },
-          { icon: "paid", label: picked && !picked.v.track_stock ? "Start counting" : "Stop counting", disabled: !picked || !!busyId, onClick: () => toggleCount(picked), title: picked ? undefined : `Counting: ${pickFirst.toLowerCase()}` },
-          { icon: "tag", label: "Buying price", disabled: !picked, onClick: () => picked && setPricing(picked), title: picked ? "Set or correct the average buying price" : `Buying price: ${pickFirst.toLowerCase()}` },
+          { icon: "paid", label: !picked ? "Counting" : picked.v.track_stock ? "Stop counting" : "Start counting", disabled: !picked || !!busyId, reason: !picked ? rowFirst : "Wait a moment", onClick: () => toggleCount(picked) },
+          { icon: "tag", label: "Buying price", disabled: !picked, reason: rowFirst, onClick: () => picked && setPricing(picked), title: "Set or correct the average buying price" },
           { icon: "history", label: "Stock history", href: `/admin/inventory/history${demoQ ? `?${demoQ}` : ""}`, title: "Every stock change" },
           { icon: "print", label: "Print", disabled: !shown.length, onClick: printStock, title: "The list as shown, as an A4 sheet. For a PDF, pick “Save as PDF” as the printer." },
           { icon: "excel", label: "Excel", disabled: !shown.length, onClick: excel },
@@ -406,12 +429,12 @@ export default function AroniumStock() {
           )}
         </p>
       )}
-      <Dialog open={!!man} onClose={() => setManaging(null)} wide>
+      <Dialog open={!!man} onClose={closeManage} wide>
         {man && (
           <div className="inv-manage">
             <div className="prd-card-head">
               <h2>{name(man)}</h2>
-              <button type="button" className="adm-btn" onClick={() => setManaging(null)}>
+              <button type="button" className="adm-btn" onClick={closeManage}>
                 Done
               </button>
             </div>

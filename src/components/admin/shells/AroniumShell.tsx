@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import ProfileMenu from "@/components/ProfileMenu";
+import { adminHref, hereWithQuery } from "@/lib/admin-style";
 import { canOpen } from "@/lib/staff";
 import { AdminSearch } from "../AdminSearch";
 import LowStockWatch from "../LowStockWatch";
@@ -61,7 +62,7 @@ export default function AroniumShell({ children }: { children: React.ReactNode }
     const href = hrefOf(e);
     return (
       <li key={e.href}>
-        <Link href={href} className={on ? "is-on" : ""} aria-current={on ? "page" : undefined} title={fold ? e.label : undefined} onClick={tap(href)}>
+        <Link href={adminHref(href)} className={on ? "is-on" : ""} aria-current={on ? "page" : undefined} title={fold ? e.label : undefined} onClick={tap(href)}>
           <span className="ar-ico">
             <Glyph d={e.icon} />
           </span>
@@ -79,7 +80,7 @@ export default function AroniumShell({ children }: { children: React.ReactNode }
         <button type="button" className="ar-burger" aria-label="Menu" aria-expanded={open} onClick={() => setOpenAt(open ? null : path)}>
           {I("M3 5.5h14M3 10h14M3 14.5h14")}
         </button>
-        <Link href="/admin" className="ar-back" aria-label="Dashboard">
+        <Link href={adminHref("/admin")} className="ar-back" aria-label="Back to the dashboard" title="Back to the dashboard">
           {I("M16.5 10h-13M8.5 5 3.5 10l5 5")}
         </Link>
         <h1 className="ar-title">
@@ -90,7 +91,7 @@ export default function AroniumShell({ children }: { children: React.ReactNode }
         <div className="ar-search">
           <AdminSearch />
         </div>
-        <Link href={`/admin/help?from=${encodeURIComponent(path)}`} className="ar-help" aria-label="Documentation: how to use this admin" title="Documentation">
+        <Link href={adminHref(`/admin/help?from=${encodeURIComponent(hereWithQuery(path, params))}`)} className="ar-help" aria-label="Documentation: how to use this admin" title="Documentation">
           <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
             <circle cx="10" cy="10" r="7.5" />
             <path d="M7.8 7.8a2.3 2.3 0 1 1 3.2 2.1c-.6.3-1 .8-1 1.5v.6M10 14.4h.01" />
@@ -126,7 +127,7 @@ export default function AroniumShell({ children }: { children: React.ReactNode }
               const on = t === tab;
               const c = n(t as Page);
               return (
-                <Link key={t.href} href={t.href} role="tab" aria-selected={on} className={on ? "is-on" : ""} onClick={tap(t.href)}>
+                <Link key={t.href} href={adminHref(t.href)} role="tab" aria-selected={on} className={on ? "is-on" : ""} onClick={tap(t.href)}>
                   {t.label}
                   {c > 0 && <b className={t.warn ? "is-warn" : ""}>{c}</b>}
                 </Link>

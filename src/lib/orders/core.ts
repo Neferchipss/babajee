@@ -7,11 +7,36 @@ export async function db() {
   if (!sb) throw new Error("Not connected to the database.");
   return sb;
 }
-// Postgres errors raised by our functions carry a sentence meant for people;
-// anything else gets a plain fallback.
+// Postgres errors raised by our functions (code P0001) and errors the app
+// throws itself carry a sentence meant for people. Database and network
+// errors become shop words here; their raw text goes to the console only.
+const PLAIN: [RegExp, string][] = [
+  [/^23505$/, "That's already saved: it would make a duplicate."],
+  [/^23503$/, "That's still used somewhere else, so it can't be changed or removed."],
+  [/^23514$/, "One of the values isn't allowed. Check the numbers and try again."],
+  [/^23502$/, "Something needed is missing. Fill it in and try again."],
+  [/^(42501|PGRST301)$/, "You don't have permission to do that. Ask the shop owner."],
+  [/^PGRST116$/, "That wasn't found. It may have been removed: reload the page."],
+  [/^(PGRST202|42883|42P01|42703|PGRST204|PGRST200)$/, "This part of the admin isn't switched on yet. Ask whoever looks after the website."],
+  [/^22/, "One of the values isn't right. Check what you typed and try again."],
+];
 export function errText(e: unknown): string {
-  if (e && typeof e === "object" && "message" in e && typeof e.message === "string") return e.message;
-  return "Something went wrong. Try again.";
+  if (!e || typeof e !== "object" || !("message" in e) || typeof e.message !== "string") return "Something went wrong. Try again.";
+  const msg = e.message;
+  const code = "code" in e && typeof e.code === "string" ? e.code : "";
+  if (!code || code === "P0001") {
+    if (/failed to fetch|network|load failed/i.test(msg)) return "Couldn't reach the server. Check the internet and try again.";
+    if (/jwt expired|invalid jwt|not authenticated/i.test(msg)) return "You've been signed out. Sign in again, then try once more.";
+    if (/row-level security|permission denied/i.test(msg)) return "You don't have permission to do that. Ask the shop owner.";
+    return msg;
+  }
+  // our own functions raise sentences for people with codes like 22023 or
+  // 42501 ("Invoice BJ-12 is issued, so…"): keep those as they are
+  if (/^[A-Z"'₹].*[.!?)]$/.test(msg.trim()) && !/[{}<>_]|\b(violates|constraint|relation|column|syntax|function|schema|null value|duplicate key|operator|cast)\b/i.test(msg)) return msg;
+  console.warn("Database error", code, msg);
+  for (const [re, text] of PLAIN) if (re.test(code)) return text;
+  if (/row-level security|permission denied/i.test(msg)) return "You don't have permission to do that. Ask the shop owner.";
+  return "That couldn't be saved. Try again; if it keeps happening, tell whoever looks after the website.";
 }
 export type OrderItem = {
   id: string;

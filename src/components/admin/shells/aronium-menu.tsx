@@ -38,15 +38,19 @@ export const ARONIUM_MENU: ArEntry[] = [
   // Aronium's sales screen, as Babajee's counter till (0085)
   { label: "Till", href: "/admin/counter", icon: G.till },
   {
-    label: "Documents",
+    // Aronium calls them documents; the shop calls them orders: both words show
+    label: "Orders (Documents)",
     href: "/admin/orders",
     icon: G.documents,
     tabs: [
-      { label: "View documents", href: "/admin/orders" },
+      { label: "All orders", href: "/admin/orders" },
       { label: "Payment pending", href: "/admin/orders?tab=pending", count: "unpaid" },
       { label: "To pack", href: "/admin/orders?tab=paid", count: "to_pack" },
       { label: "Ready to dispatch", href: "/admin/orders?tab=packed", count: "to_ship" },
+      { label: "On the way", href: "/admin/orders?tab=shipped", count: "in_transit" },
       { label: "Customer requests", href: "/admin/orders?tab=requests", count: "requests", warn: true },
+      { label: "Delivery problems", href: "/admin/orders?tab=problems" },
+      { label: "Counter sales", href: "/admin/orders?tab=counter" },
       { label: "Purchases", href: "/admin/inventory/purchases" },
       { label: "Invoices", href: "/admin/finance/invoices" },
       { label: "New sale", href: "/admin/orders/new" },
@@ -76,6 +80,7 @@ export const ARONIUM_MENU: ArEntry[] = [
     icon: G.stock,
     tabs: [
       { label: "Stock", href: "/admin/inventory/stock" },
+      { label: "Low stock", href: "/admin/inventory/stock?show=low", count: "low_stock", warn: true },
       { label: "Stock history", href: "/admin/inventory/history" },
     ],
   },
@@ -165,7 +170,7 @@ export function locate(path: string, search: URLSearchParams) {
   const tabOn = (t: ArTab) => {
     if (bare(t.href) !== path) return false;
     const want = new URLSearchParams(t.href.split("?")[1] ?? "");
-    for (const k of ["tab", "view", "need", "t"]) if ((want.get(k) ?? "") !== (search.get(k) ?? "") && !(!want.get(k) && search.get(k) === "all")) return false;
+    for (const k of ["tab", "view", "need", "t", "show"]) if ((want.get(k) ?? "") !== (search.get(k) ?? "") && !(!want.get(k) && search.get(k) === "all")) return false;
     return true;
   };
   for (const e of all) {

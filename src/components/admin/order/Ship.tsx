@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { errText, setTracking, updateOrder, type Order } from "@/lib/orders-db";
-import { CourierInput, rememberCourier } from "./Steps";
+import { CourierInput, lastCourier, rememberCourier } from "./Steps";
 
 // Shipping from the order list, without leaving it: one courier for the
 // orders picked, a tracking number for each (optional). A blank tracking
@@ -38,7 +38,7 @@ export function bulkSummary(r: BulkResult, did: string): { text: string; bad: bo
 }
 
 export function ShipForm({ orders, onCancel, onDone }: { orders: Order[]; onCancel: () => void; onDone: (r: BulkResult) => void }) {
-  const [carrier, setCarrier] = useState("");
+  const [carrier, setCarrier] = useState(() => lastCourier());
   const [track, setTrack] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [warned, setWarned] = useState(false);
@@ -66,7 +66,7 @@ export function ShipForm({ orders, onCancel, onDone }: { orders: Order[]; onCanc
       {orders.map((o) => (
         <label key={o.id} className="adm-label">
           {one ? "Tracking number" : `Tracking number · ${o.order_number}, ${o.contact_name}`}
-          <input className="adm-input" value={track[o.id] ?? ""} maxLength={80} onChange={(e) => (setTrack({ ...track, [o.id]: e.target.value }), setWarned(false))} />
+          <input className="adm-input" value={track[o.id] ?? ""} maxLength={80} autoFocus={!!carrier && o === orders[0]} onChange={(e) => (setTrack({ ...track, [o.id]: e.target.value }), setWarned(false))} />
         </label>
       ))}
       {warned && blank.length > 0 && (
@@ -103,7 +103,8 @@ export function TrackingForm({ order: o, onCancel, onDone }: { order: Order; onC
       rememberCourier(carrier);
       onDone();
     } catch (x) {
-      setErr(/admin_set_tracking|PGRST202|schema cache/i.test(errText(x)) ? "This needs database update 0089. Until then: move the order back to Packed and ship it again." : errText(x));
+      const raw = x && typeof x === "object" && "message" in x ? String((x as { message: unknown }).message) : "";
+      setErr(/admin_set_tracking|PGRST202|schema cache/i.test(raw) ? "Editing tracking isn't switched on for this shop yet. For now: move the order back to Packed and ship it again with the right number." : errText(x));
       setBusy(false);
     }
   }

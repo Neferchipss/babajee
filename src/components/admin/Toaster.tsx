@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { plainError } from "@/lib/plain-error";
 
 // Small notices confirming what an admin action did ("Product added",
 // "BJ-1005 marked as shipped"). Call toast() from anywhere in the admin;
@@ -20,11 +21,10 @@ export function toast(text: string, opts: { tone?: Tone; link?: { label: string;
   window.dispatchEvent(new CustomEvent<Note>(EVENT, { detail: { id: next++, text, tone: opts.tone ?? "ok", link: opts.link, undo: opts.undo } }));
 }
 
-// a failure as a notice, with the database's own sentence when it has one
+// a failure as a notice, in shop words: a message written for people stays as
+// it is; the database's own wording becomes what happened and what to do next
 export function toastError(e: unknown) {
-  // a message as it stands, or an error's own message
-  const msg = typeof e === "string" && e ? e : e && typeof e === "object" && "message" in e && typeof e.message === "string" ? e.message : "That didn't go through. Try again.";
-  toast(msg, { tone: "bad" });
+  toast(plainError(e), { tone: "bad" });
 }
 
 export function Toaster() {

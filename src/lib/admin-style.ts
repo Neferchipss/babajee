@@ -42,6 +42,37 @@ function read(): AdminStyle {
     return "aronium";
   }
 }
+// ?demo (the sample data) and ?look (a design preview) ride along on every
+// admin link: the menus, the tabs and search all build their links here, so
+// a preview stays a preview and the demo stays the demo
+const CARRY = ["demo", "look"];
+export function adminHref(href: string): string {
+  if (typeof window === "undefined" || !href.startsWith("/")) return href;
+  const now = new URLSearchParams(window.location.search);
+  const carry = CARRY.filter((k) => now.has(k));
+  if (!carry.length) return href;
+  const [rest, hash] = href.split("#");
+  const [path, q] = rest.split("?");
+  const p = new URLSearchParams(q ?? "");
+  for (const k of carry) if (!p.has(k)) p.set(k, now.get(k) ?? "");
+  // ?demo has no value: keep it as ?demo=1 rather than ?demo=
+  const qs = p.toString().replace(/(^|&)demo=(&|$)/, "$1demo=1$2");
+  return `${path}?${qs}${hash !== undefined ? `#${hash}` : ""}`;
+}
+
+// the screen a page was opened from (?from=), only when it's one of the
+// admin's own addresses: never another site, never a script
+export function safeAdminFrom(raw: string | null | undefined): string {
+  const s = (raw ?? "").trim();
+  return /^\/admin(\/|\?|#|$)/.test(s) && !/[\\\s]/.test(s) && !s.startsWith("//") ? s : "";
+}
+
+// this screen's full address (path and filters), for "Back to the screen"
+export function hereWithQuery(path: string, params: URLSearchParams | { toString(): string }) {
+  const q = params.toString();
+  return q ? `${path}?${q}` : path;
+}
+
 function subscribe(cb: () => void) {
   window.addEventListener(EVENT, cb);
   window.addEventListener("storage", cb);

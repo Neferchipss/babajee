@@ -1,8 +1,8 @@
 "use client";
 
+import { plainError } from "@/lib/plain-error";
 import { useCallback, useEffect, useState } from "react";
 import { when } from "@/components/admin/ui";
-import { errText } from "@/lib/orders-db";
 import { AREA_NAME, AREAS, auditLog, fieldName, listAdmins, showValue, type Admin, type AuditEntry } from "@/lib/team";
 import { ArEmpty, ArGrid, ArIcon, ArScreen, ArSection, ArToolbar, menuOf, useArKeys, type ArCol } from "./aronium-kit";
 import { ArHelp } from "./aronium-help";
@@ -37,7 +37,7 @@ export default function AroniumActivity() {
           setMore(r.length === PAGE);
           setErr("");
         },
-        (e) => setErr(errText(e)),
+        (e) => setErr(plainError(e)),
       ),
     [tables, actor],
   );

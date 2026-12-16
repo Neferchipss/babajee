@@ -23,7 +23,8 @@ type Open = { id: string; mode: "add" | "correct" } | null;
 // Boxes (0061) aren't rows of their own: adding stock to a loose option lets
 // you pick pieces or one of its box sizes. focus: show just that option, with
 // its form open (a Stock row); a product with one option opens straight on
-// Add stock too.
+// Add stock too, and so does one with several when one of them has no stock
+// yet (a new product: its first stock is the opening count).
 export default function ProductStock({
   product,
   rules,
@@ -38,8 +39,13 @@ export default function ProductStock({
   start?: "add" | "correct";
 }) {
   const loose = product.variants.filter((v) => !v.unit_variant_id && (!focus || v.id === focus));
-  const [open, setOpen] = useState<Open>(() => (focus && loose.length ? { id: focus, mode: start ?? "add" } : loose.length === 1 ? { id: loose[0].id, mode: start ?? "add" } : null));
+  const [open, setOpen] = useState<Open>(() => {
+    const empty = loose.find((v) => !v.track_stock || v.stock_qty <= 0);
+    const first = focus && loose.length ? focus : loose.length === 1 ? loose[0].id : empty?.id;
+    return first ? { id: first, mode: start ?? "add" } : null;
+  });
   const [avg, setAvg] = useState<Map<string, number | null>>(new Map());
+  const [avgRead, setAvgRead] = useState(false);
   const ids = product.variants.map((v) => v.id).join(",");
   const counts = product.variants.map((v) => `${v.stock_qty}${v.track_stock ? "t" : "u"}`).join(",");
   const many = product.variants.filter((v) => !v.unit_variant_id).length > 1;
@@ -58,7 +64,7 @@ export default function ProductStock({
     let live = true;
     import("@/lib/orders-db")
       .then((m) => m.getPurchases(ids ? ids.split(",") : []))
-      .then((c) => live && setAvg(new Map([...c].map(([id, p]) => [id, p.purchase]))))
+      .then((c) => live && (setAvg(new Map([...c].map(([id, p]) => [id, p.purchase]))), setAvgRead(true)))
       .catch(() => {});
     return () => {
       live = false;
@@ -104,7 +110,7 @@ export default function ProductStock({
                   Stock adjustment
                 </button>
               </div>
-              {mode === "add" && <AddStock key={`add-${v.id}`} variant={v} boxes={boxes} average={a ?? null} defaultRate={product.gst_rate ?? rules.rate} onDone={done} />}
+              {mode === "add" && <AddStock key={`add-${v.id}`} variant={v} boxes={boxes} average={a ?? null} opening={avgRead && a == null && (!v.track_stock || v.stock_qty === 0)} defaultRate={product.gst_rate ?? rules.rate} onDone={done} />}
               {mode === "correct" && <CorrectCount key={`fix-${v.id}`} variant={v} boxSizes={[...new Set(boxes.map((b) => b.pack_of))].sort((a, b) => b - a)} onDone={done} />}
             </li>
           );
@@ -114,7 +120,9 @@ export default function ProductStock({
   );
 }
 
-function AddStock({ variant: v, boxes, average, defaultRate, onDone }: { variant: AdminVariant; boxes: AdminVariant[]; average: number | null; defaultRate: number; onDone: () => void }) {
+// opening: nothing ever came in for this option (no count, no buying price),
+// so what's typed is its opening stock: how many are on the shelf now
+function AddStock({ variant: v, boxes, average, opening, defaultRate, onDone }: { variant: AdminVariant; boxes: AdminVariant[]; average: number | null; opening?: boolean; defaultRate: number; onDone: () => void }) {
   // pieces (""), or one of the option's box sizes (the box's id)
   const [unit, setUnit] = useState("");
   const [qty, setQty] = useState("");
@@ -255,7 +263,7 @@ function AddStock({ variant: v, boxes, average, defaultRate, onDone }: { variant
       {/* 1. how many, and what they cost */}
       <div className="stk-row">
         <label className="ape-field stk-qty">
-          <span>{box ? "How many boxes" : "How many"}</span>
+          <span>{opening ? (box ? "Opening stock: boxes you have" : "Opening stock: how many you have") : box ? "How many boxes" : "How many"}</span>
           <input inputMode="numeric" value={qty} placeholder="0" autoFocus onChange={(e) => setQty(e.target.value.replace(/\D/g, ""))} />
         </label>
         <div className="ape-field stk-price">

@@ -190,6 +190,27 @@
   padding: 6px 8px;
   border-left: 1px solid #333;
 }
+.ars-filter-toggle {
+  display: none;
+}
+@media (max-width: 720px) {
+  .ars-filter h2 {
+    display: none;
+  }
+  .ars-filter-toggle {
+    display: block;
+    min-height: 44px;
+    border: 1px solid #595e57;
+    background: #252525;
+    color: #fff;
+    font: inherit;
+    text-align: left;
+    padding: 0 12px;
+  }
+  .ars-filter:not(.is-open) > :not(.ars-filter-toggle) {
+    display: none;
+  }
+}
 .ars-filter h2 {
   margin: 0;
   font-size: 26px;
@@ -953,4 +974,13 @@
 }
 .ars-low {
   color: #ffb74d;
+}
+/* Product groups: a new group typed at the foot of the tree */
+.arc-quickgroup {
+  padding: 6px 8px;
+}
+.arc-quickgroup .adm-input {
+  width: 100%;
+  min-height: 30px;
+  font-size: 13px;
 }

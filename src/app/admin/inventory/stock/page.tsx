@@ -170,9 +170,14 @@ function Stock() {
         title="Stock"
         help="Every option's count and buying price. Add stock (with a supplier bill or without), adjust a count, correct a buying price, or start and stop counting. This is the one place stock changes; bills are under Purchase bills."
         actions={
-          <Link className="adm-btn" href="/admin/inventory/purchases">
-            Purchase bills
-          </Link>
+          <>
+            <Link className="adm-btn pri" href={`/admin/inventory/purchases?new=bill${demoQ}`} title="Enter a new supplier bill">
+              Stock in
+            </Link>
+            <Link className="adm-btn" href={`/admin/inventory/purchases${demoQ ? "?demo=1" : ""}`}>
+              Purchase bills
+            </Link>
+          </>
         }
       />
       {err && <Failed error={err} onRetry={load} />}

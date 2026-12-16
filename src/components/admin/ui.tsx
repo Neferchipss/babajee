@@ -371,9 +371,30 @@ export function Funnel({ steps }: { steps: { name: string; value: number }[] }) 
 
 // ---------------------------------------------------------------- dialog
 
-// A native <dialog>, shown as a modal while `open`.
-export function Dialog({ open, onClose, children, wide = false }: { open: boolean; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
+// Closing something with unsaved typing asks first. Returns true when it may
+// close (nothing typed, or the person chose to discard).
+export const DISCARD_QUESTION = "Discard what you've typed? It hasn't been saved.";
+export function askDiscard(dirty: boolean | undefined) {
+  return !dirty || window.confirm(DISCARD_QUESTION);
+}
+
+// A native <dialog>, shown as a modal while `open`. With `dirty`, Escape asks
+// before closing (the dialog's own buttons decide for themselves).
+export function Dialog({ open, onClose, children, wide = false, dirty }: { open: boolean; onClose: () => void; children: React.ReactNode; wide?: boolean; dirty?: boolean }) {
   const id = useId();
+  const dirtyRef = useRef(dirty);
+  useEffect(() => {
+    dirtyRef.current = dirty;
+  }, [dirty]);
+  useEffect(() => {
+    const d = document.getElementById(id) as HTMLDialogElement | null;
+    if (!d) return;
+    const cancel = (e: Event) => {
+      if (!askDiscard(dirtyRef.current)) e.preventDefault();
+    };
+    d.addEventListener("cancel", cancel);
+    return () => d.removeEventListener("cancel", cancel);
+  }, [id]);
   useEffect(() => {
     const d = document.getElementById(id) as HTMLDialogElement | null;
     if (!d) return;

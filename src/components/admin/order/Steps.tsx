@@ -90,7 +90,8 @@ export function StepForm({
   // an invoiced order can't go back to unpaid: offered instead (a full refund)
   onRefund?: () => void;
 }) {
-  const [carrier, setCarrier] = useState("");
+  // the courier used last time is filled in: most shops use one
+  const [carrier, setCarrier] = useState(() => (to === "shipped" ? lastCourier() : ""));
   const [tracking, setTracking] = useState("");
   const [note, setNote] = useState("");
   const from = STEPS.indexOf(o.status);
@@ -153,7 +154,7 @@ export function StepForm({
           </label>
           <label className="adm-label">
             Tracking number
-            <input className="adm-input" value={tracking} onChange={(e) => (setTracking(e.target.value), setWarned(false))} />
+            <input className="adm-input" value={tracking} autoFocus={!!carrier} onChange={(e) => (setTracking(e.target.value), setWarned(false))} />
           </label>
           {warned && (
             <p className="ofm-diff owe" role="status" style={{ margin: 0 }}>
@@ -204,7 +205,7 @@ export function CourierInput({ value, onChange, id }: { value: string; onChange:
   const list = useCouriers();
   return (
     <>
-      <input className="adm-input" list={id} value={value} onChange={(e) => onChange(e.target.value)} placeholder={list.slice(0, 3).join(", ") + "…"} autoFocus />
+      <input className="adm-input" list={id} value={value} onChange={(e) => onChange(e.target.value)} placeholder={list.slice(0, 3).join(", ") + "…"} autoFocus={!value} />
       <datalist id={id}>
         {list.map((c) => (
           <option key={c} value={c} />
@@ -212,6 +213,14 @@ export function CourierInput({ value, onChange, id }: { value: string; onChange:
       </datalist>
     </>
   );
+}
+// the courier used last on this device ("" if none yet), filled in on Ship
+export function lastCourier(): string {
+  try {
+    return (JSON.parse(localStorage.getItem(COURIER_KEY) ?? "[]") as string[])[0] ?? "";
+  } catch {
+    return "";
+  }
 }
 export function rememberCourier(name: string) {
   const c = name.trim();

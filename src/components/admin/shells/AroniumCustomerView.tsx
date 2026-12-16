@@ -6,7 +6,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { AddressEditor, ContactEditor } from "@/components/admin/customer/contact";
 import { toast, toastError } from "@/components/admin/Toaster";
-import { money, when } from "@/components/admin/ui";
+import { askDiscard, money, when } from "@/components/admin/ui";
+import { useLeaveGuard } from "@/components/admin/kit";
 import { ageOf, dobLabel } from "@/lib/age";
 import { useAuth } from "@/lib/auth";
 import { deviceOf, loginEvents, type LoginEvent } from "@/lib/logins";
@@ -22,8 +23,9 @@ import "./aronium-screens-c.css";
 // the toolbar (Save, and Babajee's New order, Call, WhatsApp, Email), and the
 // editor's tabs. General is Aronium's form, labels on the left (name, buying
 // as, GSTIN as the tax number, status, tags, contact); Babajee's tabs follow:
-// Orders, Activity, Notes & support, Addresses, Sign-ins, Wishlist.
-type Tab = "general" | "orders" | "activity" | "notes" | "addresses" | "logins" | "saved";
+// Orders, Activity, Notes & support, Sign-ins, Wishlist. Addresses sit on
+// General with the contact, as in Legacy, so editing them is one tab.
+type Tab = "general" | "orders" | "activity" | "notes" | "logins" | "saved";
 const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 const STATUS: Record<string, string> = { pending: "Awaiting payment", paid: "Paid", packed: "Packed", shipped: "Shipped", delivered: "Delivered", cancelled: "Cancelled", refunded: "Refunded" };
 
@@ -69,16 +71,21 @@ export default function AroniumCustomerView() {
 
   const gstOk = !acct || acct.gstin === "" || GSTIN_RE.test(acct.gstin);
   const dirty = !!acct && JSON.stringify(acct) !== was;
+  // leaving with the account changed but not saved asks first
+  useLeaveGuard(dirty);
   async function saveAccount() {
     if (!acct || !gstOk) return;
     try {
       await updateCustomer(id, acct);
       setWas(JSON.stringify(acct));
       toast("Account saved");
+      // the name in the heading and the tab follows
+      await load();
     } catch (e) {
       toastError(errText(e));
     }
   }
+  const saveWhy = !gstOk ? "Fix the GSTIN first" : !dirty ? "Nothing changed yet" : undefined;
   useArKeys({ refresh: () => void load() });
 
   if (c === undefined) return <p className="arc-note arc-pane">{err || "Loading."}</p>;
@@ -102,7 +109,8 @@ export default function AroniumCustomerView() {
   const aov = live.length ? live.reduce((n, o) => n + o.total, 0) / live.length : 0;
   const digits = (c.phone ?? "").replace(/\D/g, "");
   const wa = digits.length === 10 ? `91${digits}` : digits.length === 12 && digits.startsWith("91") ? digits : "";
-  const set = (patch: Partial<CustomerAccount>) => acct && setAcct({ ...acct, ...patch });
+  // a GSTIN makes them a business customer (it goes on their orders' invoices)
+  const set = (patch: Partial<CustomerAccount>) => acct && setAcct({ ...acct, ...patch, ...(patch.gstin ? { customer_type: "business" as const } : {}) });
   const go = (href: string) => (href.startsWith("/") ? router.push(href) : window.open(href, href.startsWith("http") ? "_blank" : "_self"));
 
   const orderCols: ArCol<Order>[] = [
@@ -126,7 +134,6 @@ export default function AroniumCustomerView() {
     ["orders", `Orders (${orders.length})`],
     ["activity", "Activity"],
     ["notes", "Notes & support"],
-    ["addresses", `Addresses (${d?.addresses.length ?? 0})`],
     ["logins", "Sign-ins"],
     ["saved", `Wishlist (${saved.length})`],
   ];
@@ -142,7 +149,7 @@ export default function AroniumCustomerView() {
           <button type="button" role="tab" aria-selected>
             {c.full_name || c.email}
           </button>
-          <button type="button" aria-label="Close" onClick={() => router.push("/admin/customers")}>
+          <button type="button" aria-label="Close" onClick={() => askDiscard(dirty) && router.push("/admin/customers")}>
             ×
           </button>
         </span>
@@ -150,7 +157,7 @@ export default function AroniumCustomerView() {
       <ArToolbar
         tools={[
           { icon: "refresh", label: "Refresh", onClick: () => void load() },
-          { icon: "save", label: "Save", disabled: !dirty || !gstOk, onClick: saveAccount },
+          { icon: "save", label: "Save", disabled: !!saveWhy, onClick: saveAccount, title: saveWhy },
           { icon: "add", label: "New order", href: `/admin/orders/new?customer=${c.id}` },
           !!c.phone && { icon: "info", label: "Call", onClick: () => go(`tel:${c.phone.replace(/\s/g, "")}`) },
           !!wa && { icon: "open", label: "WhatsApp", onClick: () => go(`https://wa.me/${wa}`) },
@@ -238,18 +245,16 @@ export default function AroniumCustomerView() {
                   <option value="business">Business</option>
                 </select>
               </label>
-              {acct.customer_type === "business" && (
-                <>
-                  <label>
-                    <span>Business name</span>
-                    <input className="adm-input" value={acct.business_name} onChange={(e) => set({ business_name: e.target.value })} />
-                  </label>
-                  <label>
-                    <span>Tax number (GSTIN)</span>
-                    <input className="adm-input is-mid" value={acct.gstin} maxLength={15} aria-invalid={!gstOk} onChange={(e) => set({ gstin: e.target.value.toUpperCase().replace(/\s/g, "") })} />
-                  </label>
-                  {!gstOk && <small>A GSTIN is 15 characters, like 27ABCDE1234F1Z5.</small>}
-                </>
+              <label>
+                <span>Tax number (GSTIN)</span>
+                <input className="adm-input is-mid" value={acct.gstin} maxLength={15} aria-invalid={!gstOk} placeholder="For a GST invoice" onChange={(e) => set({ gstin: e.target.value.toUpperCase().replace(/\s/g, "") })} />
+              </label>
+              {!gstOk && <small>A GSTIN is 15 characters, like 27ABCDE1234F1Z5.</small>}
+              {(acct.customer_type === "business" || acct.gstin) && (
+                <label>
+                  <span>Business name</span>
+                  <input className="adm-input" value={acct.business_name} placeholder="Optional" onChange={(e) => set({ business_name: e.target.value })} />
+                </label>
               )}
               <label>
                 <span>Status</span>
@@ -269,9 +274,10 @@ export default function AroniumCustomerView() {
               <div className="arc-row">
                 <span />
                 <span>
-                  <button type="button" className="arc-btn is-pri" disabled={!dirty || !gstOk} onClick={saveAccount}>
+                  <button type="button" className="arc-btn is-pri" disabled={!!saveWhy} title={saveWhy} onClick={saveAccount}>
                     ✓ Save
                   </button>
+                  {dirty && <span className="arc-note"> Not saved yet</span>}
                 </span>
               </div>
             </div>
@@ -292,6 +298,8 @@ export default function AroniumCustomerView() {
           <p className="arc-note">For grouping customers: wholesale, regular, café owner. Only staff see them.</p>
           <ArSection title="Contact" />
           <ContactEditor key={c.phone + c.email} c={c} aronium onSaved={load} />
+          <ArSection title="Addresses" n={d?.addresses.length ?? 0} />
+          <AddressEditor c={c} addresses={d?.addresses ?? []} aronium onChanged={load} />
         </div>
       )}
 
@@ -327,11 +335,6 @@ export default function AroniumCustomerView() {
           <ArSupport customerId={c.id} email={c.email} userId={user?.id} notes={d?.notes ?? []} orders={orders} onChange={load} />
         </div>
       )}
-      {tab === "addresses" && (
-        <div className="arc-pane">
-          <AddressEditor c={c} addresses={d?.addresses ?? []} aronium onChanged={load} />
-        </div>
-      )}
       {tab === "logins" && (
         <>
           {!logins ? (
@@ -352,8 +355,8 @@ export default function AroniumCustomerView() {
 
       <ArHelp open={help} onClose={() => setHelp(false)} title="Customer">
         <p>One customer: what they have spent, their orders, and everything the shop knows about them.</p>
-        <p>General holds their account (names, individual or business with its GSTIN, and status), their tags, and their phone and email (Save contact). Change the account and press Save. Addresses: add, edit or remove; a city or pin code alone is kept. Blocked customers can&apos;t order for themselves; the shop still can, from New order.</p>
-        <p>The other tabs: their orders (double-click to open one), activity on the shop, staff notes and support, saved addresses with a map, their latest sign-ins, and their wishlist.</p>
+        <p>General holds their account (names, GSTIN for a business, and status), their tags, their phone and email (Save contact), and their addresses: add, edit or remove; a city or pin code alone is kept. Change the account and press Save. Blocked customers can&apos;t order for themselves; the shop still can, from New order.</p>
+        <p>The other tabs: their orders (double-click to open one), activity on the shop, staff notes and support, their latest sign-ins, and their wishlist.</p>
       </ArHelp>
       {dirty && (
         <div className="arc-pane">
@@ -369,6 +372,8 @@ export default function AroniumCustomerView() {
 function ArTags({ tags, onChange }: { tags: string[]; onChange: (tags: string[]) => void }) {
   const [list, setList] = useState(tags);
   const [draft, setDraft] = useState("");
+  // Backspace in the empty box marks the last tag; a second Backspace removes it
+  const [armed, setArmed] = useState(false);
   const commit = (next: string[]) => {
     setList(next);
     onChange(next);
@@ -388,25 +393,28 @@ function ArTags({ tags, onChange }: { tags: string[]; onChange: (tags: string[])
           className="adm-input"
           aria-label="Add a tag"
           value={draft}
-          placeholder={list.length ? "Add another" : "wholesale, regular…"}
-          onChange={(e) => (e.target.value.includes(",") ? add(e.target.value) : setDraft(e.target.value))}
+          placeholder={armed ? `Backspace again removes ${list[list.length - 1]}` : list.length ? "Add another" : "wholesale, regular…"}
+          onChange={(e) => (setArmed(false), e.target.value.includes(",") ? add(e.target.value) : setDraft(e.target.value))}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               e.preventDefault();
               add(draft);
             } else if (e.key === "Backspace" && !draft && list.length) {
-              commit(list.slice(0, -1));
-            }
+              if (armed) {
+                setArmed(false);
+                commit(list.slice(0, -1));
+              } else setArmed(true);
+            } else setArmed(false);
           }}
-          onBlur={() => draft.trim() && add(draft)}
+          onBlur={() => (setArmed(false), draft.trim() && add(draft))}
         />
-        <button type="button" className="arc-btn" disabled={!draft.trim()} onClick={() => add(draft)}>
+        <button type="button" className="arc-btn" disabled={!draft.trim()} title={draft.trim() ? undefined : "Type a tag first"} onClick={() => add(draft)}>
           + Add tag
         </button>
       </div>
       <div className="arc-tags">
-        {list.map((t) => (
-          <span key={t} className="arc-tag">
+        {list.map((t, i) => (
+          <span key={t} className="arc-tag" style={armed && i === list.length - 1 ? { outline: "2px solid var(--adm-bad, #b42318)" } : undefined}>
             {t}
             <button type="button" aria-label={`Remove tag ${t}`} onClick={() => commit(list.filter((x) => x !== t))}>
               ×

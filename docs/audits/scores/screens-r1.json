@@ -1,0 +1,182 @@
+[
+ {
+  "look": "current",
+  "screen": "/admin",
+  "contrast": true,
+  "targets": false,
+  "disabled": true,
+  "phoneFit": true,
+  "phoneText": true,
+  "detail": {
+   "lowContrast": "0/122",
+   "smallTargets": "65/80",
+   "silentDisabled": 0,
+   "smallInputs": 0
+  }
+ },
+ {
+  "look": "current",
+  "screen": "/admin/inventory/stock",
+  "contrast": true,
+  "targets": false,
+  "disabled": true,
+  "phoneFit": true,
+  "phoneText": true,
+  "detail": {
+   "lowContrast": "0/3915",
+   "smallTargets": "2111/2151",
+   "silentDisabled": 0,
+   "smallInputs": 0
+  }
+ },
+ {
+  "look": "current",
+  "screen": "/admin/products/new",
+  "contrast": true,
+  "targets": false,
+  "disabled": true,
+  "phoneFit": true,
+  "phoneText": true,
+  "detail": {
+   "lowContrast": "0/82",
+   "smallTargets": "67/72",
+   "silentDisabled": 0,
+   "smallInputs": 0
+  }
+ },
+ {
+  "look": "current",
+  "screen": "/admin/products",
+  "contrast": false,
+  "targets": true,
+  "disabled": true,
+  "phoneFit": true,
+  "phoneText": true,
+  "detail": {
+   "lowContrast": "926/2451",
+   "smallTargets": "545/3246",
+   "silentDisabled": 0,
+   "smallInputs": 0
+  }
+ },
+ {
+  "look": "current",
+  "screen": "/admin/orders",
+  "contrast": true,
+  "targets": false,
+  "disabled": true,
+  "phoneFit": true,
+  "phoneText": true,
+  "detail": {
+   "lowContrast": "0/4467",
+   "smallTargets": "1166/1172",
+   "silentDisabled": 0,
+   "smallInputs": 0
+  }
+ },
+ {
+  "look": "current",
+  "screen": "/admin/customers",
+  "contrast": true,
+  "targets": false,
+  "disabled": true,
+  "phoneFit": true,
+  "phoneText": true,
+  "detail": {
+   "lowContrast": "0/4106",
+   "smallTargets": "485/488",
+   "silentDisabled": 0,
+   "smallInputs": 0
+  }
+ },
+ {
+  "look": "aronium",
+  "screen": "/admin",
+  "contrast": true,
+  "targets": false,
+  "disabled": true,
+  "phoneFit": true,
+  "phoneText": true,
+  "detail": {
+   "lowContrast": "0/63",
+   "smallTargets": "10/36",
+   "silentDisabled": 0,
+   "smallInputs": 0
+  }
+ },
+ {
+  "look": "aronium",
+  "screen": "/admin/inventory/stock",
+  "contrast": true,
+  "targets": false,
+  "disabled": true,
+  "phoneFit": true,
+  "phoneText": true,
+  "detail": {
+   "lowContrast": "2/3391",
+   "smallTargets": "570/599",
+   "silentDisabled": 0,
+   "smallInputs": 0
+  }
+ },
+ {
+  "look": "aronium",
+  "screen": "/admin/products/new",
+  "contrast": true,
+  "targets": false,
+  "disabled": true,
+  "phoneFit": true,
+  "phoneText": true,
+  "detail": {
+   "lowContrast": "0/2381",
+   "smallTargets": "504/540",
+   "silentDisabled": 0,
+   "smallInputs": 0
+  }
+ },
+ {
+  "look": "aronium",
+  "screen": "/admin/products",
+  "contrast": true,
+  "targets": false,
+  "disabled": true,
+  "phoneFit": true,
+  "phoneText": true,
+  "detail": {
+   "lowContrast": "0/2357",
+   "smallTargets": "488/520",
+   "silentDisabled": 0,
+   "smallInputs": 0
+  }
+ },
+ {
+  "look": "aronium",
+  "screen": "/admin/orders",
+  "contrast": true,
+  "targets": false,
+  "disabled": false,
+  "phoneFit": true,
+  "phoneText": true,
+  "detail": {
+   "lowContrast": "1/4975",
+   "smallTargets": "576/606",
+   "silentDisabled": 2,
+   "smallInputs": 0
+  }
+ },
+ {
+  "look": "aronium",
+  "screen": "/admin/customers",
+  "contrast": true,
+  "targets": false,
+  "disabled": false,
+  "phoneFit": true,
+  "phoneText": true,
+  "detail": {
+   "lowContrast": "1/4508",
+   "smallTargets": "23/53",
+   "silentDisabled": 4,
+   "smallInputs": 0
+  }
+ }
+]

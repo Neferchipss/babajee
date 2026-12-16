@@ -69,10 +69,14 @@ function areaOf(path: string): Area {
 }
 export const canOpen = (role: StaffRole | null, path: string) => can(role, areaOf(path));
 
-type Me = { role: StaffRole | null; active: boolean };
+// failed: the check itself didn't go through (offline, a server error). That
+// is never read as Owner: the admin says "Couldn't check your access. Retry".
+type Me = { role: StaffRole | null; active: boolean; failed?: boolean };
+const FAILED: Me = { role: null, active: false, failed: true };
+// a database without 0072 has no my_staff: every admin is an owner, as before
+const noStaffTable = (e: { code?: string; message?: string }) => e.code === "PGRST202" || e.code === "42883" || /could not find the function/i.test(e.message ?? "");
 
-// the signed-in person's role; a database without 0072
-// treats every admin as an owner, as before
+// the signed-in person's role
 export function useStaff(): { me: Me | null; reload: () => void } {
   const { status, profile, user } = useAuth();
   const [got, setGot] = useState<{ key: string; me: Me } | null>(null);
@@ -85,14 +89,17 @@ export function useStaff(): { me: Me | null; reload: () => void } {
     if (!staff) return;
     let live = true;
     const sb = getSupabase();
-    if (!sb) return;
-    void sb.rpc("my_staff").then(({ data, error }) => {
-      if (!live) return;
-      const me: Me = error
-        ? { role: "owner", active: true }
-        : ((data as Me | null) ?? { role: null, active: false });
-      setGot({ key, me });
-    });
+    const done = (me: Me) => {
+      if (live) setGot({ key, me });
+    };
+    if (!sb) {
+      queueMicrotask(() => done(FAILED));
+      return;
+    }
+    Promise.resolve(sb.rpc("my_staff")).then(
+      ({ data, error }) => done(error ? (noStaffTable(error) ? { role: "owner", active: true } : FAILED) : ((data as Me | null) ?? { role: null, active: false })),
+      () => done(FAILED),
+    );
     return () => {
       live = false;
     };

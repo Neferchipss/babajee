@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect } from "react";
-import { Dialog } from "@/components/admin/ui";
+import { Dialog, askDiscard } from "@/components/admin/ui";
+import { useLeaveGuard } from "@/components/admin/kit";
 import "./aronium-screens-a.css";
 
 // Aronium's Help button opens its manual; here it opens a short note on what
@@ -70,6 +71,7 @@ export function ArPanel({
   tab,
   onTab,
   banner,
+  dirty,
   children,
 }: {
   open: boolean;
@@ -88,14 +90,23 @@ export function ArPanel({
   onTab?: (t: string) => void;
   // a note across the top of the body (ArInfo), e.g. why it can't be saved
   banner?: React.ReactNode;
+  // unsaved typing: closing (×, Cancel, Escape) asks first, and so does
+  // leaving the page
+  dirty?: boolean;
   children: React.ReactNode;
 }) {
+  useLeaveGuard(open && !!dirty);
+  const close = () => {
+    if (askDiscard(dirty)) onClose();
+  };
   useEffect(() => {
     if (!open) return;
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && askDiscard(dirty)) onClose();
+    };
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
-  }, [open, onClose]);
+  }, [open, onClose, dirty]);
   if (!open) return null;
   return (
     <form
@@ -109,7 +120,7 @@ export function ArPanel({
     >
       <header>
         <h2>{title}</h2>
-        <button type="button" className="ara-panel-x" aria-label="Close" onClick={onClose}>
+        <button type="button" className="ara-panel-x" aria-label="Close" onClick={close}>
           <svg viewBox="0 0 20 20" width="26" height="26" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M3 10h14M11 4l6 6-6 6" />
           </svg>
@@ -129,12 +140,14 @@ export function ArPanel({
         {children}
       </div>
       <footer>
+        {/* why Save can't be used yet, in words beside it (not only a tooltip) */}
+        {onSave && !canSave && saveReason && <small className="ara-panel-why">{saveReason}</small>}
         {onSave && (
           <button className="ara-panel-btn" disabled={!canSave} title={!canSave ? (saveReason ?? "Nothing to save yet") : undefined}>
             <span aria-hidden="true">✓</span> {saveLabel}
           </button>
         )}
-        <button type="button" className={`ara-panel-btn ${cancelDanger ? "is-danger" : ""}`} onClick={onClose}>
+        <button type="button" className={`ara-panel-btn ${cancelDanger ? "is-danger" : ""}`} onClick={close}>
           <span aria-hidden="true">✕</span> Cancel
         </button>
       </footer>

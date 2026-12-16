@@ -19,7 +19,9 @@ export const ON_ACCOUNT = "On account";
 // ------------------------------------------------------------ Refund
 // The money: the share of what was paid that the returned pieces make up
 // (so GST-exclusive sales give back their GST too), never more than is left.
-export function RefundPanel({ start, methods, cash, onClose, onDone }: { start: string | null; methods: string[]; cash: string; onClose: () => void; onDone: (refundId: string) => void }) {
+// onDone gets the refund and the sale, so the till can go straight on to an
+// exchange: a new ticket for the same customer, showing what's already been given back
+export function RefundPanel({ start, methods, cash, onClose, onDone }: { start: string | null; methods: string[]; cash: string; onClose: () => void; onDone: (refundId: string, sale: RefundableSale, amount: number) => void }) {
   const [q, setQ] = useState("");
   const [sale, setSale] = useState<RefundableSale | null>(null);
   const [looking, setLooking] = useState(!!start);
@@ -78,8 +80,7 @@ export function RefundPanel({ start, methods, cash, onClose, onDone }: { start: 
         restock: restock && anyLines,
         reason: reason.trim(),
       });
-      toast(`Refunded ₹${money(amount)} on ${sale.order_number}`);
-      onDone(id);
+      onDone(id, sale, round2(amount));
     } catch (e) {
       toastError(e);
     }

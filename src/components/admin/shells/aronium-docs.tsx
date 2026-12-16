@@ -249,7 +249,12 @@ export function DocFooter({ del, pdf, preview, print, save, saveMenu, children }
 export type PickRow = { key: string; group: string; name: string; label: string; code?: string | null; barcode?: string | null; note?: string };
 type Mode = "name" | "barcode" | "code";
 
-export function ProductTree({ rows, onPick, onRefresh, loading }: { rows: PickRow[] | null; onPick: (key: string) => void; onRefresh?: () => void; loading?: boolean }) {
+// Search first: the box has the focus when the picker opens and Enter adds the
+// top match. A group holding a single row (a product with one option) is
+// shown as that row, not a folder to open. One click adds one; a double
+// click doesn't add it again.
+export const PICK_SEARCH_ID = "arx-pick-q";
+export function ProductTree({ rows, onPick, onRefresh, loading, autoFocus = true }: { rows: PickRow[] | null; onPick: (key: string) => void; onRefresh?: () => void; loading?: boolean; autoFocus?: boolean }) {
   const [mode, setMode] = useState<Mode>("name");
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -272,7 +277,7 @@ export function ProductTree({ rows, onPick, onRefresh, loading }: { rows: PickRo
   };
   const row = (r: PickRow) => (
     <li key={r.key}>
-      <button type="button" className="arx-leaf" onDoubleClick={() => pick(r)} onClick={() => pick(r)} title={`Add ${r.name}${r.label ? `, ${r.label}` : ""}`}>
+      <button type="button" className="arx-leaf" onClick={(e) => e.detail <= 1 && pick(r)} title={`Add ${r.name}${r.label ? `, ${r.label}` : ""}`}>
         <span>
           {r.name}
           {r.label && <small> · {r.label}</small>}
@@ -299,13 +304,17 @@ export function ProductTree({ rows, onPick, onRefresh, loading }: { rows: PickRo
         <label>
           <ArIcon name="search" size={15} />
           <input
+            id={PICK_SEARCH_ID}
+            autoFocus={autoFocus}
+            autoComplete="off"
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder={mode === "barcode" ? "Barcode" : mode === "code" ? "Product code" : "Product name"}
             aria-label="Find a product"
             onKeyDown={(e) => {
-              if (e.key === "Enter" && found?.[0]) {
-                e.preventDefault();
+              if (e.key !== "Enter") return;
+              e.preventDefault();
+              if (found?.[0]) {
                 pick(found[0]);
                 setQ("");
               }
@@ -329,7 +338,10 @@ export function ProductTree({ rows, onPick, onRefresh, loading }: { rows: PickRo
               Products
             </span>
             <ul>
-              {groups.map(([g, rs]) => (
+              {groups.map(([g, rs]) =>
+                rs.length === 1 && rs[0].name === g ? (
+                  row(rs[0])
+                ) : (
                 <li key={g}>
                   <button type="button" className="arx-node" aria-expanded={open.has(g)} onClick={() => toggle(g)}>
                     <i aria-hidden="true">{open.has(g) ? "▾" : "▸"}</i>
@@ -339,7 +351,8 @@ export function ProductTree({ rows, onPick, onRefresh, loading }: { rows: PickRo
                   </button>
                   {open.has(g) && <ul>{rs.map(row)}</ul>}
                 </li>
-              ))}
+                ),
+              )}
             </ul>
           </>
         )}
@@ -351,10 +364,13 @@ export function ProductTree({ rows, onPick, onRefresh, loading }: { rows: PickRo
 
 // a modal band across the middle of the dimmed screen (Aronium's "Select
 // document type" and its confirmations): title, body, ✓ OK / ✕ Cancel
-export function Band({ open, title, children, ok = "OK", okDanger, canOk = true, busy, onOk, onCancel }: { open: boolean; title: string; children: React.ReactNode; ok?: string; okDanger?: boolean; canOk?: boolean; busy?: boolean; onOk?: () => void; onCancel: () => void }) {
+// dirty: something is typed in it, so a click outside does nothing and
+// Escape / Cancel ask before throwing it away
+export function Band({ open, title, children, ok = "OK", okDanger, canOk = true, busy, onOk, onCancel, dirty }: { open: boolean; title: string; children: React.ReactNode; ok?: string; okDanger?: boolean; canOk?: boolean; busy?: boolean; onOk?: () => void; onCancel: () => void; dirty?: boolean }) {
   if (!open) return null;
+  const cancel = () => !busy && (!dirty || window.confirm("Discard what you've typed? It hasn't been saved.")) && onCancel();
   return (
-    <div className="arx-scrim" onMouseDown={(e) => e.target === e.currentTarget && !busy && onCancel()}>
+    <div className="arx-scrim" onMouseDown={(e) => e.target === e.currentTarget && !busy && !dirty && onCancel()}>
       <form
         className="arx-band"
         role="dialog"
@@ -363,7 +379,7 @@ export function Band({ open, title, children, ok = "OK", okDanger, canOk = true,
           e.preventDefault();
           if (canOk && !busy) onOk?.();
         }}
-        onKeyDown={(e) => e.key === "Escape" && !busy && onCancel()}
+        onKeyDown={(e) => e.key === "Escape" && cancel()}
       >
         <h2>{title}</h2>
         <div className="arx-band-body">{children}</div>
@@ -376,7 +392,7 @@ export function Band({ open, title, children, ok = "OK", okDanger, canOk = true,
               {busy ? "Working" : ok}
             </button>
           )}
-          <button type="button" className="arx-fb" disabled={busy} onClick={onCancel}>
+          <button type="button" className="arx-fb" disabled={busy} onClick={cancel}>
             <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
               <path d="M4.5 4.5l11 11M15.5 4.5l-11 11" />
             </svg>

@@ -3,8 +3,10 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { toast, toastError } from "@/components/admin/Toaster";
-import { listCategories, listProducts, updateProduct, type AdminCategory, type AdminProduct } from "@/lib/admin-data";
-import { getSupabase } from "@/lib/supabase";
+import type { AdminCategory, AdminProduct } from "@/lib/admin-data";
+import { adminApi } from "@/lib/admin-api";
+import { applyTax, overwrites, taxChanges, taxSaid, undoTax, type TaxPatch } from "@/lib/gst-bulk";
+import { Confirm } from "@/components/admin/kit";
 import { GST_BRACKETS } from "@/lib/gst";
 import { errText, getSettings } from "@/lib/orders-db";
 import AroniumGstHsn from "@/components/admin/shells/AroniumGstHsn";
@@ -35,7 +37,7 @@ function TaxOriginal() {
   const [touched, setTouched] = useState<Set<string>>(new Set());
 
   const load = () =>
-    Promise.all([listCategories(), listProducts(), getSettings()]).then(
+    Promise.all([adminApi().listCategories(), adminApi().listProducts(), getSettings().catch(() => ({ gst_rate: 18 }))]).then(
       ([c, p, s]) => {
         setCats(c);
         setProducts(p.filter((x) => x.status !== "archived"));
@@ -51,7 +53,7 @@ function TaxOriginal() {
   const missing = (p: AdminProduct) => !p.hsn;
   const shown = useMemo(() => {
     const words = q.trim().toLowerCase();
-    return (products ?? []).filter((p) => (only === "all" || missing(p) || touched.has(p.id)) && (!words || p.name.toLowerCase().includes(words) || p.hsn.includes(words)));
+    return (products ?? []).filter((p) => (only === "all" || !!words || missing(p) || touched.has(p.id)) && (!words || p.name.toLowerCase().includes(words) || p.hsn.includes(words)));
   }, [products, only, q, touched]);
 
   const noHsn = (products ?? []).filter((p) => !p.hsn).length;
@@ -101,8 +103,9 @@ function TaxOriginal() {
               All
             </button>
           </div>
-          <input className="adm-input" type="search" placeholder="Search product or HSN" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search products" />
+          <input className="adm-input" type="search" placeholder="Search any product or HSN" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search products" />
         </div>
+        {q.trim() && only === "missing" && <p className="adm-muted adm-small">Searching every product, with or without an HSN code.</p>}
         {!products ? (
           <p className="adm-muted">Loading.</p>
         ) : shown.length === 0 ? (
@@ -138,40 +141,39 @@ function CategoryRow({ cat, products, onDone }: { cat: AdminCategory; products: 
   const [rate, setRate] = useState<string>(rates.length === 1 ? String(rates[0]) : "");
   const [busy, setBusy] = useState(false);
   const gaps = products.filter((p) => !p.hsn).length;
-  const noRate = products.filter((p) => p.gst_rate == null).length;
   const hsnBad = hsn !== "" && !HSN_OK.test(hsn);
   const ready = !hsnBad && (hsn !== "" || rate !== "");
 
+  const patch: TaxPatch = { ...(hsn ? { hsn } : {}), ...(rate ? { gst_rate: Number(rate) } : {}) };
+  const fills = ready ? taxChanges(products, patch, true).length : 0;
+  const sets = ready ? taxChanges(products, patch, false).length : 0;
+  const replaced = ready ? overwrites(products, patch) : 0;
+  // "Set all" replaces codes products already have, so it asks first
+  const [asking, setAsking] = useState(false);
+
   async function apply(onlyMissing: boolean) {
     if (!ready || busy) return;
+    setAsking(false);
     setBusy(true);
     try {
-      const sb = getSupabase();
-      if (!sb) throw new Error("Not connected to the database.");
-      const patch: { hsn?: string; gst_rate?: number } = {};
-      if (hsn) patch.hsn = hsn;
-      if (rate) patch.gst_rate = Number(rate);
-      // only the missing ones: each field fills only where it is empty
-      if (onlyMissing) {
-        if (patch.hsn) {
-          const { error } = await sb.from("products").update({ hsn: patch.hsn }).eq("category_id", cat.id).neq("status", "archived").or("hsn.is.null,hsn.eq.");
-          if (error) throw error;
-        }
-        if (patch.gst_rate != null) {
-          const { error } = await sb.from("products").update({ gst_rate: patch.gst_rate }).eq("category_id", cat.id).neq("status", "archived").is("gst_rate", null);
-          if (error) throw error;
-        }
-      } else {
-        const { error } = await sb.from("products").update(patch).eq("category_id", cat.id).neq("status", "archived");
-        if (error) throw error;
-      }
-      toast(`${cat.name}: ${onlyMissing ? "filled in where missing" : `set on all ${products.length}`}`);
+      const { done, failed } = await applyTax(products, patch, onlyMissing);
+      const undo = done.length
+        ? async () => {
+            const left = await undoTax(done);
+            if (left.length) toastError(new Error(`${cat.name}: couldn't put back ${left.join(", ")}. Set ${left.length === 1 ? "it" : "them"} below.`));
+            else toast(`${cat.name}: put back as it was`);
+            await onDone();
+          }
+        : undefined;
+      if (failed.length) toastError(new Error(taxSaid(cat.name, done.length, failed)));
+      else toast(taxSaid(cat.name, done.length, failed), { undo });
       await onDone();
     } catch (e) {
       toastError(errText(e));
     }
     setBusy(false);
   }
+  const why = !ready ? (hsnBad ? "Fix the HSN code first" : "Type an HSN code or pick a rate first") : busy ? "Saving" : "";
 
   return (
     <div className="tax-cat">
@@ -192,14 +194,28 @@ function CategoryRow({ cat, products, onDone }: { cat: AdminCategory; products: 
         ))}
       </select>
       <div className="tax-catbtns">
-        <button type="button" className="adm-btn" disabled={!ready || busy || !(hsn ? gaps : 0) && !(rate ? noRate : 0)} title={!ready ? "Type an HSN code or pick a rate first" : undefined} onClick={() => apply(true)}>
-          Fill missing
+        <button type="button" className="adm-btn" disabled={!!why || !fills} title={why || (!fills ? "Nothing is missing here: every product already has these" : `Fills ${fills} product${fills === 1 ? "" : "s"} still without them`)} onClick={() => apply(true)}>
+          Fill missing{ready && fills ? ` (${fills})` : ""}
         </button>
-        <button type="button" className="adm-btn" disabled={!ready || busy || !products.length} onClick={() => apply(false)}>
+        <button type="button" className="adm-btn" disabled={!!why || !sets} title={why || (!sets ? "Every product here already has these" : undefined)} onClick={() => (replaced ? setAsking(true) : apply(false))}>
           Set all {products.length}
         </button>
       </div>
       {hsnBad && <p className="adm-err tax-err">An HSN code is 4, 6 or 8 digits.</p>}
+      <Confirm
+        open={asking}
+        danger={false}
+        title={`Set ${[hsn && `HSN ${hsn}`, rate && `GST ${rate}%`].filter(Boolean).join(" and ")} on all of ${cat.name}?`}
+        body={
+          <p>
+            {sets} of {products.length} product{products.length === 1 ? "" : "s"} will change. {replaced} already {replaced === 1 ? "has its" : "have their"} own different {hsn && rate ? "code or rate" : hsn ? "code" : "rate"}, which will be replaced. You can undo straight after. Orders already placed keep what they were charged.
+          </p>
+        }
+        confirmLabel={`Change ${sets}`}
+        busy={busy}
+        onConfirm={() => void apply(false)}
+        onCancel={() => setAsking(false)}
+      />
     </div>
   );
 }
@@ -211,7 +227,7 @@ function ProductRow({ p, shopRate, onSaved }: { p: AdminProduct; shopRate: numbe
 
   async function save(patch: Partial<Pick<AdminProduct, "hsn" | "gst_rate">>) {
     try {
-      await updateProduct(p.id, patch);
+      await adminApi().updateProduct(p.id, patch);
       onSaved(patch);
       const said = "hsn" in patch ? (patch.hsn ? `HSN ${patch.hsn} saved` : "HSN cleared") : `GST ${patch.gst_rate == null ? `default (${shopRate}%)` : `${patch.gst_rate}%`} saved`;
       setSaved(said);

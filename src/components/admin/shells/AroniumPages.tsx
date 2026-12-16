@@ -1,22 +1,22 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast, toastError } from "@/components/admin/Toaster";
-import { when } from "@/components/admin/ui";
+import { askDiscard, when } from "@/components/admin/ui";
 import { deleteRow, listRows, reorder, saveRow, slugify, type Faq, type PageSeo, type SitePage } from "@/lib/content";
-import { errText } from "@/lib/orders-db";
+import { plainError } from "@/lib/plain-error";
 import { ArEmpty, ArGrid, ArScreen, ArSection, ArSwitch, ArToolbar, stdMenu, Tick, useArKeys, type ArCol } from "./aronium-kit";
 import { ArField, ArHelp, ArInfo, ArPanel } from "./aronium-help";
 import { ArConfirm, ArSubTabs } from "./aronium-d-kit";
-import { useLeaveGuard } from "../kit";
+import { Failed } from "../kit";
 
 // Storefront • Pages, blog and FAQs, as Aronium lists: Pages | Blog | FAQs |
 // Search listings as tabs under the toolbar, each its own grid. A page or a
 // post opens in the slide-in panel (the words, then its search listing on
 // a second tab); a question opens with its topic and answer; a built-in
 // page's search listing opens with its title and description. Put on / take
-// off the shop, move, delete (asked first) from the toolbar or right-click.
+// off the shop, move, delete (pages asked first; questions at once, with Undo) from the toolbar or right-click.
 type Tab = "page" | "post" | "faqs" | "seo";
 const BASE = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 const TABS: [Tab, string][] = [
@@ -72,7 +72,7 @@ function Writing({ kind, sub, onHelp }: { kind: "page" | "post"; sub: React.Reac
         return l.filter((p) => p.kind === kind);
       },
       (e) => {
-        setErr(errText(e));
+        setErr(plainError(e, "Couldn't load the pages. Check the internet connection and try again."));
         return [] as SitePage[];
       },
     );
@@ -95,7 +95,7 @@ function Writing({ kind, sub, onHelp }: { kind: "page" | "post"; sub: React.Reac
       setSel(id);
       setEdit(fresh.find((p) => p.id === id) ?? null);
     } catch (e) {
-      toastError(errText(e));
+      toastError(e);
     }
   }
   async function live(p: SitePage, on: boolean) {
@@ -107,7 +107,7 @@ function Writing({ kind, sub, onHelp }: { kind: "page" | "post"; sub: React.Reac
       toast(on ? "Live on the shop" : "Taken off the shop");
       await load();
     } catch (e) {
-      toastError(errText(e));
+      toastError(e);
     }
   }
   async function remove(p: SitePage) {
@@ -116,7 +116,7 @@ function Writing({ kind, sub, onHelp }: { kind: "page" | "post"; sub: React.Reac
       setSel(null);
       await load();
     } catch (e) {
-      toastError(errText(e));
+      toastError(e);
     }
   }
   useArKeys({ add: () => void add(), del: picked ? () => setDel(picked) : undefined, edit: picked ? () => setEdit(picked) : undefined, refresh: () => void load() });
@@ -156,9 +156,10 @@ function Writing({ kind, sub, onHelp }: { kind: "page" | "post"; sub: React.Reac
         ]}
       />
       {sub}
-      {err && <p className="adm-err">{err}</p>}
       <ArSection title={kind === "post" ? "Blog posts" : "Pages"} n={list.length} />
-      {all === null && !err ? (
+      {err && all === null ? (
+        <Failed error={err} onRetry={() => void load()} />
+      ) : all === null ? (
         <p className="ard4-loading">Loading…</p>
       ) : !list.length ? (
         <ArEmpty title={kind === "post" ? "No posts yet" : "No pages yet"} action={kind === "post" ? "Write a post" : "Add a page: start with About us, or your delivery and returns policy"} onAction={() => void add()} />
@@ -173,13 +174,14 @@ function Writing({ kind, sub, onHelp }: { kind: "page" | "post"; sub: React.Reac
   );
 }
 
+const PAGE_FIELDS = ["title", "slug", "body", "excerpt", "cover_url", "seo_title", "seo_description"] as const;
+
 function PagePanel({ p, taken, url, onClose, onSaved }: { p: SitePage; taken: string[]; url: string; onClose: () => void; onSaved: () => Promise<unknown> }) {
   const [d, setD] = useState(p);
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState(p.kind === "post" ? "Post" : "Page");
   const set = (x: Partial<SitePage>) => setD({ ...d, ...x });
-  const dirty = JSON.stringify(d) !== JSON.stringify(p);
-  useLeaveGuard(dirty);
+  const dirty = PAGE_FIELDS.some((k) => JSON.stringify(d[k]) !== JSON.stringify(p[k]));
 
   async function save(x: Partial<SitePage> = {}) {
     const next = { ...d, ...x, slug: slugify(d.slug || d.title) };
@@ -201,7 +203,7 @@ function PagePanel({ p, taken, url, onClose, onSaved }: { p: SitePage; taken: st
       await onSaved();
       onClose();
     } catch (e) {
-      toastError(errText(e));
+      toastError(e);
     }
     setBusy(false);
   }
@@ -216,8 +218,10 @@ function PagePanel({ p, taken, url, onClose, onSaved }: { p: SitePage; taken: st
       tab={tab}
       onTab={setTab}
       canSave={dirty && !busy}
+      saveReason={busy ? "Saving" : "Nothing changed yet"}
       onSave={() => save()}
       onClose={onClose}
+      dirty={dirty}
       banner={
         <ArInfo>
           {p.is_visible ? (
@@ -278,7 +282,8 @@ function Faqs({ sub, onHelp }: { sub: React.ReactNode; onHelp: () => void }) {
   const [err, setErr] = useState("");
   const [sel, setSel] = useState<string | null>(null);
   const [edit, setEdit] = useState<Faq | null>(null);
-  const [del, setDel] = useState<Faq | null>(null);
+  // the open question has unsaved typing (FaqPanel tells)
+  const editDirty = useRef(false);
   const load = () =>
     listRows("faqs").then(
       (l) => {
@@ -288,7 +293,7 @@ function Faqs({ sub, onHelp }: { sub: React.ReactNode; onHelp: () => void }) {
         return sorted;
       },
       (e) => {
-        setErr(errText(e));
+        setErr(plainError(e, "Couldn't load the questions. Check the internet connection and try again."));
         return [] as Faq[];
       },
     );
@@ -306,30 +311,37 @@ function Faqs({ sub, onHelp }: { sub: React.ReactNode; onHelp: () => void }) {
   }
   async function move(k: number, d: number) {
     if (k + d < 0 || k + d >= rows.length) return;
+    const was = list;
     const next = rows.slice();
     [next[k], next[k + d]] = [next[k + d], next[k]];
     setList(next);
-    await reorder("faqs", next.map((f) => f.id)).catch((e) => toastError(errText(e)));
+    // a failure puts the order on screen back as it's saved
+    await reorder("faqs", next.map((f) => f.id)).catch((e) => (setList(was), toastError(e)));
   }
   async function show(f: Faq, on: boolean) {
     try {
-      await saveRow("faqs", { ...f, is_visible: on });
-      toast(on ? "Question shown" : "Question hidden");
+      await saveRow("faqs", { id: f.id, is_visible: on });
+      toast(on ? "Question shown" : "Question hidden", { undo: () => void show({ ...f, is_visible: on }, !on) });
       await load();
     } catch (e) {
-      toastError(errText(e));
+      toastError(e);
     }
   }
+  // delete at once, with Undo in the notice (it puts the question back as it was)
   async function remove(f: Faq) {
     try {
       await deleteRow("faqs", f.id);
       setSel(null);
+      if (edit?.id === f.id) setEdit(null);
       await load();
+      const { id: _id, ...back } = f;
+      void _id;
+      toast(`Deleted "${f.question}"`, { undo: () => void saveRow("faqs", back).then(load, toastError) });
     } catch (e) {
-      toastError(errText(e));
+      toastError(e);
     }
   }
-  useArKeys({ add: () => void add(), del: picked ? () => setDel(picked) : undefined, edit: picked ? () => setEdit(picked) : undefined, refresh: () => void load() });
+  useArKeys({ add: () => void add(), del: picked ? () => void remove(picked) : undefined, edit: picked ? () => setEdit(picked) : undefined, refresh: () => void load() });
 
   const cols: ArCol<Faq>[] = [
     { k: "pos", label: "#", right: true, render: (f) => rows.indexOf(f) + 1 },
@@ -344,7 +356,7 @@ function Faqs({ sub, onHelp }: { sub: React.ReactNode; onHelp: () => void }) {
       add: () => void add(),
       addLabel: "New question",
       edit: () => f && setEdit(f),
-      del: () => f && setDel(f),
+      del: () => f && void remove(f),
       refresh: () => void load(),
       has: !!f,
       extra: [
@@ -362,7 +374,7 @@ function Faqs({ sub, onHelp }: { sub: React.ReactNode; onHelp: () => void }) {
           { icon: "refresh", label: "Refresh", onClick: () => void load() },
           { icon: "add", label: "New question", onClick: () => void add() },
           { icon: "edit", label: "Edit", disabled: !picked, reason: "Pick a row in the list first", onClick: () => picked && setEdit(picked) },
-          { icon: "del", label: "Delete", disabled: !picked, reason: "Pick a row in the list first", onClick: () => picked && setDel(picked) },
+          { icon: "del", label: "Delete", disabled: !picked, reason: "Pick a row in the list first", onClick: () => picked && void remove(picked) },
           { icon: "export", label: "Move up", disabled: !picked || i === 0, reason: !picked ? "Pick a row in the list first" : "Already first", onClick: () => move(i, -1) },
           { icon: "import", label: "Move down", disabled: !picked || i === rows.length - 1, reason: !picked ? "Pick a row in the list first" : "Already last", onClick: () => move(i, 1) },
           { icon: "preview", label: picked?.is_visible ? "Hide" : "Show", disabled: !picked, reason: "Pick a row in the list first", onClick: () => picked && show(picked, !picked.is_visible) },
@@ -370,10 +382,11 @@ function Faqs({ sub, onHelp }: { sub: React.ReactNode; onHelp: () => void }) {
         ]}
       />
       {sub}
-      {err && <p className="adm-err">{err}</p>}
       <ArSection title="Questions" n={rows.length} />
       <p className="ard4-note">Shown on the shop&apos;s FAQ page at {BASE}/faq, grouped by topic. Click a question to change it.</p>
-      {list === null && !err ? (
+      {err && list === null ? (
+        <Failed error={err} onRetry={() => void load()} />
+      ) : list === null ? (
         <p className="ard4-loading">Loading…</p>
       ) : !rows.length ? (
         <ArEmpty title="No questions yet" action="Add a question" onAction={() => void add()} />
@@ -385,6 +398,8 @@ function Faqs({ sub, onHelp }: { sub: React.ReactNode; onHelp: () => void }) {
           keyOf={(f) => f.id}
           sel={sel}
           onSel={(k) => {
+            // another row while the open question has unsaved typing: ask first
+            if (edit && k !== (edit.id || null) && !askDiscard(editDirty.current)) return;
             setSel(k);
             setEdit(rows.find((f) => f.id === k) ?? null);
           }}
@@ -393,19 +408,16 @@ function Faqs({ sub, onHelp }: { sub: React.ReactNode; onHelp: () => void }) {
           className="ars-grid"
         />
       )}
-      {edit && <FaqPanel key={edit.id || "new"} f={edit} topics={topics} onClose={() => setEdit(null)} onSaved={load} />}
-      <ArConfirm open={!!del} title="Delete this question?" onYes={() => del && remove(del)} onClose={() => setDel(null)}>
-        <p>{del?.question}</p>
-      </ArConfirm>
+      {edit && <FaqPanel key={edit.id || "new"} f={edit} topics={topics} onDirty={(v) => (editDirty.current = v)} onClose={() => ((editDirty.current = false), setEdit(null))} onSaved={load} />}
     </>
   );
 }
 
-function FaqPanel({ f, topics, onClose, onSaved }: { f: Faq; topics: string[]; onClose: () => void; onSaved: () => Promise<unknown> }) {
+function FaqPanel({ f, topics, onDirty, onClose, onSaved }: { f: Faq; topics: string[]; onDirty: (dirty: boolean) => void; onClose: () => void; onSaved: () => Promise<unknown> }) {
   const fresh = !f.id;
   const [d, setD] = useState(f);
-  const dirty = fresh ? !!(d.question.trim() || d.answer.trim()) : JSON.stringify(d) !== JSON.stringify(f);
-  useLeaveGuard(dirty);
+  const dirty = fresh ? !!(d.question.trim() || d.answer.trim()) : d.topic !== f.topic || d.question !== f.question || d.answer !== f.answer || d.is_visible !== f.is_visible;
+  useEffect(() => onDirty(dirty), [dirty, onDirty]);
   async function save() {
     try {
       if (fresh) {
@@ -420,7 +432,7 @@ function FaqPanel({ f, topics, onClose, onSaved }: { f: Faq; topics: string[]; o
       await onSaved();
       onClose();
     } catch (e) {
-      toastError(errText(e));
+      toastError(e);
     }
   }
   return (
@@ -433,6 +445,7 @@ function FaqPanel({ f, topics, onClose, onSaved }: { f: Faq; topics: string[]; o
       saveLabel={fresh ? (d.is_visible ? "Save and show" : "Save hidden") : "Save"}
       onSave={save}
       onClose={onClose}
+      dirty={dirty}
     >
       <datalist id="ar-faq-topics">
         {topics.map((t) => (
@@ -477,7 +490,7 @@ function Seo({ sub, onHelp }: { sub: React.ReactNode; onHelp: () => void }) {
         setRows(r);
         setErr("");
       },
-      (e) => setErr(errText(e)),
+      (e) => setErr(plainError(e, "Couldn't load the search listings. Check the internet connection and try again.")),
     );
   useEffect(() => {
     void load();
@@ -504,10 +517,9 @@ function Seo({ sub, onHelp }: { sub: React.ReactNode; onHelp: () => void }) {
         ]}
       />
       {sub}
-      {err && <p className="adm-err">{err}</p>}
       <ArSection title="Search listings" n={list.length} />
       <p className="ard4-note">What Google shows for the shop&apos;s own pages. Empty: the shop&apos;s own wording. Products, categories and sub-categories have theirs on their own pages.</p>
-      {rows === null && !err ? <p className="ard4-loading">Loading…</p> : <ArGrid cols={cols} rows={list} keyOf={(r) => r.path} sel={sel} onSel={setSel} onOpen={setEdit} menu={menu} className="ars-grid" />}
+      {err && rows === null ? <Failed error={err} onRetry={() => void load()} /> : rows === null ? <p className="ard4-loading">Loading…</p> : <ArGrid cols={cols} rows={list} keyOf={(r) => r.path} sel={sel} onSel={setSel} onOpen={setEdit} menu={menu} className="ars-grid" />}
       {edit && <SeoPanel key={edit.path} r={edit} onClose={() => setEdit(null)} onSaved={load} />}
     </>
   );
@@ -516,14 +528,15 @@ function Seo({ sub, onHelp }: { sub: React.ReactNode; onHelp: () => void }) {
 function SeoPanel({ r, onClose, onSaved }: { r: SeoRow; onClose: () => void; onSaved: () => Promise<unknown> }) {
   const { name, ...have } = r;
   const [d, setD] = useState<PageSeo>(have);
-  const dirty = JSON.stringify(d) !== JSON.stringify(have);
-  useLeaveGuard(dirty);
+  const dirty = d.title !== have.title || d.description !== have.description;
   return (
     <ArPanel
       open
       title={`${name} · ${r.path}`}
       width="mid"
       canSave={dirty}
+      saveReason="Nothing changed yet"
+      dirty={dirty}
       onSave={() =>
         saveRow("page_seo", d).then(
           async () => {
@@ -531,7 +544,7 @@ function SeoPanel({ r, onClose, onSaved }: { r: SeoRow; onClose: () => void; onS
             await onSaved();
             onClose();
           },
-          (e) => toastError(errText(e)),
+          (e) => toastError(e),
         )
       }
       onClose={onClose}

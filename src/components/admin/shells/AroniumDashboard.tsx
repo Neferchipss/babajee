@@ -1,5 +1,6 @@
 "use client";
 
+import { plainError } from "@/lib/plain-error";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import FitText from "./FitText";
@@ -49,7 +50,7 @@ export default function AroniumDashboard() {
   }, [tick]);
 
   useEffect(() => {
-    analytics(`${year}-01-01`, `${year}-12-31`).then(setYearData, (e) => setErr(String(e?.message ?? e)));
+    analytics(`${year}-01-01`, `${year}-12-31`).then(setYearData, (e) => setErr(plainError(e, "Couldn't load the sales figures. Try again.")));
   }, [year, tick]);
   useEffect(() => {
     Promise.all([analytics(from, to), salesByCategory(from, to)]).then(
@@ -57,7 +58,7 @@ export default function AroniumDashboard() {
         setRange(a);
         setGroups(g);
       },
-      (e) => setErr(String(e?.message ?? e)),
+      (e) => setErr(plainError(e, "Couldn't load the sales figures. Try again.")),
     );
   }, [from, to, tick]);
   useEffect(() => {

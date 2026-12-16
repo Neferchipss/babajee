@@ -7,13 +7,14 @@ import { useLeaveGuard } from "@/components/admin/kit";
 import { money } from "@/components/admin/ui";
 import { STATES } from "@/lib/addresses";
 import { bill, costOf, GST_BRACKETS, unitProfit } from "@/lib/gst";
-import { errText, getCouriers, getDeliveryRules, getSettings, saveCouriers, saveDeliveryRules, saveSettings, type StoreSettings } from "@/lib/orders-db";
+import { getCouriers, getDeliveryRules, getSettings, saveCouriers, saveDeliveryRules, saveSettings, type StoreSettings } from "@/lib/orders-db";
 import { can, useStaff } from "@/lib/staff";
 import { downloadAllData } from "@/lib/export-all";
 import AroniumCompany from "@/components/admin/shells/AroniumCompany";
 import CounterSettings from "@/components/admin/counter/CounterSettings";
 import { useAdminStyle } from "@/lib/admin-style";
 import { useSearchParams } from "next/navigation";
+import { plainError } from "@/lib/plain-error";
 
 // Store rules the owner can change without a code change, one topic at a
 // time (?t=): business details, payments and bank, delivery and couriers,
@@ -182,7 +183,7 @@ function SettingsPageOriginal() {
         setBank({ bank_account_name: s.bank_account_name, bank_account_number: s.bank_account_number, bank_ifsc: s.bank_ifsc, bank_upi_id: s.bank_upi_id });
         setLoaded(true);
       })
-      .catch((e) => setErr(errText(e)));
+      .catch((e) => setErr(plainError(e, "Couldn't load the settings. Check the internet connection and try again.")));
   }, []);
   // what came from the database is the saved state of every topic
   const [snapped, setSnapped] = useState(false);
@@ -259,11 +260,21 @@ function SettingsPageOriginal() {
     }
     if (!patch) return;
     try {
-      await saveSettings(patch);
       if (topic === "delivery") {
-        if (hasCouriers) await saveCouriers([...new Set(couriers.split(",").map((x) => x.trim()).filter(Boolean))]);
-        if (hasRules) await saveDeliveryRules({ fail_reasons: [...new Set(reasons.split(",").map((x) => x.trim()).filter(Boolean))], late_days: Math.round(Number(late) || 0) });
-      }
+        // the three parts save together; a part that fails is named, in shop words
+        const parts: [string, () => Promise<unknown>][] = [["the delivery charge", () => saveSettings(patch)]];
+        if (hasCouriers) parts.push(["the courier list", () => saveCouriers([...new Set(couriers.split(",").map((x) => x.trim()).filter(Boolean))])]);
+        if (hasRules) parts.push(["the failed-delivery reasons and late days", () => saveDeliveryRules({ fail_reasons: [...new Set(reasons.split(",").map((x) => x.trim()).filter(Boolean))], late_days: Math.round(Number(late) || 0) })]);
+        const done = await Promise.allSettled(parts.map(([, run]) => run()));
+        const failed = parts.filter((_, k) => done[k].status === "rejected").map(([name]) => name);
+        if (failed.length) {
+          const first = done.find((d) => d.status === "rejected") as PromiseRejectedResult;
+          const said = `${failed.length === parts.length ? "Nothing was saved" : `Saved, except ${failed.join(" and ")}`}: ${plainError(first.reason)}`;
+          setErr(said);
+          toastError(said);
+          return;
+        }
+      } else await saveSettings(patch);
       const label = TOPICS.find(([id]) => id === topic)![1];
       if (partial) {
         // what saved is now the saved state; the field with the problem keeps its old saved value, so it still shows as unsaved
@@ -283,7 +294,7 @@ function SettingsPageOriginal() {
       setMsg(`${label} saved. New orders use them from now on.`);
       toast(`${label} saved`);
     } catch (x) {
-      setErr(errText(x));
+      setErr(plainError(x));
       toastError(x);
     }
   }

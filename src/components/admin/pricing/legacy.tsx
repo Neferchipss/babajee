@@ -9,9 +9,12 @@ import { STATES } from "@/lib/addresses";
 import type { AdminCategory, AdminProduct, AdminVariant } from "@/lib/admin-data";
 import { GST_BRACKETS } from "@/lib/gst";
 import { stateCode } from "@/lib/invoice";
-import { errText, getCosts, getSettings, saveSettings, type StoreSettings } from "@/lib/orders-db";
+import { errText, getCosts, getSettings, type StoreSettings } from "@/lib/orders-db";
 import { dealFor } from "@/lib/deal";
-import { endSaleOf } from "@/lib/percent-sale";
+import { savePaymentTypes } from "@/lib/payment-types";
+import { batchSaid, endSale, toolSales, type SaleBefore } from "@/lib/percent-sale-db";
+import { Confirm, useLeaveGuard } from "@/components/admin/kit";
+import { changedPrice, type PriceChange } from "@/lib/percent-sale";
 import { can, useStaff } from "@/lib/staff";
 import SaleTool from "./SaleTool";
 
@@ -47,12 +50,12 @@ export function LegacyPaymentTypes() {
       (e) => setErr(errText(e)),
     );
   }, []);
-  async function save(next: string[], msg: string) {
+  async function save(next: string[], msg: string, change?: { was: string; now: string | null }) {
     setBusy(true);
     try {
-      await saveSettings({ payment_methods: next });
+      const also = await savePaymentTypes(next, change);
       setList(next);
-      toast(msg);
+      toast(msg + (also ? `.${also}` : ""));
     } catch (e) {
       toastError(e);
     }
@@ -99,7 +102,7 @@ export function LegacyPaymentTypes() {
                           disabled={busy || !editing.name.trim() || taken(editing.name, m)}
                           title={taken(editing.name, m) ? "Already a payment type" : undefined}
                           onClick={() => {
-                            void save(list.map((x) => (x === m ? editing.name.trim() : x)), `${editing.name.trim()} saved`);
+                            void save(list.map((x) => (x === m ? editing.name.trim() : x)), `${editing.name.trim()} saved`, { was: m, now: editing.name.trim() });
                             setEditing(null);
                           }}
                         >
@@ -111,13 +114,13 @@ export function LegacyPaymentTypes() {
                       </>
                     ) : dropping === m ? (
                       <>
-                        <span className="adm-small">Remove {m}? Orders already paid this way keep it. </span>
+                        <span className="adm-small">Remove {m}? It goes from Mark paid and the till. Orders already paid this way keep it. </span>
                         <button
                           type="button"
                           className="adm-btn bad"
                           disabled={busy}
                           onClick={() => {
-                            void save(list.filter((x) => x !== m), `${m} removed`);
+                            void save(list.filter((x) => x !== m), `${m} removed`, { was: m, now: null });
                             setDropping(null);
                           }}
                         >
@@ -265,6 +268,20 @@ export function LegacyPriceLists() {
       .flatMap((p) => loose(p).map((v) => ({ p, v })))
       .filter(({ p, v }) => !w || `${p.name} ${v.label} ${v.sku ?? ""} ${v.barcode ?? ""} ${p.brand}`.toLowerCase().includes(w));
   }, [products, cat, q]);
+  async function setPrices(list: { o: Opt; price: number }[]) {
+    const failed: string[] = [];
+    for (const { o, price } of list) {
+      try {
+        await api.upsertVariant(o.p.id, { id: o.v.id, price });
+      } catch {
+        failed.push(optName(o));
+      }
+    }
+    await load();
+    const head = `${list.length - failed.length} of ${list.length} price${list.length === 1 ? "" : "s"} changed`;
+    if (failed.length) toastError(new Error(batchSaid(head, failed, "try them again")));
+    else toast(head);
+  }
   async function setPrice(o: Opt, price: number) {
     try {
       await api.upsertVariant(o.p.id, { ...o.v, price });
@@ -276,7 +293,7 @@ export function LegacyPriceLists() {
   }
   return (
     <div>
-      <Head title="Price lists">Every option&apos;s price, with what it cost and the markup. Type a new price and press Enter. For a sale (say 20% off), use <Link href="/admin/promotions">Promotions</Link>.</Head>
+      <Head title="Price lists">Every option&apos;s price, with what it cost and the markup. Type a new price and press Enter, or change all those shown by a percentage. For a sale (say 20% off) that ends in one click, use <Link href="/admin/promotions">Promotions</Link>.</Head>
       {err && <p className="adm-err">{err}</p>}
       <div className="adm-toolbar">
         <select className="adm-input" style={{ width: "auto" }} aria-label="Category" value={cat} onChange={(e) => setCat(e.target.value)}>
@@ -289,6 +306,7 @@ export function LegacyPriceLists() {
         </select>
         <input className="adm-input" type="search" placeholder="Search product, SKU or barcode" aria-label="Search products" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
+      {may && products && <BulkPrice rows={rows} onApply={setPrices} />}
       <section className="adm-card adm-tablecard">
         {!products ? (
           <p className="adm-muted">Loading.</p>
@@ -347,41 +365,119 @@ export function LegacyPriceLists() {
 }
 function PriceBox({ o, disabled, onSave }: { o: Opt; disabled: boolean; onSave: (n: number) => void }) {
   const [v, setV] = useState(String(o.v.price));
+  const [shout, setShout] = useState(false);
   const n = Math.round(Number(v) * 100) / 100;
   const ok = v.trim() !== "" && n > 0;
   return (
-    <input
-      className="adm-input"
-      style={{ width: 100, textAlign: "right" }}
-      inputMode="decimal"
-      aria-label={`${optName(o)} price`}
-      aria-invalid={!ok}
-      title={disabled ? "Only catalogue staff change prices" : ok ? undefined : "Every option needs a price above ₹0"}
-      disabled={disabled}
-      value={v}
-      onChange={(e) => setV(e.target.value.replace(/[^\d.]/g, ""))}
-      onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-      onBlur={() => (ok && n !== o.v.price ? onSave(n) : setV(String(o.v.price)))}
-    />
+    <span style={{ display: "inline-grid", justifyItems: "end", gap: 2 }}>
+      <input
+        className="adm-input"
+        style={{ width: 100, textAlign: "right" }}
+        inputMode="decimal"
+        aria-label={`${optName(o)} price`}
+        aria-invalid={shout && !ok}
+        title={disabled ? "Only catalogue staff change prices" : undefined}
+        disabled={disabled}
+        value={v}
+        onChange={(e) => (setV(e.target.value.replace(/[^\d.]/g, "")), setShout(false))}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+          if (e.key === "Escape") {
+            setV(String(o.v.price));
+            setShout(false);
+          }
+        }}
+        onBlur={() => (ok ? n !== o.v.price && onSave(n) : setShout(true))}
+      />
+      {shout && !ok && <small className="adm-err">Type a price above ₹0 (Esc puts back {money(o.v.price)}). Not saved.</small>}
+    </span>
+  );
+}
+
+// Change prices by a percentage, for every option shown (the same rule as the
+// Aronium design's Edit prices): up or down, then rounded if you like
+function BulkPrice({ rows, onApply }: { rows: Opt[]; onApply: (list: { o: Opt; price: number }[]) => Promise<void> }) {
+  const [up, setUp] = useState(false);
+  const [by, setBy] = useState("");
+  const [to, setTo] = useState(0);
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const c: PriceChange = { up, by: Number(by) || 0, to, higher: up };
+  const list = rows.filter((o) => o.v.price > 0).map((o) => ({ o, price: changedPrice(o.v.price, c) })).filter((x) => x.price > 0 && x.price !== x.o.v.price);
+  const why = !c.by && !to ? "Type a percentage first" : !list.length ? "Nothing shown would change" : "";
+  return (
+    <div className="adm-actions" style={{ flexWrap: "wrap", gap: 8, margin: "8px 0" }}>
+      <span className="adm-small">Change the prices shown:</span>
+      <select className="adm-input" style={{ width: "auto" }} aria-label="Up or down" value={up ? "up" : "down"} onChange={(e) => setUp(e.target.value === "up")}>
+        <option value="down">Lower by</option>
+        <option value="up">Raise by</option>
+      </select>
+      <input className="adm-input" style={{ width: 70 }} inputMode="numeric" aria-label="Percent" placeholder="%" value={by} onChange={(e) => setBy(e.target.value.replace(/[^\d.]/g, "").slice(0, 5))} />
+      %
+      <select className="adm-input" style={{ width: "auto" }} aria-label="Round to" value={to} onChange={(e) => setTo(Number(e.target.value))}>
+        {[0, 1, 5, 10, 50, 100].map((r) => (
+          <option key={r} value={r}>
+            {r ? `rounded to ₹${r}` : "not rounded"}
+          </option>
+        ))}
+      </select>
+      <button type="button" className="adm-btn" disabled={!!why || busy} title={why || undefined} onClick={() => setAsking(true)}>
+        {list.length ? `Change ${list.length} price${list.length === 1 ? "" : "s"}…` : "Change prices…"}
+      </button>
+      <Confirm
+        open={asking}
+        danger={false}
+        title={`${up ? "Raise" : "Lower"} ${list.length} price${list.length === 1 ? "" : "s"} by ${c.by}%?`}
+        body={
+          <>
+            <p>
+              {list
+                .slice(0, 4)
+                .map((x) => `${optName(x.o)}: ${money(x.o.v.price)} → ${money(x.price)}`)
+                .join("; ")}
+              {list.length > 4 ? `; and ${list.length - 4} more.` : "."}
+            </p>
+            <p className="adm-muted adm-small">For a sale with the old price struck through, use Promotions instead: it can be ended in one click.</p>
+          </>
+        }
+        confirmLabel={`Change ${list.length}`}
+        busy={busy}
+        onConfirm={async () => {
+          setBusy(true);
+          await onApply(list);
+          setBusy(false);
+          setAsking(false);
+          setBy("");
+        }}
+        onCancel={() => setAsking(false)}
+      />
+    </div>
   );
 }
 
 // ---------------------------------------------------------------- Promotions
-// What's on sale (a price below its MRP), a "% off" tool to start a sale on
-// picked products, and End sale, which puts the regular price back.
+// What's on sale: sales the % off tool started (End sale puts back the price
+// they had before it), and options that simply show an MRP above their price
+// (Stop showing MRP leaves the price alone). The tool starts a sale on picked
+// products.
+type SaleRow = Opt & { before: SaleBefore | null };
 export function LegacyPromotions() {
   const api = adminApi();
   const may = can(useStaff().me?.role ?? null, "catalog");
   const [products, setProducts] = useState<AdminProduct[] | null>(null);
   const [cats, setCats] = useState<AdminCategory[]>([]);
+  const [sales, setSales] = useState<Map<string, SaleBefore> | null>(null);
   const [err, setErr] = useState("");
   const [ending, setEnding] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [toolDirty, setToolDirty] = useState(false);
+  useLeaveGuard(toolDirty);
   const load = () =>
-    Promise.all([api.listProducts(), api.listCategories()]).then(
-      ([p, c]) => {
+    Promise.all([api.listProducts(), api.listCategories(), toolSales().catch(() => null)]).then(
+      ([p, c, s]) => {
         setProducts(p);
         setCats(c);
+        setSales(s);
       },
       (e) => setErr(errText(e)),
     );
@@ -389,12 +485,30 @@ export function LegacyPromotions() {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const onSale = (products ?? []).flatMap((p) => loose(p).filter((v) => dealFor(v.price, v.compare_at ?? undefined)).map((v) => ({ p, v })));
-  async function end(list: Opt[], back: boolean) {
+  const all = (products ?? []).flatMap((p) => loose(p).map((v) => ({ p, v })));
+  // with 0096: only the tool's sales; before it, any price below its MRP
+  const onSale: SaleRow[] = sales ? all.filter((o) => sales.has(o.v.id)).map((o) => ({ ...o, before: sales.get(o.v.id)! })) : all.filter((o) => dealFor(o.v.price, o.v.compare_at ?? undefined)).map((o) => ({ ...o, before: null }));
+  const mrpOnly = sales ? all.filter((o) => !sales.has(o.v.id) && dealFor(o.v.price, o.v.compare_at ?? undefined)) : [];
+  const backTo = (o: SaleRow) => (o.before ? o.before.price : (o.v.compare_at ?? o.v.price));
+  async function end(list: SaleRow[], keep: boolean) {
     setBusy(true);
     try {
-      for (const o of list) await api.upsertVariant(o.p.id, { ...o.v, ...(back ? endSaleOf(o.v) : { compare_at: null }) });
-      toast(list.length === 1 ? `${optName(list[0])}: ${back ? `sale ended, back to ${money(list[0].v.compare_at ?? list[0].v.price)}` : "MRP no longer shown"}` : `Sale ended on ${list.length} items${back ? ", regular prices back" : ""}`);
+      const { done, failed } = await endSale(list, keep);
+      const head = list.length === 1 && done === 1 ? `${optName(list[0])}: ${keep ? `sale ended, still ${money(list[0].v.price)}` : `sale ended, back to ${money(backTo(list[0]))}`}` : `Sale ended on ${done} item${done === 1 ? "" : "s"}${keep ? "" : ", their prices from before the sale back"}`;
+      if (failed.length) toastError(new Error(batchSaid(head, failed, "try them again")));
+      else toast(head);
+      setEnding(null);
+      await load();
+    } catch (e) {
+      toastError(e);
+    }
+    setBusy(false);
+  }
+  async function dropMrp(o: Opt) {
+    setBusy(true);
+    try {
+      await api.upsertVariant(o.p.id, { id: o.v.id, compare_at: null });
+      toast(`${optName(o)}: MRP no longer shown, still ${money(o.v.price)}`);
       setEnding(null);
       await load();
     } catch (e) {
@@ -404,12 +518,12 @@ export function LegacyPromotions() {
   }
   return (
     <div>
-      <Head title="Promotions">A sale is a price below the regular price (MRP), which the shop shows struck through with the saving. Pick products, type the percentage, and start it; End sale puts the regular price back.</Head>
+      <Head title="Promotions">Pick products, type the percentage, and start a sale: the price drops and the price before shows struck through. End sale puts back the price it had before the sale.</Head>
       {err && <p className="adm-err">{err}</p>}
       {may && products && (
         <section className="adm-card">
           <h2>Start a % off sale</h2>
-          <SaleTool products={products} cats={cats} onDone={load} />
+          <SaleTool products={products} cats={cats} sales={sales} onDone={load} onDirty={setToolDirty} />
         </section>
       )}
       {!may && <p className="adm-muted adm-small">Only catalogue staff change prices.</p>}
@@ -420,9 +534,9 @@ export function LegacyPromotions() {
             <span>
               {ending === "all" ? (
                 <>
-                  <span className="adm-small">End all {onSale.length}? </span>
-                  <button type="button" className="adm-btn bad" disabled={busy} onClick={() => void end(onSale, true)}>
-                    Yes, regular prices back
+                  <span className="adm-small">End all {onSale.length}? Each goes back to its price from before the sale. </span>
+                  <button type="button" className="adm-btn bad" disabled={busy} onClick={() => void end(onSale, false)}>
+                    Yes, end all
                   </button>{" "}
                   <button type="button" className="adm-btn" onClick={() => setEnding(null)}>
                     Keep them
@@ -445,7 +559,7 @@ export function LegacyPromotions() {
             <thead>
               <tr>
                 <th>Product</th>
-                <th className="r">Regular price</th>
+                <th className="r">Before the sale</th>
                 <th className="r">Sale price</th>
                 <th className="r">Off</th>
                 <th />
@@ -456,19 +570,19 @@ export function LegacyPromotions() {
                 <tr key={o.v.id}>
                   <td>{optName(o)}</td>
                   <td className="r">
-                    <s className="adm-muted">{money(o.v.compare_at ?? 0)}</s>
+                    <s className="adm-muted">{money(backTo(o))}</s>
                   </td>
                   <td className="r">
                     <b>{money(o.v.price)}</b>
                   </td>
-                  <td className="r">{o.v.compare_at ? `${Math.round((1 - o.v.price / o.v.compare_at) * 100)}%` : ""}</td>
+                  <td className="r">{backTo(o) > 0 ? `${Math.round((1 - o.v.price / backTo(o)) * 100)}%` : ""}</td>
                   <td className="r" style={{ whiteSpace: "nowrap" }}>
                     {!may ? null : ending === o.v.id ? (
                       <>
-                        <button type="button" className="adm-btn bad" disabled={busy} onClick={() => void end([o], true)}>
-                          Back to {money(o.v.compare_at ?? 0)}
+                        <button type="button" className="adm-btn bad" disabled={busy} onClick={() => void end([o], false)}>
+                          Back to {money(backTo(o))}
                         </button>{" "}
-                        <button type="button" className="adm-btn" disabled={busy} onClick={() => void end([o], false)} title="Keep the price, stop showing the MRP struck through">
+                        <button type="button" className="adm-btn" disabled={busy} onClick={() => void end([o], true)} title="Keep the sale price as the new price, stop showing the old one struck through">
                           Keep {money(o.v.price)}
                         </button>{" "}
                         <button type="button" className="adm-link" onClick={() => setEnding(null)}>
@@ -487,6 +601,31 @@ export function LegacyPromotions() {
           </table>
         )}
       </section>
+      {mrpOnly.length > 0 && (
+        <section className="adm-card adm-tablecard">
+          <h2>Shown below their MRP {<span className="adm-pagehead-n">{mrpOnly.length}</span>}</h2>
+          <p className="adm-muted adm-small">Not a sale from the tool: these options have an MRP above their price, so the shop shows the MRP struck through. Their price stays as it is either way.</p>
+          <table className="adm-table">
+            <tbody>
+              {mrpOnly.map((o) => (
+                <tr key={o.v.id}>
+                  <td>{optName(o)}</td>
+                  <td className="r">
+                    <s className="adm-muted">{money(o.v.compare_at ?? 0)}</s> <b>{money(o.v.price)}</b>
+                  </td>
+                  <td className="r">
+                    {may && (
+                      <button type="button" className="adm-link" disabled={busy} onClick={() => void dropMrp(o)}>
+                        Stop showing MRP
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
     </div>
   );
 }

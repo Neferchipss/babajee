@@ -47,9 +47,14 @@ export default function CustomerCredit({ id, aronium }: { id: string; aronium?: 
         Owes on account: <b style={{ color: got.owes > 0 ? "#f0a43a" : undefined }}>{money(got.owes)}</b>
       </p>
       {got.owes > 0 && can(role, "money") && <CollectHere id={id} owes={got.owes} aronium={aronium} onDone={(left) => setGot((g) => (g ? { ...g, owes: left } : g))} />}
+      {got.owes > 0 && !can(role, "money") && (
+        <p className={aronium ? "arc-note" : "adm-muted adm-small"} style={{ margin: "4px 0 0" }}>
+          Only owners, admins and accounts staff collect money here. Ask one of them, or take it at the till.
+        </p>
+      )}
       <label className={aronium ? "" : "adm-label"} style={{ display: "grid", gap: 4, marginTop: 8 }}>
         <span>Credit limit (₹)</span>
-        <input className="adm-input" inputMode="decimal" value={limit} disabled={!mayEdit} placeholder="The shop's default" onChange={(e) => setLimit(e.target.value.replace(/[^\d.]/g, ""))} />
+        <input className="adm-input" inputMode="decimal" value={limit} disabled={!mayEdit} title={mayEdit ? undefined : "Only owners, admins and accounts staff change credit limits"} placeholder="The shop's default" onChange={(e) => setLimit(e.target.value.replace(/[^\d.]/g, ""))} />
       </label>
       {mayEdit && limit !== got.limit && (
         <button type="button" className={aronium ? "arc-btn is-pri" : "adm-btn"} style={{ marginTop: 8 }} disabled={busy} onClick={() => void save()}>

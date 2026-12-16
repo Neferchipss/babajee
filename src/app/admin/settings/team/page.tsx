@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { when } from "@/components/admin/ui";
 import { isAdminDemo } from "@/lib/admin-api";
-import { errText } from "@/lib/orders-db";
+import { plainError } from "@/lib/plain-error";
 import { can, ROLES, roleLabel, setStaff, useStaff, type StaffMember, type StaffRole } from "@/lib/staff";
 import { getSupabase } from "@/lib/supabase";
 import AroniumUsers from "@/components/admin/shells/AroniumUsers";
@@ -19,7 +19,8 @@ function TeamPageOriginal() {
   const [team, setTeam] = useState<StaffMember[] | null>(null);
   const [err, setErr] = useState("");
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState<StaffRole>("accounts");
+  // a new person starts with the role that can't see money (orders, customers, takings)
+  const [role, setRole] = useState<StaffRole>("storefront");
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState("");
   // a role picked on a row, waiting for "Change role" (it changes what they can open at once)
@@ -43,7 +44,7 @@ function TeamPageOriginal() {
     const sb = getSupabase();
     if (!sb) return;
     const { data, error } = await sb.rpc("admin_team");
-    if (error) setErr(errText(error));
+    if (error) setErr(plainError(error, "Couldn't load the team. Check the internet connection and try again."));
     else {
       const list = ((data ?? []) as StaffMember[]).map((m) => ({ ...m, role: m.role ?? "owner" }));
       setTeam(list);
@@ -57,24 +58,28 @@ function TeamPageOriginal() {
     void load();
   }, []);
 
+  // true when it went through
   async function change(who: string, r: StaffRole | null, done: string) {
     setBusy(true);
+    let ok = false;
     try {
       await setStaff(who, r);
       toast(done);
       setRemoving("");
+      ok = true;
       await load();
     } catch (x) {
-      toastError(errText(x));
+      toastError(x);
     }
     setBusy(false);
+    return ok;
   }
 
   async function add(e: React.FormEvent) {
     e.preventDefault();
     if (!email.trim()) return;
-    await change(email.trim(), role, `${email.trim()} is now ${roleLabel(role)}`);
-    setEmail("");
+    // the email stays in the box when it fails, to fix and try again
+    if (await change(email.trim(), role, `${email.trim()} is now ${roleLabel(role)}`)) setEmail("");
   }
 
   async function track(m: StaffMember, off: boolean) {
@@ -90,7 +95,7 @@ function TeamPageOriginal() {
       });
       toast(off ? `${m.name || m.email}'s visits are no longer recorded` : `${m.name || m.email}'s visits are recorded again`);
     } catch (x) {
-      toastError(errText(x));
+      toastError(x);
     }
     setBusy(false);
   }

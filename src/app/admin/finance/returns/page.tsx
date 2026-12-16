@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useState } from "react";
 import { RangePicker } from "@/components/admin/RangePicker";
 import { lastMonth, useReturnData } from "@/lib/gst-returns-check";
-import { isoDay } from "@/lib/dates";
 import { errText } from "@/lib/orders-db";
 import { getReceipt, listReceipts } from "@/lib/stock-in/db";
 import { purchasesCsv } from "@/lib/stock-in/purchases-csv";
@@ -28,14 +27,12 @@ export default function ReturnsPage() {
 
 function ReturnsOriginal() {
   // the month you file: last month
-  const [range, setRange] = useState(() => ({ id: "custom", ...lastMonth() }));
+  const [range, setRange] = useState(() => ({ id: "lastmonth", ...lastMonth() }));
   const [making, setMaking] = useState<"" | "returns" | "registers" | "purchases">("");
   const [err, setErr] = useState("");
   const [tick, setTick] = useState(0);
   // what to check before filing, worked out as soon as the period is picked
   const check = useReturnData(range.from, range.to, tick);
-  const last = lastMonth();
-  const isLast = range.from === last.from && range.to === last.to;
 
   async function returns(which: "returns" | "registers") {
     setMaking(which);
@@ -73,14 +70,6 @@ function ReturnsOriginal() {
         <p>It starts on last month, the one you file. Check the list below, download, and hand it to the CA. Built from the invoices, credit notes and supplier bills in the shop; check with the CA before filing.</p>
       </header>
       <div className="anx-bar">
-        <div className="adm-chips" role="group" aria-label="Month">
-          <button type="button" className={`adm-chip ${isLast ? "is-on" : ""}`} onClick={() => setRange({ id: "custom", ...last })}>
-            Last month
-          </button>
-          <button type="button" className={`adm-chip ${range.from === isoDay(0).slice(0, 8) + "01" && range.to === isoDay(0) ? "is-on" : ""}`} onClick={() => setRange({ id: "custom", from: isoDay(0).slice(0, 8) + "01", to: isoDay(0) })}>
-            This month so far
-          </button>
-        </div>
         <RangePicker value={range} onChange={setRange} />
       </div>
       {err && <p className="adm-err">{err}</p>}

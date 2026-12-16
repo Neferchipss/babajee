@@ -61,6 +61,8 @@ export default function AroniumMessages() {
       const { error } = await getSupabase()!.from("support_messages").update({ status, note: n }).eq("id", m.id);
       if (error) throw error;
       setRows((r) => (r ?? []).map((x) => (x.id === m.id ? { ...x, status, note: n } : x)));
+      // the open panel follows, so a saved note doesn't count as unsaved
+      setView((v) => (v && v.id === m.id ? { ...v, status, note: n } : v));
       setDrafts((d) => {
         const next = { ...d };
         delete next[m.id];
@@ -194,6 +196,8 @@ export default function AroniumMessages() {
         width="mid"
         saveLabel="Save note"
         canSave={!!view && note.trim() !== view.note}
+        saveReason={view && note.trim() === view.note ? "Type or change the staff note first" : undefined}
+        dirty={!!view && note.trim() !== view.note}
         onSave={() => {
           if (view) void mark(view, view.status, note.trim(), "Note saved");
           setView(null);

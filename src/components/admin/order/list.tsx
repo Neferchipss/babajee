@@ -29,6 +29,32 @@ export const TABS: { id: string; label: string; note: string; step?: Step; match
   { id: "counter", label: "Counter sales", note: "Sales rung up at the shop's counter on the Till: paid and handed over on the spot. Open one to print its receipt or refund it.", match: (o) => o.channel === "counter" },
 ];
 
+// A search looks through every order, whatever the tab: a match in another
+// tab is shown with where it sits. Phone numbers are compared by their digits.
+export function searchHit(o: Order, q: string): boolean {
+  const s = q.trim().toLowerCase();
+  if (!s) return true;
+  const digits = s.replace(/\D/g, "");
+  return (
+    o.order_number.toLowerCase().includes(s) ||
+    o.contact_name.toLowerCase().includes(s) ||
+    (digits.length >= 3 && o.contact_phone.replace(/\D/g, "").includes(digits)) ||
+    o.contact_email.toLowerCase().includes(s) ||
+    (o.invoice_number ?? "").toLowerCase().includes(s) ||
+    (o.address_city ?? "").toLowerCase().includes(s)
+  );
+}
+// the step that moves an order on from its own tab (not Requests/Problems,
+// which open the order or its request)
+export function stepOf(o: Order): Step | undefined {
+  return TABS.find((t) => t.step && t.match(o) && !["requests", "problems"].includes(t.id))?.step;
+}
+// the tab an order sits in (its kind of work), for search results
+export function tabOf(o: Order): string {
+  const t = TABS.find((x) => !["all", "counter"].includes(x.id) && x.match(o));
+  return t?.label ?? (o.channel === "counter" ? "Counter sales" : "All orders");
+}
+
 // what a ticked group can be moved to, given the tab they are in (marking
 // paid is one order at a time: each needs how it was paid, 0056). Shipping
 // asks for one courier and a tracking number each first.

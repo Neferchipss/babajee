@@ -385,7 +385,7 @@ html[data-adm-shell="aronium"] .sx-announce {
   .ar-burger {
     display: grid;
   }
-  .ar-back,
+  /* the back arrow and the close cross stay on a phone: the way out of a screen */
   .ar-title-root,
   .ar-title-root + span,
   .ar-fold {
@@ -419,10 +419,17 @@ html[data-adm-shell="aronium"] .sx-announce {
     font-size: 16px;
   }
   .ar-search {
-    flex: 0 1 44%;
+    flex: 0 1 40%;
   }
-  .ar-close {
-    display: none;
+  .ar-title {
+    flex: 1 1 0;
+  }
+  .ar-burger,
+  .ar-back,
+  .ar-close,
+  .ar-help {
+    width: 44px;
+    height: 44px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -2,13 +2,13 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { mainPrice, needsOf } from "@/components/admin/ProductEditor";
+import { EditablePrice, mainPrice, needsOf, setMainPrice } from "@/components/admin/ProductEditor";
 import AroniumProductEditor, { blankProduct } from "./AroniumProductEditor";
 import ProductTable, { type NewRow } from "@/components/admin/ProductTable";
 import { printGrid } from "@/components/admin/print/printing";
 import { toast, toastError } from "@/components/admin/Toaster";
-import { Dialog, money, SortTh, useSort } from "@/components/admin/ui";
-import { setStatusMany, STATUS_WORD } from "@/components/admin/editor/ProductBasics";
+import { askDiscard, Dialog, money, SortTh, useSort } from "@/components/admin/ui";
+import { setStatusMany, STATUS_WORD, undoStatusMany } from "@/components/admin/editor/ProductBasics";
 import { DeleteCategoryDialog, DeleteProductsDialog } from "@/components/admin/product/CatalogueDialogs";
 import { adminApi } from "@/lib/admin-api";
 import { type AdminCategory, type AdminProduct, type ProductStatus } from "@/lib/admin-data";
@@ -17,7 +17,7 @@ import { download } from "@/lib/orders-csv";
 import { errText, getSettings, unitsSold } from "@/lib/orders-db";
 import { slugify } from "@/lib/slug";
 import { can, useStaff } from "@/lib/staff";
-import { ArIcon, ArToolbar, menuOf, useArKeys, useArMenu, type ArMenuItem } from "./aronium-kit";
+import { ArIcon, ArSwitch, ArToolbar, menuOf, useArKeys, useArMenu, type ArMenuItem } from "./aronium-kit";
 import "@/components/admin/admin-products.css";
 import "./aronium-screens-a.css";
 
@@ -93,6 +93,35 @@ export default function AroniumProducts({ startAdding = false }: { startAdding?:
     }
   });
   const [adding, setAdding] = useState(startAdding);
+  // the open editor has unsaved typing: opening another product, or a new
+  // one, asks first (the editor itself asks on ×, Cancel and Escape)
+  const [edDirty, setEdDirty] = useState(false);
+  const openOne = (id: string | null) => {
+    if (id !== openId && !askDiscard(edDirty)) return;
+    setEdDirty(false);
+    setOpenId(id);
+  };
+  const startAdd = () => {
+    if (!askDiscard(edDirty)) return;
+    setEdDirty(false);
+    setAdding(true);
+  };
+  // a new group made from the editor's Group list
+  const newGroupFromEditor = async (name: string) => {
+    let slug = slugify(name);
+    for (let n = 2; cats.some((c) => c.slug === slug); n++) slug = `${slugify(name)}-${n}`;
+    await api.createCategory({ slug, name, sort_order: cats.length });
+    const fresh = await api.listCategories();
+    setCats(fresh);
+    const made = fresh.find((c) => c.slug === slug);
+    if (!made) throw new Error("The group was added but couldn't be read back. Refresh the list.");
+    return made.id;
+  };
+  const closeEditor = () => {
+    setEdDirty(false);
+    setOpenId(null);
+    setAdding(false);
+  };
   // a new group, named in place (no trip to Product groups)
   const [newGroup, setNewGroup] = useState<string | null>(null);
   const [delGroup, setDelGroup] = useState<AdminCategory | null>(null);
@@ -229,19 +258,53 @@ export default function AroniumProducts({ startAdding = false }: { startAdding?:
   const allTicked = sorted.length > 0 && sorted.every((p) => picked.has(p.id));
 
   // the selected products' status, together (as the ordinary page's Select)
-  async function bulk(status: ProductStatus) {
-    const list = chosen.length ? chosen : one ? [one] : [];
+  async function bulk(status: ProductStatus, only?: AdminProduct) {
+    const list = only ? [only] : chosen.length ? chosen : one ? [one] : [];
     if (!list.length) return;
     setBusy(true);
     try {
       // the one publish rule: any without a selling price are skipped and named
       const r = await setStatusMany(api, list, status);
-      toast(r.message, { tone: r.skipped.length ? "info" : "ok" });
+      toast(r.message, {
+        tone: r.skipped.length ? "info" : "ok",
+        undo: r.changed.length
+          ? async () => {
+              try {
+                toast(await undoStatusMany(api, r.changed));
+                await load();
+              } catch (e) {
+                toastError(e);
+              }
+            }
+          : undefined,
+      });
       await load();
     } catch (e) {
       toastError(e);
     }
     setBusy(false);
+  }
+  // a price typed on the row: the options on the main price follow (as the ordinary page)
+  async function priceRow(p: AdminProduct, price: number) {
+    try {
+      await setMainPrice(api, p, price);
+      const fresh = await api.getProduct(p.id);
+      if (fresh) replace(fresh);
+      toast(`${p.name}: price ${price ? money(price) : "cleared"}`, {
+        undo: async () => {
+          try {
+            await Promise.all(p.variants.map((v) => api.upsertVariant(p.id, { id: v.id, price: v.price })));
+            const back = await api.getProduct(p.id);
+            if (back) replace(back);
+            toast(`Undone: ${p.name} back to ${money(mainPrice(p))}`);
+          } catch (e) {
+            toastError(e);
+          }
+        },
+      });
+    } catch (e) {
+      toastError(e);
+    }
   }
   const askDelete = () => {
     const list = chosen.length ? chosen : one ? [one] : [];
@@ -294,10 +357,10 @@ export default function AroniumProducts({ startAdding = false }: { startAdding?:
     const many = n > 1 ? ` ${n}` : "";
     return menuOf(
       [
-        { label: "New product", key: "Ctrl+N", onClick: () => setAdding(true) },
+        { label: "New product", key: "Ctrl+N", onClick: () => startAdd() },
         { label: "New group", onClick: () => setNewGroup("") },
       ],
-      [{ label: "Edit", disabled: !p || n > 1, onClick: () => p && setOpenId(p.id) }],
+      [{ label: "Edit", disabled: !p || n > 1, onClick: () => p && openOne(p.id) }],
       [
         { label: "Import", onClick: () => router.push("/admin/products/import") },
         { label: "Export", onClick: exportCsv, disabled: !sorted.length },
@@ -316,7 +379,7 @@ export default function AroniumProducts({ startAdding = false }: { startAdding?:
       [{ label: "Refresh", key: "F5", onClick: () => void load() }],
     );
   };
-  useArKeys({ add: () => setAdding(true), refresh: () => void load(), del: askDelete, edit: () => one && setOpenId(one.id) });
+  useArKeys({ add: () => startAdd(), refresh: () => void load(), del: askDelete, edit: () => one && openOne(one.id) });
   const nSel = chosen.length || (one ? 1 : 0);
   const sOf = nSel > 1 ? ` (${nSel})` : "";
 
@@ -325,8 +388,8 @@ export default function AroniumProducts({ startAdding = false }: { startAdding?:
       {/* the actions people use; the selection's ones say why while nothing is picked */}
       <ArToolbar
         tools={[
-          { icon: "add", label: "New product", onClick: () => setAdding(true) },
-          { icon: "edit", label: "Edit product", disabled: !one, reason: "Pick a product in the list first.", onClick: () => one && setOpenId(one.id) },
+          { icon: "add", label: "New product", onClick: () => startAdd() },
+          { icon: "edit", label: "Edit product", disabled: !one, reason: "Pick a product in the list first.", onClick: () => one && openOne(one.id) },
           { icon: "paid", label: `Put on the shop${sOf}`, disabled: !nSel || busy, reason: "Pick a product in the list first.", onClick: () => void bulk("published"), title: "Needs a selling price; any without one are skipped" },
           { icon: "edit", label: `Make draft${sOf}`, disabled: !nSel || busy, reason: "Pick a product in the list first.", onClick: () => void bulk("draft") },
           { icon: "box", label: `Archive${sOf}`, disabled: !nSel || busy, reason: "Pick a product in the list first.", onClick: () => void bulk("archived") },
@@ -395,7 +458,7 @@ export default function AroniumProducts({ startAdding = false }: { startAdding?:
                 selected={picked}
                 openId={openId}
                 onToggle={tickRow}
-                onOpen={(id) => setOpenId(id === openId ? null : id)}
+                onOpen={(id) => openOne(id === openId ? null : id)}
                 onCreate={tableAdd}
                 onDelete={mayDelete ? (p) => setDeleting([p]) : undefined}
                 category={cat}
@@ -457,12 +520,12 @@ export default function AroniumProducts({ startAdding = false }: { startAdding?:
                         onDoubleClick={() => {
                           setSel(p.id);
                           setPicked(new Set([p.id]));
-                          setOpenId(p.id);
+                          openOne(p.id);
                         }}
                         onKeyDown={(e) => {
                           if (e.key === "Enter") {
                             setSel(p.id);
-                            setOpenId(p.id);
+                            openOne(p.id);
                           } else if (e.key === " ") {
                             e.preventDefault();
                             tickRow(p.id);
@@ -477,10 +540,25 @@ export default function AroniumProducts({ startAdding = false }: { startAdding?:
                         <td>{catName(p.category_id)}</td>
                         <td>{v[0]?.barcode ?? ""}</td>
                         <td className="r">{v.length}</td>
-                        <td className="r">{mainPrice(p) ? money(mainPrice(p)) : ""}</td>
+                        {/* the price and the status change right on the row (as the ordinary page's cards); Enter saves */}
+                        <td className="r arp-cell" onDoubleClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                          <EditablePrice className="arp-price" value={mainPrice(p)} label={`${p.name} price`} onSave={(price) => void priceRow(p, price)} />
+                        </td>
                         <td className="r">{p.gst_rate == null ? "" : `${p.gst_rate}%`}</td>
                         <td className={`r ${st !== null && st <= 0 ? "arp-out" : ""}`}>{st ?? ""}</td>
-                        <td>{STATUS_WORD[p.status]}</td>
+                        <td className="arp-cell" onDoubleClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                          {p.status === "archived" ? (
+                            STATUS_WORD[p.status]
+                          ) : (
+                            <ArSwitch
+                              on={p.status === "published"}
+                              disabled={busy}
+                              label={STATUS_WORD[p.status]}
+                              title={p.status === "published" ? "On the shop: switch off to make it a draft" : "Draft: switch on to put it on the shop (needs a selling price)"}
+                              onChange={(v) => void bulk(v ? "published" : "draft", p)}
+                            />
+                          )}
+                        </td>
                       </tr>
                     );
                   })}
@@ -489,7 +567,7 @@ export default function AroniumProducts({ startAdding = false }: { startAdding?:
               {rows && !shown.length && (
                 <div className="arp-empty">
                   <p>{q ? "No product matches the search" : need !== "all" ? `Nothing here: no product in view is ${NEED_LABEL[need].toLowerCase()}` : "Selected group contains no products"}</p>
-                  <button type="button" onClick={() => setAdding(true)}>
+                  <button type="button" onClick={() => startAdd()}>
                     Add new product
                   </button>
                 </div>
@@ -507,7 +585,9 @@ export default function AroniumProducts({ startAdding = false }: { startAdding?:
           api={api}
           catalogue={rows ?? []}
           onChanged={replace}
-          onClose={() => setOpenId(null)}
+          onClose={closeEditor}
+          onDirty={setEdDirty}
+          onNewGroup={newGroupFromEditor}
           nav={{
             at: at + 1,
             of: sorted.length,
@@ -531,17 +611,19 @@ export default function AroniumProducts({ startAdding = false }: { startAdding?:
         />
       )}
 
-      {/* New product: Aronium's slide-in, empty, in the group picked in the tree; made on Save */}
+      {/* New product: Aronium's slide-in, empty, in the group picked in the tree (or none: it asks); made on Save */}
       {/* once the groups are in, so it starts in a real one */}
       {adding && cats.length > 0 && (
         <AroniumProductEditor
           key="new"
-          product={blankProduct(cat || cats[0]?.id || "", nextCode)}
+          product={blankProduct(cat, nextCode)}
           categories={cats}
           api={api}
           catalogue={rows ?? []}
           onChanged={replace}
-          onClose={() => setAdding(false)}
+          onClose={closeEditor}
+          onDirty={setEdDirty}
+          onNewGroup={newGroupFromEditor}
           create={{
             make: async (name, categoryId) => {
               let slug = slugify(name);

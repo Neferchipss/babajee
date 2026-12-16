@@ -9,7 +9,9 @@ import { Dialog, money, SortTh, StatusPill, useSort, when } from "@/components/a
 import { STATUSES } from "@/lib/order-status";
 import { useAuth } from "@/lib/auth";
 import { contactsFor, errText, getSettings, LIST_CAP, listOrders, updateOrder, withFound, type Order, type OrderContact } from "@/lib/orders-db";
-import { askedFirst, BULK, ExportForm, openRequest, rememberList, TABS, telOf, useServerSearch, waiting, waOf, type Step } from "@/components/admin/order/list";
+import { askedFirst, BULK, ExportForm, openRequest, rememberList, searchHit, stepOf, tabOf, TABS, telOf, useServerSearch, waiting, waOf, type Step } from "@/components/admin/order/list";
+import { RequestForm } from "@/components/admin/order/Request";
+import { invoiceSrc, printFrame } from "@/components/admin/print/printing";
 import { bulkSummary, runEach, ShipForm, type BulkResult } from "@/components/admin/order/Ship";
 import AroniumOrders from "@/components/admin/shells/AroniumOrders";
 import { useAdminStyle } from "@/lib/admin-style";
@@ -50,6 +52,10 @@ function Orders() {
   const [logging, setLogging] = useState<Order | null>(null);
   // shipping from the list: one order's "Ship…", or the ticked ones
   const [shipping, setShipping] = useState<Order[] | null>(null);
+  // a customer's request answered from the list
+  const [answering, setAnswering] = useState<Order | null>(null);
+  // whether the open dialog's form has anything typed
+  const [formDirty, setFormDirty] = useState(false);
 
   const load = () =>
     listOrders()
@@ -81,21 +87,13 @@ function Orders() {
   // a search also asks the database, so orders older than the newest 1000 are found
   const { found, looking } = useServerSearch(q);
   const all = useMemo(() => withFound(rows, found), [rows, found]);
+  // a search looks through every order, whatever the tab; each match says where it sits
+  const searching = !!q.trim();
   const shown = useMemo(() => {
     const t = TABS.find((x) => x.id === tab) ?? TABS[0];
-    const s = q.trim().toLowerCase();
-    const list = t.id === "pending" ? [...(all ?? [])].sort((a, b) => a.created_at.localeCompare(b.created_at)) : (all ?? []);
-    return list.filter(
-      (o) =>
-        t.match(o) &&
-        (!s ||
-          o.order_number.toLowerCase().includes(s) ||
-          o.contact_name.toLowerCase().includes(s) ||
-          o.contact_phone.replace(/\D/g, "").includes(s.replace(/\D/g, "") || "§") ||
-          o.contact_email.toLowerCase().includes(s) ||
-          (o.invoice_number ?? "").toLowerCase().includes(s)),
-    );
-  }, [all, tab, q]);
+    const list = t.id === "pending" && !searching ? [...(all ?? [])].sort((a, b) => a.created_at.localeCompare(b.created_at)) : (all ?? []);
+    return list.filter((o) => (searching ? searchHit(o, q) : t.match(o)));
+  }, [all, tab, q, searching]);
 
   const { sorted, sort, toggle: sortBy } = useSort(shown, {
     order: { get: (o) => Number(o.order_number.replace(/\D/g, "")) || o.order_number },
@@ -112,6 +110,7 @@ function Orders() {
   // the row's own next step, without opening the order
   async function step(o: Order, s: Step) {
     if (s.to === "ship") return setShipping([o]);
+    if (s.to === "open" && openRequest(o)) return setAnswering(o);
     if (s.to === "open") return router.push(`/admin/orders/view?id=${o.id}`);
     if (s.to === "paid") return setPaying(o);
     setMoving(o.id);
@@ -197,12 +196,12 @@ function Orders() {
         )}
         {picked.size > 0 && (
           <>
-            <Link href={`/admin/orders/print?ids=${[...picked].join(",")}&doc=invoice`} className="adm-btn" target="_blank">
+            <button type="button" className="adm-btn" onClick={() => printFrame(invoiceSrc([...picked], "invoice"), ".prt-page", (m) => toastError(new Error(m)))} title="Prints here, without opening a new tab">
               Invoices ({picked.size})
-            </Link>
-            <Link href={`/admin/orders/print?ids=${[...picked].join(",")}&doc=slip`} className="adm-btn" target="_blank">
+            </button>
+            <button type="button" className="adm-btn" onClick={() => printFrame(invoiceSrc([...picked], "slip"), ".prt-page", (m) => toastError(new Error(m)))} title="Prints here, without opening a new tab">
               Packing slips ({picked.size})
-            </Link>
+            </button>
           </>
         )}
         <button type="button" className="adm-btn" disabled={!shown.length} onClick={() => setExporting(true)}>
@@ -242,13 +241,30 @@ function Orders() {
           />
         )}
       </Dialog>
-      <Dialog open={paying !== null} onClose={() => setPaying(null)}>
+      <Dialog open={answering !== null} onClose={() => (setAnswering(null), setFormDirty(false))} dirty={answering !== null && formDirty} wide>
+        {answering && (
+          <RequestForm
+            order={answering}
+            onDirty={setFormDirty}
+            onCancel={() => (setAnswering(null), setFormDirty(false))}
+            onDone={(said) => {
+              setAnswering(null);
+              setFormDirty(false);
+              toast(said);
+              void load();
+            }}
+          />
+        )}
+      </Dialog>
+      <Dialog open={paying !== null} onClose={() => (setPaying(null), setFormDirty(false))} dirty={paying !== null && formDirty}>
         {paying && (
           <MarkPaidForm
             order={paying}
             methods={methods}
-            onCancel={() => setPaying(null)}
+            onDirty={setFormDirty}
+            onCancel={() => (setPaying(null), setFormDirty(false))}
             onDone={() => {
+              setFormDirty(false);
               toast(`${paying.order_number} marked as paid`);
               setPaying(null);
               void load();
@@ -256,13 +272,15 @@ function Orders() {
           />
         )}
       </Dialog>
-      <Dialog open={logging !== null} onClose={() => setLogging(null)}>
+      <Dialog open={logging !== null} onClose={() => (setLogging(null), setFormDirty(false))} dirty={logging !== null && formDirty}>
         {logging && (
           <LogContactForm
             order={logging}
             userId={user?.id}
-            onCancel={() => setLogging(null)}
+            onDirty={setFormDirty}
+            onCancel={() => (setLogging(null), setFormDirty(false))}
             onDone={() => {
+              setFormDirty(false);
               toast(`Logged on ${logging.order_number}`);
               setLogging(null);
               void load();
@@ -273,7 +291,7 @@ function Orders() {
 
       <div className="adm-card adm-tablecard">
         {rows && shown.length === 0 ? (
-          <p className="adm-empty">{rows.length === 0 ? "No orders yet. They appear here the moment a customer checks out." : looking ? "Searching all orders…" : "No orders match."}</p>
+          <p className="adm-empty">{rows.length === 0 ? "No orders yet. They appear here the moment a customer checks out." : looking ? "Searching all orders…" : searching ? "No order matches, in any tab." : "Nothing here right now."}</p>
         ) : (
           <table className="adm-table ord-table">
             <thead>
@@ -287,7 +305,7 @@ function Orders() {
                 <SortTh k="status" label="Status" sort={sort} onSort={sortBy} />
                 <SortTh k="items" label="Items" sort={sort} onSort={sortBy} />
                 <SortTh k="total" label="Total" sort={sort} onSort={sortBy} right />
-                {here.step && <th aria-label="Next step" />}
+                {(here.step || searching) && <th aria-label="Next step" />}
               </tr>
             </thead>
             <tbody>
@@ -315,7 +333,7 @@ function Orders() {
                     <td className="c-who">
                       {o.contact_name}
                       <div className="adm-muted adm-small">{o.address_city}</div>
-                      {tab === "pending" && (
+                      {o.status === "pending" && (tab === "pending" || searching) && (
                         <>
                           <div className="pay-reach">
                             <a href={`tel:${telOf(o.contact_phone)}`}>Call</a>
@@ -349,6 +367,7 @@ function Orders() {
                         </div>
                       )}
                       {o.status === "shipped" && o.delivery_failed_at && <div className="adm-small adm-asked">Delivery failed</div>}
+                      {searching && !here.match(o) && <div className="adm-small adm-muted">In {tabOf(o)}</div>}
                     </td>
                     <td className="adm-muted" data-hide-sm>
                       {items} item{items === 1 ? "" : "s"}
@@ -356,17 +375,22 @@ function Orders() {
                     <td className="r c-total">
                       <strong>{money(o.total)}</strong>
                     </td>
-                    {here.step && (
+                    {(here.step || searching) && (
                       <td className="r c-step">
-                        {openRequest(o) && here.step.to !== "open" ? (
-                          // the customer asked to cancel or return: that comes first
-                          <Link href={href} className="adm-btn adm-btn-sm is-warn">
+                        {openRequest(o) && here.step?.to !== "open" ? (
+                          // the customer asked to cancel or return: that comes first, answered right here
+                          <button type="button" className="adm-btn adm-btn-sm is-warn" onClick={() => setAnswering(o)}>
                             Review request
-                          </Link>
-                        ) : (
-                          <button type="button" className="adm-btn adm-btn-sm" disabled={moving === o.id || busy} onClick={() => step(o, here.step!)}>
-                            {moving === o.id ? "Saving" : here.step.label}
                           </button>
+                        ) : (
+                          (() => {
+                            const s = here.step && here.match(o) ? here.step : stepOf(o);
+                            return s ? (
+                              <button type="button" className="adm-btn adm-btn-sm" disabled={moving === o.id || busy} onClick={() => step(o, s)}>
+                                {moving === o.id ? "Saving" : s.label}
+                              </button>
+                            ) : null;
+                          })()
                         )}
                       </td>
                     )}
@@ -377,6 +401,11 @@ function Orders() {
           </table>
         )}
       </div>
+      {searching && rows && (
+        <p className="adm-muted adm-small" style={{ marginTop: 8 }}>
+          Searching every order, not only {here.label.toLowerCase()}. Clear the search to see the tab again.
+        </p>
+      )}
       {rows && rows.length >= LIST_CAP && !q.trim() && (
         <p className="adm-muted adm-small" style={{ marginTop: 8 }}>
           Showing the newest {LIST_CAP} orders. Search finds older ones by number, name, phone, email or invoice.

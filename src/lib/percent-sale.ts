@@ -28,3 +28,13 @@ export function saleOf(v: Priced, pct: number): Priced | null {
 export function endSaleOf(v: Priced): Priced {
   return { price: regularOf(v), compare_at: null };
 }
+
+// Edit prices (Price lists, both designs): up or down by pct%, then rounded
+// to the next (higher) or previous (lower) multiple of `to` rupees (0: to the
+// paisa). Never below ₹0.
+export type PriceChange = { up: boolean; by: number; to: number; higher: boolean };
+export function changedPrice(price: number, c: PriceChange) {
+  const x = price * (1 + ((c.up ? 1 : -1) * c.by) / 100);
+  if (!c.to) return Math.max(0, Math.round(x * 100) / 100);
+  return Math.max(0, (c.higher ? Math.ceil(x / c.to - 1e-9) : Math.floor(x / c.to + 1e-9)) * c.to);
+}

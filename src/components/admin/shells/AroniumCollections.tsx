@@ -20,6 +20,7 @@ import {
 } from "@/lib/collections";
 import { errText } from "@/lib/orders-db";
 import "@/components/admin/admin-products.css";
+import "./aronium-screens-a.css";
 import { ArEmpty, ArGrid, ArScreen, ArSection, ArSwitch, ArToolbar, menuOf, stdMenu, Tick, useArKeys, type ArCol } from "./aronium-kit";
 import { ArField, ArHelp, ArInfo, ArPanel } from "./aronium-help";
 import { ArConfirm } from "./aronium-d-kit";
@@ -46,8 +47,6 @@ export default function AroniumCollections() {
   const [edit, setEdit] = useState<Collection | null>(null);
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState("");
-  // a new collection: on the shop straight away, or kept off it to fill first
-  const [showNew, setShowNew] = useState(false);
   const [busy, setBusy] = useState(false);
   const [del, setDel] = useState<Collection | null>(null);
   const [find, setFind] = useState("");
@@ -96,7 +95,9 @@ export default function AroniumCollections() {
       toastError(errText(e));
     }
   }
-  async function add(name = newName) {
+  // a new collection: Add and show (on the shop straight away, as the
+  // ordinary page's), or Add, kept off the shop to fill first
+  async function add(name = newName, showNew = true) {
     if (!name.trim()) return;
     setBusy(true);
     try {
@@ -147,7 +148,13 @@ export default function AroniumCollections() {
     [ids[k], ids[k + d]] = [ids[k + d], ids[k]];
     void save(open, { product_ids: ids });
   };
-  const takeOut = (p: AdminProduct) => open && save(open, { product_ids: open.product_ids.filter((x) => x !== p.id) });
+  // taken out at once, with Undo while the notice shows
+  const takeOut = (p: AdminProduct) => {
+    if (!open) return;
+    const without = open.product_ids.filter((x) => x !== p.id);
+    void save(open, { product_ids: without });
+    toast(`${p.name} taken out of ${open.name}`, { undo: () => void save({ ...open, product_ids: without }, { product_ids: open.product_ids }, `${p.name} is back in ${open.name}`) });
+  };
   useArKeys({ add: () => setAdding(true), del: open ? () => setDel(open) : undefined, edit: open ? () => setEdit(open) : undefined, refresh: load });
 
   const cols: ArCol<Collection>[] = [
@@ -275,15 +282,23 @@ export default function AroniumCollections() {
         open={adding}
         title="New collection"
         width="narrow"
-        saveLabel="Add"
+        saveLabel="Add and show"
         canSave={!busy && !!newName.trim()}
-        onSave={() => void add()}
+        saveReason="Type a name first"
+        dirty={!busy && !!newName.trim()}
+        onSave={() => void add(newName, true)}
         onClose={() => setAdding(false)}
       >
         <ArField label="Name">
           <input className="adm-input" value={newName} maxLength={60} placeholder="e.g. Staff picks" onChange={(e) => setNewName(e.target.value)} autoFocus />
         </ArField>
-        <ArSwitch on={showNew} label={showNew ? "Show on the shop now" : "Off the shop until switched on (to fill it first)"} onChange={setShowNew} />
+        <p className="ara-help">
+          Add and show puts it on the shop now.{" "}
+          <button type="button" className="arpx-link" disabled={busy || !newName.trim()} title={newName.trim() ? undefined : "Type a name first"} onClick={() => void add(newName, false)}>
+            Add it off the shop instead
+          </button>{" "}
+          to fill it first.
+        </p>
         {!rows.length && (
           <>
             <ArInfo>Start with one of these, or name your own.</ArInfo>
@@ -359,6 +374,7 @@ function EditPanel({
       tab={tab}
       onTab={setTab}
       canSave={!!dirty}
+      dirty={!!dirty}
       onSave={async () => {
         await onSave(c, { name: name.trim() || c.name, tagline: tagline.trim() }, "Saved");
         onClose();

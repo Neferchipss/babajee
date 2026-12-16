@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 
-import { errText } from "@/lib/orders-db";
+import { errText, getSettings } from "@/lib/orders-db";
+import ProductStock from "@/components/admin/stock/ProductStock";
+import { Dialog } from "@/components/admin/ui";
 import { useEffect, useRef, useState } from "react";
 import { type AdminCategory, type AdminProduct } from "@/lib/admin-data";
-import { isAdminDemo } from "@/lib/admin-api";
 import { toast, toastError } from "@/components/admin/Toaster";
-import { Api, STATUSES, blockedText, factsOf, mainPrice, needsOf, publishCheck, warnText } from "./editor/ProductBasics";
+import { Api, STATUSES, blockedText, factsOf, keepQuery, mainPrice, needsOf, publishCheck, warnText } from "./editor/ProductBasics";
 import { AddPhotos, PhotoGroup } from "./editor/Photos";
 import { useBoxes, usePhotoManager } from "./editor/useProductParts";
 import { HsnField, Pricing } from "./editor/Pricing";
@@ -109,6 +110,12 @@ export default function ProductEditor({
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const savedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // Add stock / Stock adjustment, in a dialog over the panel; the shop's GST slab for its form
+  const [stockOpen, setStockOpen] = useState(false);
+  const [shopRate, setShopRate] = useState(18);
+  useEffect(() => {
+    getSettings().then((s) => setShopRate(s.gst_rate), () => {});
+  }, []);
 
   async function run(work: () => Promise<unknown>) {
     setStatus("saving");
@@ -132,7 +139,7 @@ export default function ProductEditor({
   // Esc closes; Alt + arrows step through the products
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && onClose) onClose();
+      if (e.key === "Escape" && onClose && !document.querySelector("dialog[open]")) onClose();
       if (e.altKey && e.key === "ArrowRight") nav?.next?.();
       if (e.altKey && e.key === "ArrowLeft") nav?.prev?.();
     };
@@ -142,7 +149,7 @@ export default function ProductEditor({
 
   const { boxMode, setup: boxSetup, addBox, enable: enableBoxes } = useBoxes(product, categories, api, run);
   // the one publish rule: a name and a price are needed; a photo and an HSN code are warned about
-  const fullHref = `/admin/products/edit?id=${product.id}${isAdminDemo() ? "&demo=1" : ""}`;
+  const fullHref = keepQuery(`/admin/products/edit?id=${product.id}`);
   async function changeStatus(s: (typeof STATUSES)[number][0]) {
     const c = publishCheck(factsOf(product));
     if (s === "published" && !c.ok) {
@@ -179,7 +186,7 @@ export default function ProductEditor({
           {status === "saving" ? "Saving" : status === "saved" ? "Saved" : ""}
         </span>
         {sheet && (
-          <Link className="ape-chip ape-full" href={`/admin/products/edit?id=${product.id}${isAdminDemo() ? "&demo=1" : ""}`}>
+          <Link className="ape-chip ape-full" href={fullHref}>
             Open full page
           </Link>
         )}
@@ -273,9 +280,9 @@ export default function ProductEditor({
                 </li>
               ))}
           </ul>
-          <Link className="ape-chip" href={`/admin/inventory/stock?product=${product.id}${isAdminDemo() ? "&demo=1" : ""}`}>
-            Add or adjust stock in Inventory
-          </Link>
+          <button type="button" className="ape-chip" onClick={() => setStockOpen(true)}>
+            + Add or adjust stock
+          </button>
         </section>
 
         <section className="ape-fields">
@@ -322,6 +329,19 @@ export default function ProductEditor({
           Description, type and sub-categories, codes, collections and the search listing are on the <Link href={fullHref}>full page</Link>.
         </p>
       </div>
+      <Dialog open={stockOpen} onClose={() => setStockOpen(false)} wide>
+        {stockOpen && (
+          <div style={{ display: "grid", gap: 8 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+              <b>{product.name}</b>
+              <button type="button" className="adm-btn" onClick={() => setStockOpen(false)}>
+                Done
+              </button>
+            </div>
+            <ProductStock product={product} rules={{ rate: product.gst_rate ?? shopRate }} onChanged={() => void run(async () => {})} />
+          </div>
+        )}
+      </Dialog>
     </div>
   );
 }

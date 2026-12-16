@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { Dialog } from "@/components/admin/ui";
 import { isAdminDemo } from "@/lib/admin-api";
-import { errText } from "@/lib/orders-db";
+import { plainError } from "@/lib/plain-error";
 import { can, ROLES, roleLabel, setStaff, useStaff, type Area, type StaffMember, type StaffRole } from "@/lib/staff";
 import { getSupabase } from "@/lib/supabase";
 import { ArGrid, ArScreen, ArSwitch, ArToolbar, Tick, useArKeys, type ArCol, type ArMenuItem } from "./aronium-kit";
@@ -33,7 +33,6 @@ function Users() {
   const [team, setTeam] = useState<StaffMember[] | null>(null);
   const [err, setErr] = useState("");
   const [sel, setSel] = useState<string | null>(null);
-  const [inactive, setInactive] = useState(false);
   const [panel, setPanel] = useState<{ m: StaffMember | null } | null>(null);
   const [removing, setRemoving] = useState<StaffMember | null>(null);
   // accounts kept out of visits and analytics (0046), switched here (0079)
@@ -52,7 +51,7 @@ function Users() {
     const sb = getSupabase();
     if (!sb) return Promise.resolve();
     return Promise.resolve(sb.rpc("admin_team")).then(async ({ data, error }) => {
-      if (error) return setErr(errText(error));
+      if (error) return setErr(plainError(error, "Couldn't load the team. Check the internet connection and try again."));
       const list = ((data ?? []) as StaffMember[]).map((m) => ({ ...m, role: m.role ?? "owner" }));
       setTeam(list);
       const h = await sb.from("profiles").select("id, hidden").in("id", list.map((m) => m.id));
@@ -74,7 +73,7 @@ function Users() {
       });
       toast(off ? `${m.name || m.email}'s visits are no longer recorded` : `${m.name || m.email}'s visits are recorded again`);
     } catch (x) {
-      toastError(errText(x));
+      toastError(x);
     }
   }
 
@@ -100,7 +99,7 @@ function Users() {
     { label: "Add user", key: "Ctrl+N", disabled: !manage, reason: "Only an owner or admin adds staff", onClick: add },
     "-",
     { label: "Edit", disabled: !m, onClick: () => edit(m) },
-    { label: "Reset password", disabled: true },
+    { label: "Reset password", disabled: true, reason: "Staff reset their own password from the sign-in page (Forgot password)." },
     "-",
     { label: "Delete", key: "Del", disabled: !m || !mayChange(m), onClick: () => del(m) },
     "-",
@@ -115,7 +114,7 @@ function Users() {
       setRemoving(null);
       await load();
     } catch (x) {
-      toastError(errText(x));
+      toastError(x);
     }
   }
 
@@ -125,15 +124,11 @@ function Users() {
         tools={[
           { icon: "refresh", label: "Refresh", onClick: () => void load() },
           { icon: "add", label: "Add user", disabled: !manage, reason: "Only an owner or admin adds staff", onClick: add },
-          { icon: "edit", label: "Edit", disabled: !picked, reason: "Pick a row in the list first", onClick: () => edit(picked) },
+          { icon: "edit", label: "Edit", disabled: !picked, reason: "Pick a person in the list first", onClick: () => edit(picked) },
           { icon: "del", label: "Delete", disabled: !picked || !mayChange(picked), reason: !picked ? "Pick a person in the list first" : "You can't remove yourself, or someone with a role above yours", onClick: () => del(picked) },
-          { icon: "list", label: "Reset password", disabled: true, title: "Staff reset their own password from the sign-in page" },
+          { icon: "list", label: "Reset password", disabled: true, reason: "Staff reset their own password from the sign-in page (Forgot password)." },
         ]}
-      >
-        <span className="ars-tool-switch">
-          <ArSwitch on={inactive} onChange={setInactive} label="Show inactive users" />
-        </span>
-      </ArToolbar>
+      />
       {err && <p className="adm-err">{err}</p>}
       {!manage && <p className="arf-note ars-pad">Your role can see the team but not change it.</p>}
       <ArGrid cols={cols} rows={team ?? []} keyOf={(m) => m.id} sel={sel} onSel={setSel} onOpen={edit} menu={menu} />
@@ -149,6 +144,7 @@ function Users() {
           onHidden={manage && panel.m ? (off) => void keepOut(panel.m!, off) : undefined}
           onClose={() => setPanel(null)}
           onSave={save}
+          onRemove={(m) => setRemoving(m)}
         />
       )}
       <Dialog open={removing !== null} onClose={() => setRemoving(null)}>
@@ -186,6 +182,7 @@ function UserPanel({
   onHidden,
   onClose,
   onSave,
+  onRemove,
 }: {
   m: StaffMember | null;
   split: (m: StaffMember) => { first: string; last: string };
@@ -196,9 +193,12 @@ function UserPanel({
   onHidden?: (off: boolean) => void;
   onClose: () => void;
   onSave: (email: string, role: StaffRole | null, done: string) => Promise<void>;
+  // Active switched off: the same question as Delete, before anything changes
+  onRemove: (m: StaffMember) => void;
 }) {
   const [email, setEmail] = useState(m?.email ?? "");
-  const [role, setRole] = useState<StaffRole>(m?.role ?? "accounts");
+  // a new person starts with the role that can't see money (orders, customers, takings)
+  const [role, setRole] = useState<StaffRole>(m?.role ?? "storefront");
   const [active, setActive] = useState(true);
   const ok = editable && !!email.trim() && mayGive(role) && (!m || role !== m.role || !active);
   const names = m ? split(m) : { first: "", last: "" };
@@ -210,7 +210,8 @@ function UserPanel({
       canSave={ok}
       saveReason={!editable ? "Your role can't change this user" : !email.trim() ? "Type their email first" : !mayGive(role) ? "Only an owner can give this role" : "Nothing changed yet"}
       saveLabel={m ? "Save" : "Add user"}
-      onSave={() => void (active ? onSave(email.trim(), role, `${email.trim()} is now ${roleLabel(role)}`) : onSave(email.trim(), null, `${email.trim()} can no longer open the admin`))}
+      dirty={!m ? !!email.trim() : role !== m.role || !active}
+      onSave={() => (active || !m ? void onSave(email.trim(), role, `${email.trim()} is now ${roleLabel(role)}`) : onRemove(m))}
     >
       <div className="arb-fields">
         {!m && <InfoBox>They need a shop account first: ask them to sign up on the shop with their email, then type that email here. Their name and password come from that account.</InfoBox>}
@@ -319,7 +320,7 @@ function Security() {
       <ArToolbar
         tools={[
           { icon: "refresh", label: "Refresh", onClick: () => setTick(tick + 1) },
-          { icon: "paid", label: "Save", disabled: true, title: "Access is set by role on the Users tab" },
+          { icon: "paid", label: "Save", disabled: true, reason: "Nothing to save here: access follows each person's role, set on the Users tab." },
         ]}
       />
       <div className="arb-sec ars-pad" key={tick}>

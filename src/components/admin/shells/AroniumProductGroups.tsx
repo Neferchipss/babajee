@@ -43,6 +43,7 @@ export default function AroniumProductGroups() {
   const [panel, setPanel] = useState<GroupForm | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [help, setHelp] = useState(false);
+  const [quick, setQuick] = useState("");
 
   const load = useCallback(
     () =>
@@ -148,6 +149,29 @@ export default function AroniumProductGroups() {
                 </li>
               ))}
             </ul>
+            {/* a new group, named right here: type and press Enter (as the ordinary page) */}
+            <form
+              className="arc-quickgroup"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const name = quick.trim();
+                if (!name || !cats) return;
+                try {
+                  let slug = slugify(name);
+                  for (let n = 2; cats.some((c) => c.slug === slug); n++) slug = `${slugify(name)}-${n}`;
+                  await api.createCategory({ slug, name, sort_order: cats.length });
+                  await load();
+                  const made = (await api.listCategories()).find((c) => c.slug === slug);
+                  if (made) pick(made.id);
+                  setQuick("");
+                  toast(`Group ${name} added, on the shop (empty until products are put in it)`);
+                } catch (x) {
+                  toastError(errText(x));
+                }
+              }}
+            >
+              <input className="adm-input" value={quick} maxLength={60} placeholder="+ New group: type a name, Enter" aria-label="New group name" onChange={(e) => setQuick(e.target.value)} />
+            </form>
           </nav>
           <section className="arp-list">
             {open ? (
@@ -468,7 +492,7 @@ function SubPanel({ start, groups, catSlug, onClose, onSave }: { start: SubForm;
   const [d, setD] = useState(start);
   const [tab, setTab] = useState("Details");
   return (
-    <ArPanel open title={start.id ? `Edit "${start.name}"` : "New sub-category"} width="mid" tabs={["Details", "Shop page"]} tab={tab} onTab={setTab} canSave={!!d.name.trim()} onClose={onClose} onSave={() => onSave(d)}>
+    <ArPanel open title={start.id ? `Edit "${start.name}"` : "New sub-category"} width="mid" tabs={["Details", "Shop page"]} tab={tab} onTab={setTab} canSave={!!d.name.trim()} saveReason="Type a name first" dirty={JSON.stringify(d) !== JSON.stringify(start)} onClose={onClose} onSave={() => onSave(d)}>
       {tab === "Details" ? (
         <>
           <ArField label="Name" invalid={!d.name.trim()}>
@@ -537,7 +561,7 @@ function GroupPanel({ api, start, cats, products, onAsk, onChanged, onClose, onS
   }
   const tabs = f.id ? ["Details", "Image & color", "Shop page", "Tax"] : ["Details", "Image & color", "Shop page"];
   return (
-    <ArPanel open title={f.id ? `Edit "${start.name}"` : "New group"} width="mid" tabs={tabs} tab={tab} onTab={setTab} canSave={!!f.name.trim() && !busy} onClose={onClose} onSave={save}>
+    <ArPanel open title={f.id ? `Edit "${start.name}"` : "New group"} width="mid" tabs={tabs} tab={tab} onTab={setTab} canSave={!!f.name.trim() && !busy} saveReason="Type the group's name first" dirty={!busy && JSON.stringify(f) !== JSON.stringify(start)} onClose={onClose} onSave={save}>
       {tab === "Details" && (
         <>
           <ArField label="Name" invalid={!f.name.trim()}>

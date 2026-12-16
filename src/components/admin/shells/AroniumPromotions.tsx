@@ -11,7 +11,10 @@ import { can, useStaff } from "@/lib/staff";
 import { ArEmpty, ArGrid, ArIcon, ArScreen, ArSwitch, ArToolbar, stdMenu, Tick, useArKeys, type ArCol } from "./aronium-kit";
 import { ArHelp, ArInfo, ArPanel } from "./aronium-help";
 import SaleTool from "@/components/admin/pricing/SaleTool";
-import { endSaleOf } from "@/lib/percent-sale";
+import { batchSaid, endSale, toolSales, type SaleBefore } from "@/lib/percent-sale-db";
+import { askDiscard } from "@/components/admin/ui";
+import { useLeaveGuard } from "@/components/admin/kit";
+import { ArConfirm } from "./aronium-d-kit";
 
 // Management • Promotions, as Aronium has it: the offers running in the shop,
 // and a full-screen editor (name, active, start and end, days of the week,
@@ -21,11 +24,11 @@ import { endSaleOf } from "@/lib/percent-sale";
 // shop with the saving. So the editor's items are options with their MRP;
 // saving sets those MRPs, and taking an item out (or Delete) clears its MRP.
 // "% off sale" is the one-step way: pick products or a category, type the
-// percentage, and the price drops with the regular price struck through;
-// End sale puts the regular price back. The editor below sets MRPs by hand
+// percentage, and the price drops with the price before struck through;
+// End sale puts back the price it had before the sale (never the MRP). The editor below sets MRPs by hand
 // and never changes the price. Babajee's offers have no name or dates (they
 // run until ended), so those fields show but can't be set.
-type Row = { p: AdminProduct; v: AdminVariant };
+type Row = { p: AdminProduct; v: AdminVariant; before?: SaleBefore | null };
 const key = (r: Row) => r.v.id;
 const loose = (p: AdminProduct) => p.variants.filter((v) => !v.unit_variant_id);
 const label = (r: Row) => (loose(r.p).length > 1 ? `${r.p.name} · ${r.v.label}` : r.p.name);
@@ -41,12 +44,16 @@ export default function AroniumPromotions() {
   const [del, setDel] = useState<Row | null>(null);
   const [help, setHelp] = useState(false);
   const [selling, setSelling] = useState(false);
+  const [toolDirty, setToolDirty] = useState(false);
+  const [sales, setSales] = useState<Map<string, SaleBefore> | null>(null);
+  const [endAll, setEndAll] = useState(false);
 
   const load = () =>
-    Promise.all([api.listProducts(), api.listCategories()]).then(
-      ([p, c]) => {
+    Promise.all([api.listProducts(), api.listCategories(), toolSales().catch(() => null)]).then(
+      ([p, c, s]) => {
         setProducts(p);
         setCats(c);
+        setSales(s);
         setErr("");
       },
       (e) => setErr(errText(e)),
@@ -56,10 +63,19 @@ export default function AroniumPromotions() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const rows = useMemo(() => (products ?? []).flatMap((p) => loose(p).filter((v) => dealFor(v.price, v.compare_at ?? undefined)).map((v) => ({ p, v }))), [products]);
+  // a % off sale (with 0096: the tool remembers the price before), or an MRP shown above the price
+  const rows: Row[] = useMemo(
+    () => (products ?? []).flatMap((p) => loose(p).filter((v) => sales?.has(v.id) || dealFor(v.price, v.compare_at ?? undefined)).map((v) => ({ p, v, before: sales ? (sales.get(v.id) ?? null) : undefined }))),
+    [products, sales],
+  );
+  // what ending puts back: the price before the tool's sale; before 0096, the MRP
+  const tool = (r: Row) => r.before !== null;
+  const backTo = (r: Row) => (r.before ? r.before.price : (r.v.compare_at ?? r.v.price));
+  const toolRows = rows.filter(tool);
   const picked = rows.find((r) => key(r) === sel) ?? null;
   const group = (p: AdminProduct) => cats.find((c) => c.id === p.category_id)?.name ?? "";
   const off = (r: Row) => (r.v.compare_at ? Math.round((1 - r.v.price / r.v.compare_at) * 100) : 0);
+  useLeaveGuard(selling && toolDirty);
 
   // a product's offer is edited together: all its options on offer
   const editRow = (r: Row) => setEditing({ start: rows.filter((x) => x.p.id === r.p.id) });
@@ -68,12 +84,32 @@ export default function AroniumPromotions() {
   const delSel = may && picked ? () => setDel(picked) : undefined;
   useArKeys({ add, edit: editSel, del: delSel, refresh: () => void load() });
 
-  // back: the regular price again (undoes a % off sale); keep: the price stays, only the MRP goes
-  async function end(r: Row, back: boolean) {
+  // a tool sale ends back at the price before it (keep: today's price stays);
+  // an MRP-only offer just stops showing the MRP, its price untouched
+  async function end(list: Row[], keep: boolean) {
     try {
-      await api.upsertVariant(r.p.id, { ...r.v, ...(back ? endSaleOf(r.v) : { compare_at: null }) });
+      const sale = list.filter(tool);
+      const mrp = list.filter((r) => !tool(r));
+      const failed: string[] = [];
+      let done = 0;
+      if (sale.length) {
+        const got = await endSale(sale, keep);
+        done += got.done;
+        failed.push(...got.failed);
+      }
+      for (const r of mrp) {
+        try {
+          await api.upsertVariant(r.p.id, { id: r.v.id, compare_at: null });
+          done++;
+        } catch {
+          failed.push(label(r));
+        }
+      }
       await load();
-      toast(back ? `${label(r)}: sale ended, back to ${money(r.v.compare_at ?? r.v.price)}` : `${label(r)}: offer ended, still ${money(r.v.price)}`);
+      const one = list.length === 1 && done === 1 ? list[0] : null;
+      const head = one ? (tool(one) && !keep ? `${label(one)}: sale ended, back to ${money(backTo(one))}` : `${label(one)}: offer ended, still ${money(one.v.price)}`) : `Ended on ${done} of ${list.length} item${list.length === 1 ? "" : "s"}`;
+      if (failed.length) toastError(new Error(batchSaid(head, failed, "try them again")));
+      else toast(head);
     } catch (e) {
       toastError(e);
     }
@@ -83,7 +119,8 @@ export default function AroniumPromotions() {
     { k: "name", label: "Name", render: (r) => r.p.name, sort: (r) => r.p.name },
     { k: "opt", label: "Option", render: (r) => (loose(r.p).length > 1 ? r.v.label : ""), sort: (r) => r.v.label },
     { k: "group", label: "Group", render: (r) => group(r.p), sort: (r) => group(r.p) },
-    { k: "mrp", label: "Regular price", right: true, render: (r) => money(r.v.compare_at ?? 0), sort: (r) => r.v.compare_at ?? 0 },
+    { k: "kind", label: "Kind", render: (r) => (tool(r) ? "% off sale" : "MRP shown"), sort: (r) => (tool(r) ? 0 : 1) },
+    { k: "mrp", label: "Regular price", right: true, render: (r) => money(tool(r) ? backTo(r) : (r.v.compare_at ?? 0)), sort: (r) => r.v.compare_at ?? 0 },
     { k: "price", label: "Promotion price", right: true, render: (r) => money(r.v.price), sort: (r) => r.v.price },
     { k: "off", label: "Discount", right: true, render: (r) => `${off(r)}%`, sort: off },
     { k: "on", label: "Active", center: true, render: (r) => <Tick on={r.p.status === "published" && r.v.is_visible} /> },
@@ -106,7 +143,8 @@ export default function AroniumPromotions() {
           { icon: "percent", label: "% off sale", disabled: !may || !products, onClick: () => setSelling(true), title: may ? "Pick products, type the percentage: the price drops, the regular price shows struck through" : "Only catalogue staff change prices" },
           { icon: "add", label: "Add promotion", disabled: !add, onClick: add },
           { icon: "edit", label: "Edit", disabled: !editSel, onClick: editSel },
-          { icon: "del", label: "End sale", disabled: !delSel, onClick: delSel },
+          { icon: "del", label: "End sale", disabled: !delSel, onClick: delSel, title: !may ? "Only catalogue staff change prices" : !picked ? "Select a row first" : undefined },
+          { icon: "del", label: `End all${toolRows.length ? ` (${toolRows.length})` : ""}`, disabled: !may || !toolRows.length, onClick: () => setEndAll(true), title: !may ? "Only catalogue staff change prices" : !toolRows.length ? "No % off sales running" : "End every % off sale: each goes back to its price before" },
           { icon: "help", label: "Help", onClick: () => setHelp(true) },
         ]}
       />
@@ -131,13 +169,15 @@ export default function AroniumPromotions() {
         />
       )}
 
-      <ArPanel open={selling} title="% off sale" width="wide" onClose={() => setSelling(false)}>
+      <ArPanel open={selling} title="% off sale" width="wide" dirty={toolDirty} onClose={() => (setSelling(false), setToolDirty(false))}>
         {selling && products && (
           <SaleTool
             products={products}
             cats={cats}
             aronium
-            onCancel={() => setSelling(false)}
+            sales={sales}
+            onDirty={setToolDirty}
+            onCancel={() => askDiscard(toolDirty) && (setSelling(false), setToolDirty(false))}
             onDone={async () => {
               setSelling(false);
               await load();
@@ -155,25 +195,29 @@ export default function AroniumPromotions() {
               e.preventDefault();
               setDel(null);
               setSel(null);
-              void end(del, true);
+              void end([del], false);
             }}
           >
-            <h2>End the sale on {label(del)}?</h2>
+            <h2>End the {tool(del) ? "sale" : "offer"} on {label(del)}?</h2>
             <p className="ara-help">
-              End sale puts its regular price of {money(del.v.compare_at ?? 0)} back. Or keep selling at {money(del.v.price)} and only stop showing the MRP struck through.
+              {tool(del)
+                ? `End sale puts back its price from before the sale, ${money(backTo(del))}. Or keep selling at ${money(del.v.price)} and stop showing the old price struck through.`
+                : `It keeps selling at ${money(del.v.price)}; the shop stops showing the MRP of ${money(del.v.compare_at ?? 0)} struck through.`}
             </p>
             <div className="ara-btns">
-              <button className="adm-btn bad">End sale: back to {money(del.v.compare_at ?? 0)}</button>
+              {tool(del) ? <button className="adm-btn bad">End sale: back to {money(backTo(del))}</button> : null}
               <button
-                type="button"
+                type={tool(del) ? "button" : "submit"}
                 className="adm-btn"
-                onClick={() => {
+                onClick={(e) => {
+                  if (!tool(del)) return;
+                  e.preventDefault();
                   setDel(null);
                   setSel(null);
-                  void end(del, false);
+                  void end([del], true);
                 }}
               >
-                Keep {money(del.v.price)}
+                {tool(del) ? `Keep ${money(del.v.price)}` : "Stop showing MRP"}
               </button>
               <button type="button" className="adm-btn" onClick={() => setDel(null)}>
                 Cancel
@@ -183,9 +227,13 @@ export default function AroniumPromotions() {
         )}
       </Dialog>
 
+      <ArConfirm open={endAll} title={`End all ${toolRows.length} % off sales?`} yes="End all" onYes={() => void end(toolRows, false)} onClose={() => setEndAll(false)}>
+        Each goes back to the price it had before its sale. Options that only show an MRP stay as they are.
+      </ArConfirm>
+
       <ArHelp open={help} onClose={() => setHelp(false)} title="Promotions">
         <p>An offer in Babajee is a price below the MRP. Give an option a regular price (MRP) above what it sells for, and the shop shows the MRP struck through with the saving.</p>
-        <p>% off sale is the quick way: pick products (or tick a whole category), type the percentage, and Start sale. Each sells for that much less, rounded to the rupee, with its regular price struck through. End sale puts the regular price back.</p>
+        <p>% off sale is the quick way: pick products (or tick a whole category), type the percentage, and Start sale. Each sells for that much less, rounded to the rupee, with its price before struck through. End sale (or End all) puts back the price it had before the sale; it never raises a price to the MRP.</p>
         <p>Add promotion opens the editor for setting MRPs by hand: pick products on the left, add them with ▶, and type each one&apos;s regular price; the price itself doesn&apos;t change there.</p>
       </ArHelp>
     </ArScreen>
@@ -213,11 +261,6 @@ function PromoEditor({ products, cats, start, onClose, onSaved }: { products: Ad
   const [q, setQ] = useState("");
   const [ticked, setTicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && !busy && onClose();
-    window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
-  }, [busy, onClose]);
 
   const s = q.trim().toLowerCase();
   const choices = products
@@ -242,29 +285,49 @@ function PromoEditor({ products, cats, start, onClose, onSaved }: { products: Ad
   const removed = start.filter((r) => !items.some((i) => i.v.id === r.v.id));
   const changed = removed.length > 0 || items.some((i) => !startIds.has(i.v.id) || Number(i.mrp) !== (i.v.compare_at ?? 0));
   const ok = changed && items.every((i) => !bad(i)) && !busy;
+  const why = busy ? "Saving" : !changed ? "Nothing changed yet: add products with ▶ or change an MRP" : items.some(bad) ? "Each regular price (MRP) has to be above its promotion price" : "";
+  // typed or picked but not saved: closing asks first, and so does leaving the page
+  const dirty = (changed || ticked.size > 0) && !busy;
+  useLeaveGuard(dirty);
+  const close = () => askDiscard(dirty) && onClose();
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && !busy && close();
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  });
 
   async function save() {
     setBusy(true);
-    try {
-      for (const i of items) if (Number(i.mrp) !== (i.v.compare_at ?? 0)) await api.upsertVariant(i.p.id, { ...i.v, compare_at: Math.round(Number(i.mrp) * 100) / 100 });
-      for (const r of removed) await api.upsertVariant(r.p.id, { ...r.v, compare_at: null });
-      await onSaved(items.length);
-    } catch (e) {
-      toastError(e);
-      setBusy(false);
+    const failed: string[] = [];
+    const jobs = [
+      ...items.filter((i) => Number(i.mrp) !== (i.v.compare_at ?? 0)).map((i) => ({ r: i as Row, compare_at: Math.round(Number(i.mrp) * 100) / 100 })),
+      ...removed.map((r) => ({ r, compare_at: null })),
+    ];
+    for (const j of jobs) {
+      try {
+        await api.upsertVariant(j.r.p.id, { id: j.r.v.id, compare_at: j.compare_at });
+      } catch {
+        failed.push(label(j.r));
+      }
     }
+    if (failed.length) {
+      toastError(new Error(batchSaid(`${jobs.length - failed.length} of ${jobs.length} saved`, failed, "try Save again")));
+      setBusy(false);
+      return;
+    }
+    await onSaved(items.length);
   }
 
   return (
     <div className="arpe" role="dialog" aria-label={start.length ? "Edit promotion" : "New promotion"}>
       <header className="arpe-bar">
-        <button type="button" className="arpe-ico" aria-label="Back" onClick={onClose}>
+        <button type="button" className="arpe-ico" aria-label="Back" onClick={close}>
           <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M16.5 10h-13M8.5 5 3.5 10l5 5" />
           </svg>
         </button>
         <h1>{start.length ? `Edit promotion · ${start[0].p.name}` : "New promotion"}</h1>
-        <button type="button" className="arpe-ico" aria-label="Close" onClick={onClose}>
+        <button type="button" className="arpe-ico" aria-label="Close" onClick={close}>
           <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
             <path d="M4.5 4.5l11 11M15.5 4.5l-11 11" />
           </svg>
@@ -356,7 +419,7 @@ function PromoEditor({ products, cats, start, onClose, onSaved }: { products: Ad
             {!choices.length && <li className="arpe-hint">{cat || s ? "Nothing more to add here." : "Pick a group or search to list products."}</li>}
           </ul>
         </aside>
-        <button type="button" className="arpe-add" aria-label="Add the ticked products" title="Add" disabled={!ticked.size} onClick={addTicked}>
+        <button type="button" className="arpe-add" aria-label="Add the ticked products" title={ticked.size ? "Add" : "Tick products on the left first"} disabled={!ticked.size} onClick={addTicked}>
           ▶
         </button>
         <section className="arpe-items">
@@ -408,10 +471,11 @@ function PromoEditor({ products, cats, start, onClose, onSaved }: { products: Ad
       </div>
 
       <footer className="arpe-foot">
-        <button type="button" className="ara-panel-btn" disabled={!ok} onClick={() => void save()}>
+        <button type="button" className="ara-panel-btn" disabled={!ok} title={why || undefined} onClick={() => void save()}>
           <span aria-hidden="true">✓</span> {busy ? "Saving" : "Save"}
         </button>
-        <button type="button" className="ara-panel-btn is-danger" disabled={busy} onClick={onClose}>
+        {why && !busy && <span className="arc-note">{why}</span>}
+        <button type="button" className="ara-panel-btn is-danger" disabled={busy} onClick={close}>
           <span aria-hidden="true">✕</span> Cancel
         </button>
       </footer>

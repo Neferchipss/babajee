@@ -13,7 +13,7 @@ import { useSyncExternalStore } from "react";
 // confusing empty screen.
 export default function RequireAdmin({ children }: { children: React.ReactNode }) {
   const { status, profile, user } = useAuth();
-  const { me } = useStaff();
+  const { me, reload } = useStaff();
   // a developer trying the screens with sample data (?demo=1, never in production)
   const demo = useSyncExternalStore(() => () => {}, isAdminDemo, () => false);
 
@@ -33,6 +33,17 @@ export default function RequireAdmin({ children }: { children: React.ReactNode }
         <Link href={`/account/login?next=${encodeURIComponent(here)}`} className="btn btn-primary mt-6">
           Sign in
         </Link>
+      </div>
+    );
+  }
+  if (!demo && me?.failed) {
+    return (
+      <div>
+        <h1 className="text-3xl">Admin</h1>
+        <p className="mt-4 text-muted">Couldn&apos;t check your access just now. Check the internet connection, then retry.</p>
+        <button type="button" className="btn btn-primary mt-6" onClick={reload}>
+          Retry
+        </button>
       </div>
     );
   }

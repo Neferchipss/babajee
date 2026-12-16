@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { toast } from "@/components/admin/Toaster";
 import { isAdminDemo } from "@/lib/admin-api";
 import { lowStock, type LowItem } from "@/lib/orders-db";
+import { addStockHref } from "@/components/admin/stock/NewProductStockNote";
 
 // Low-stock alerts while the admin is open (0043): every 2 minutes and on
 // coming back to the tab, the low and out-of-stock options are read; any
@@ -50,9 +51,11 @@ export default function LowStockWatch({ onCount }: { onCount: (n: number) => voi
       if (!fresh.length) return;
       const title = fresh.length === 1 ? (fresh[0].out ? "Out of stock" : "Low stock") : `${fresh.length} options low on stock`;
       const body = fresh.slice(0, 4).map(line).join("\n") + (fresh.length > 4 ? `\n+${fresh.length - 4} more` : "");
-      // straight to Stock, filtered to what the alert is about (both designs read ?show=)
-      const href = `/admin/inventory/stock?show=${fresh.every((i) => i.out) ? "out" : "low"}${isAdminDemo() ? "&demo=1" : ""}`;
-      toast(`${title}: ${fresh.slice(0, 2).map(line).join("; ")}${fresh.length > 2 ? "…" : ""}`, { link: { label: "See them on Stock", href } });
+      // straight to Stock, filtered to what the alert is about (both designs
+      // read ?show=); one option opens its add-stock form (?manage=)
+      const one = fresh.length === 1 ? fresh[0] : null;
+      const href = one ? addStockHref(one.product_id, one.variant_id) : `/admin/inventory/stock?show=${fresh.every((i) => i.out) ? "out" : "low"}${isAdminDemo() ? "&demo=1" : ""}`;
+      toast(`${title}: ${fresh.slice(0, 2).map(line).join("; ")}${fresh.length > 2 ? "…" : ""}`, { link: { label: one ? "Add stock" : "See them on Stock", href } });
       try {
         if ("Notification" in window && Notification.permission === "granted") {
           const n = new Notification(`Babajee: ${title}`, { body, tag: "bj-low-stock" });

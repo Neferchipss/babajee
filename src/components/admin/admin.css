@@ -4259,3 +4259,91 @@ html[data-mode="light"] .lb--admin {
   flex-wrap: wrap;
   margin-bottom: 8px;
 }
+
+/* ---------------------------------------------------------------- target size
+   Every control is at least 32px tall on a desktop, in both designs (33px, so
+   a zoomed browser's rounding never drops it under): buttons, chips, menu
+   links, switches, sort buttons, selects, links in table cells and the tick
+   boxes in tables. A phone, a narrow window or a touch screen keeps its own
+   44px rules, so this stays off there. A table row grows a little. */
+@media (min-width: 721px) and (not (pointer: coarse)) {
+  /* the Aronium design is drawn at 0.8 on a desktop (shells.css): 42 there is 33 on screen */
+  .adm-frame {
+    --adm-min: 33px;
+  }
+  .adm-frame :is(button, select, [role="button"], [role="tab"], .adm-btn, .adm-chip, .adm-sec-link, .art-btn, .adm-sort, input:not([type="checkbox"], [type="radio"], [type="hidden"], [type="range"], [type="color"])),
+  .sb-profile {
+    min-height: var(--adm-min, 33px) !important;
+  }
+  .adm-frame :is(a.adm-btn, a.adm-chip, a.adm-sec-link, .adm-tree a, .adm-subnav a, .ar-nav a, .ar-tabs a, .ar-back, .ar-help, .ar-close) {
+    min-height: var(--adm-min, 33px) !important;
+    display: inline-flex;
+    align-items: center;
+  }
+  .adm-frame .adm-tree a,
+  .adm-frame .ar-nav a {
+    display: flex;
+  }
+  /* a link inside a table cell: as tall as a button, still reading as a link */
+  .adm-frame :is(td, [role="gridcell"], [role="cell"]) a[href]:not(.adm-btn) {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--adm-min, 33px) !important;
+    max-width: 100%;
+  }
+  /* on/off switches: the button is the tall target; the track is drawn at its
+     own size in the middle, so a switch still looks like a switch */
+  .adm-frame :is(.art-switch button, .ard-toggle, .kit-switch) {
+    position: relative;
+    background: transparent !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+  }
+  .adm-frame :is(.art-switch button, .ard-toggle, .kit-switch)::before {
+    content: "";
+    position: absolute;
+    inset: 50% 0 auto;
+    height: 20px;
+    translate: 0 -50%;
+    background: #5a5b5d;
+    box-shadow: inset 0 0 0 1px #8a8a8a;
+  }
+  .adm-frame .ard-toggle::before {
+    background: #6d6e70;
+    box-shadow: none;
+  }
+  .adm-frame :is(.art-switch button.is-on, .ard-toggle.is-on)::before {
+    background: #52d468;
+    box-shadow: none;
+  }
+  .adm-frame .kit-switch::before {
+    height: 22px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--adm-muted) 25%, transparent);
+    box-shadow: inset 0 0 0 1px var(--adm-line);
+  }
+  .adm-frame .kit-switch.is-on::before {
+    background: var(--adm-good);
+    box-shadow: none;
+  }
+  .adm-frame :is(.art-switch button, .ard-toggle, .kit-switch) i {
+    top: 50% !important;
+    translate: 0 -50%;
+    z-index: 1;
+  }
+  .adm-frame .kit-switch i {
+    left: 3px;
+  }
+  /* tick boxes: the box takes a 33px-tall strip (the tick itself stays its size) */
+  .adm-frame input:is([type="checkbox"], [type="radio"]) {
+    height: var(--adm-min, 33px) !important;
+    min-width: 16px;
+    margin-block: 0;
+    vertical-align: middle;
+  }
+}
+@media (min-width: 1000px) and (not (pointer: coarse)) {
+  .adm-frame .ar {
+    --adm-min: 42px;
+  }
+}

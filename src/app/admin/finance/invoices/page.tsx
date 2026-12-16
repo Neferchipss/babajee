@@ -4,18 +4,20 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { RangePicker, useRange } from "@/components/admin/RangePicker";
 import { money } from "@/components/admin/ui";
+import { Confirm } from "@/components/admin/kit";
+import { isoDay } from "@/lib/dates";
 import type { CreditNoteRow } from "@/lib/credit-note";
 import "../finance.css";
 import AroniumInvoices from "@/components/admin/shells/AroniumInvoices";
 import { useAdminStyle } from "@/lib/admin-style";
 import { toast, toastError } from "@/components/admin/Toaster";
-import { creditNotesIn, errText, getOrders, invoicedOrders, issueInvoices, uninvoicedPaidIn, type Order } from "@/lib/orders-db";
+import { creditNotesIn, errText, getOrders, invoicedOrders, issueInvoicesNamed, uninvoicedPaidEver, uninvoicedPaidIn, type Order } from "@/lib/orders-db";
 import { invoiceMatch } from "@/lib/invoice";
 
 // Finance › Invoices and credit notes: every tax document dated in the range,
 // with its order, buyer and amount. Invoices are issued when an order is paid
 // (0051); credit notes when an invoiced order is refunded.
-type Data = { ask: string; invoices: Order[]; notes: CreditNoteRow[]; noteOrders: Map<string, Order>; missing: string[] };
+type Data = { ask: string; invoices: Order[]; notes: CreditNoteRow[]; noteOrders: Map<string, Order>; missing: string[]; ever: { ids: string[]; first: string | null } };
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 
 export default function InvoicesPage() {
@@ -33,9 +35,9 @@ function InvoicesPageOriginal() {
 
   useEffect(() => {
     (async () => {
-      const [invoices, notes, missing] = await Promise.all([invoicedOrders(range.from, range.to), creditNotesIn(range.from, range.to), uninvoicedPaidIn(range.from, range.to)]);
+      const [invoices, notes, missing, ever] = await Promise.all([invoicedOrders(range.from, range.to), creditNotesIn(range.from, range.to), uninvoicedPaidIn(range.from, range.to), uninvoicedPaidEver()]);
       const noteOrders = new Map((await getOrders([...new Set(notes.map((n) => n.order_id))])).map((o) => [o.id, o]));
-      setRes({ ask, invoices: invoices.filter((o) => !o.is_test), notes, noteOrders, missing });
+      setRes({ ask, invoices: invoices.filter((o) => !o.is_test), notes, noteOrders, missing, ever });
     })().catch((e) => setRes({ ask, err: errText(e) || "Couldn't load the invoices. Sign in again and retry." }));
   }, [ask, range.from, range.to]);
 
@@ -46,12 +48,15 @@ function InvoicesPageOriginal() {
   // the search box: invoice or order number, buyer, GSTIN
   const invoices = d ? d.invoices.filter((o) => invoiceMatch(q, [o.invoice_number, o.order_number, o.contact_name, o.buyer_gstin])) : [];
   const notes = d ? d.notes.filter((n) => invoiceMatch(q, [n.number, d.noteOrders.get(n.order_id)?.invoice_number, d.noteOrders.get(n.order_id)?.order_number, d.noteOrders.get(n.order_id)?.contact_name])) : [];
+  // issuing makes tax documents dated today that can't be changed, so it asks first
+  const [asking, setAsking] = useState<string[] | null>(null);
   async function issueAll(ids: string[]) {
+    setAsking(null);
     setIssuing(true);
     try {
-      const got = await issueInvoices(ids);
-      const n = got.filter((g) => g.invoice_number).length;
-      toast(`${n} invoice${n === 1 ? "" : "s"} issued, dated today`);
+      const { issued, failed } = await issueInvoicesNamed(ids);
+      if (failed.length) toastError(new Error(`${issued} invoice${issued === 1 ? "" : "s"} issued, dated today. Not issued: ${failed.slice(0, 6).join(", ")}${failed.length > 6 ? ` and ${failed.length - 6} more` : ""}. Open ${failed.length === 1 ? "that order" : "those orders"} to check ${failed.length === 1 ? "it's" : "they're"} paid and not cancelled.`));
+      else toast(`${issued} invoice${issued === 1 ? "" : "s"} issued, dated today`);
       setTick((t) => t + 1);
     } catch (e) {
       toastError(e);
@@ -70,19 +75,50 @@ function InvoicesPageOriginal() {
       </div>
       <input className="adm-input" type="search" style={{ maxWidth: 420, margin: "8px 0" }} placeholder="Search invoice or order number, customer or GSTIN" aria-label="Search invoices" value={q} onChange={(e) => setQ(e.target.value)} />
       {err && <p className="adm-err">{err}</p>}
-      {d && d.missing.length > 0 && (
+      {d && (d.missing.length > 0 || d.ever.ids.length > 0) && (
         <p className="adm-balance owe">
           <span>
-            <b>
-              {d.missing.length} paid order{d.missing.length === 1 ? "" : "s"} placed in this range {d.missing.length === 1 ? "has" : "have"} no invoice yet
-            </b>{" "}
-            · paid before invoices were issued automatically. Issued now, {d.missing.length === 1 ? "it's" : "they're"} dated today.
+            {d.missing.length > 0 ? (
+              <>
+                <b>
+                  {d.missing.length} paid order{d.missing.length === 1 ? "" : "s"} placed in this range {d.missing.length === 1 ? "has" : "have"} no invoice yet
+                </b>{" "}
+                · paid before invoices were issued automatically. Issued now, {d.missing.length === 1 ? "it's" : "they're"} dated today.
+              </>
+            ) : (
+              <b>None missing in this range.</b>
+            )}
+            {d.ever.ids.length > d.missing.length && (
+              <>
+                {" "}
+                {d.ever.ids.length - d.missing.length} more paid order{d.ever.ids.length - d.missing.length === 1 ? "" : "s"} from other dates {d.ever.ids.length - d.missing.length === 1 ? "has" : "have"} none ({d.ever.ids.length} in all).{" "}
+                <button type="button" className="adm-link" onClick={() => setRange({ id: "custom", from: d.ever.first ?? range.from, to: isoDay(0) })}>
+                  Show all of them
+                </button>
+              </>
+            )}
           </span>
-          <button type="button" className="adm-btn pri" disabled={issuing} onClick={() => void issueAll(d.missing)}>
-            {issuing ? "Issuing…" : `Issue ${d.missing.length === 1 ? "it" : `all ${d.missing.length}`}`}
-          </button>
+          {d.missing.length > 0 && (
+            <button type="button" className="adm-btn pri" disabled={issuing} onClick={() => setAsking(d.missing)}>
+              {issuing ? "Issuing…" : `Issue ${d.missing.length === 1 ? "it" : `all ${d.missing.length}`}`}
+            </button>
+          )}
         </p>
       )}
+      <Confirm
+        open={!!asking}
+        danger={false}
+        title={`Issue ${asking?.length === 1 ? "an invoice" : `${asking?.length ?? 0} invoices`} dated today?`}
+        body={
+          <p>
+            Invoices are tax documents. Each gets the next invoice number and today&apos;s date, can&apos;t be changed or deleted afterwards, and counts in this month&apos;s GST return, not the month the order was placed.
+          </p>
+        }
+        confirmLabel={`Issue ${asking?.length === 1 ? "it" : `all ${asking?.length ?? 0}`}`}
+        busy={issuing}
+        onConfirm={() => asking && void issueAll(asking)}
+        onCancel={() => setAsking(null)}
+      />
       {!d && !err ? (
         <p className="adm-muted">Loading.</p>
       ) : d ? (

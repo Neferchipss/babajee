@@ -20,7 +20,10 @@ import { getReceipt, getReceiptFlags, listReceipts, listSuppliers, postReceipt, 
 import type { Candidate } from "@/lib/stock-in/match";
 import { paisa, priceOf, priceTyping } from "@/lib/stock-in/price";
 import { ArIcon, ArSection, ArToolbar, stdMenu, useArKeys, useArMenu, menuOf } from "./aronium-kit";
-import { Band, DocFooter, DocHead, DocNotes, DocStrip, DocTabs, DocTotals, dmy, dmyTime, HF, HV, MiniBar, PaidSwitch, ProductTree, type PickRow } from "./aronium-docs";
+import { Band, DocFooter, DocHead, DocNotes, DocStrip, DocTabs, DocTotals, dmy, dmyTime, HF, HV, MiniBar, PaidSwitch, PICK_SEARCH_ID, ProductTree, type PickRow } from "./aronium-docs";
+import { useLeaveGuard } from "@/components/admin/kit";
+import { askDiscard } from "@/components/admin/ui";
+import { lastSupplier, rememberSupplier } from "@/lib/stock-in/last-supplier";
 
 // Purchases in the Aronium-style design, as Aronium's Management • Documents
 // with the Document type set to Purchase: the toolbar (Add, Print, Print
@@ -169,8 +172,8 @@ export default function AroniumPurchases() {
   if (draft)
     return (
       <div className="arx">
-        <DocStrip tab={draft.fix ? `Correcting ${titleOf(draft.fix)}` : draft.kind === "opening" ? "Opening stock" : `${new Date().getFullYear() % 100}-100-??????`} onClose={() => setDraft(null)} onList={() => setDraft(null)} />
         <PurchaseDoc
+          title={draft.fix ? `Correcting ${titleOf(draft.fix)}` : draft.kind === "opening" ? "Opening stock" : `${new Date().getFullYear() % 100}-100-??????`}
           key={draft.fix?.id ?? draft.kind}
           kind={draft.kind}
           fix={draft.fix}
@@ -214,14 +217,14 @@ export default function AroniumPurchases() {
           { icon: "del", label: "Delete", disabled: !picked || picked.status !== "posted", title: "Void the bill: its stock is taken back out", onClick: () => picked && router.push(`/admin/inventory/purchases/bill?id=${picked.id}&void=1`) },
           { icon: "box", label: "Opening stock", onClick: () => setDraft({ kind: "opening" }) },
           { icon: "excel", label: "Upload a sheet", onClick: () => setDraft({ kind: "bill", sheet: true }) },
-          { icon: "folder", label: "Suppliers", href: "/admin/inventory/suppliers" },
+          { icon: "folder", label: "Suppliers", href: `/admin/inventory/suppliers${demoQ}` },
         ]}
       />
       {err && <p className="adm-err">{err}</p>}
       {noGstin && (
         <div className="arx-info is-warn">
           <p>
-            Set the shop&apos;s GSTIN in <Link href="/admin/settings">My company</Link> to split GST into CGST/SGST/IGST.
+            Set the shop&apos;s GSTIN in <Link href={`/admin/settings${demoQ}`}>My company</Link> to split GST into CGST/SGST/IGST.
           </p>
         </div>
       )}
@@ -408,7 +411,14 @@ export default function AroniumPurchases() {
 }
 
 // ---------------------------------------------------------------- the editor
-function PurchaseDoc({ kind, fix, startWithSheet, suppliers, onSupplier, onCancel, onPosted }: { kind: ReceiptKind; fix?: Receipt; startWithSheet: boolean; suppliers: Supplier[]; onSupplier: () => void; onCancel: () => void; onPosted: () => void }) {
+// focus a field once React has drawn it
+const focusSoon = (id: string) => setTimeout(() => (document.getElementById(id) as HTMLInputElement | null)?.select?.(), 0);
+
+// The bill, kept short: the last bill's supplier is chosen, the date is
+// today, a picked product comes in at 1 with the cursor in its price, and
+// Enter there goes back to the search for the next line. Leaving with lines
+// on it (× , View documents, Cancel, the menu, closing the tab) asks first.
+function PurchaseDoc({ title, kind, fix, startWithSheet, suppliers, onSupplier, onCancel, onPosted }: { title: string; kind: ReceiptKind; fix?: Receipt; startWithSheet: boolean; suppliers: Supplier[]; onSupplier: () => void; onCancel: () => void; onPosted: () => void }) {
   const opening = kind === "opening";
   const [supplier, setSupplier] = useState(fix?.supplier_id ?? "");
   const [newName, setNewName] = useState("");
@@ -431,6 +441,16 @@ function PurchaseDoc({ kind, fix, startWithSheet, suppliers, onSupplier, onCance
   const [sel, setSel] = useState<string | null>(null);
   const [now] = useState(() => new Date().toISOString());
   const menu = useArMenu();
+  // a new bill starts with the last bill's supplier, once the list is in
+  const [seeded, setSeeded] = useState(!!fix || opening);
+  if (!seeded && suppliers.length) {
+    setSeeded(true);
+    const last = lastSupplier();
+    if (!supplier && suppliers.some((s) => s.id === last)) setSupplier(last);
+  }
+  const dirty = !busy && (fix ? JSON.stringify(lines) !== JSON.stringify(fix.lines.map((l) => ({ variant_id: l.variant_id, qty: l.qty, unit_price: Number(l.unit_price), gst_rate: Number(l.gst_rate) }))) || billNo !== fix.bill_no : lines.length > 0 || billNo.trim() !== "");
+  useLeaveGuard(dirty);
+  const leave = () => askDiscard(dirty) && onCancel();
 
   const loadCatalogue = useCallback(() => stockCatalogue().then(setCatalogue, (e) => (setErr(errText(e)), setCatalogue([]))), []);
   useEffect(() => {
@@ -473,9 +493,18 @@ function PurchaseDoc({ kind, fix, startWithSheet, suppliers, onSupplier, onCance
     if (at >= 0) setLines(lines.map((l, i) => (i === at ? { ...l, qty: l.qty + 1 } : l)));
     else setLines([...lines, { variant_id: id, qty: 1, unit_price: NaN, gst_rate: gstOf(id) }]);
     setSel(id);
+    focusSoon(`pd-price-${id}`);
   };
   const patch = (id: string, p: Partial<Line>) => setLines((ls) => ls.map((l) => (l.variant_id === id ? { ...l, ...p } : l)));
-  const remove = (id: string | null) => id && (setLines((ls) => ls.filter((l) => l.variant_id !== id)), setSel(null));
+  // off at once, with Undo on the message
+  const remove = (id: string | null) => {
+    const i = lines.findIndex((l) => l.variant_id === id);
+    if (i < 0) return;
+    const gone = lines[i];
+    setLines((ls) => ls.filter((l) => l.variant_id !== id));
+    setSel(null);
+    toast(`Removed ${lineName(byId.get(gone.variant_id))}`, { undo: () => setLines((ls) => (ls.some((l) => l.variant_id === gone.variant_id) ? ls : [...ls.slice(0, i), gone, ...ls.slice(i)])) });
+  };
   function takeLines(incoming: Line[]) {
     const merged = new Map(lines.map((l) => [l.variant_id, l]));
     for (const l of incoming) {
@@ -515,6 +544,7 @@ function PurchaseDoc({ kind, fix, startWithSheet, suppliers, onSupplier, onCance
         const f = await getReceiptFlags(rid);
         await setReceiptFlags(rid, { ...f, paid_on: today() });
       }
+      if (!opening) rememberSupplier(supplierId);
       toast(fix ? `${titleOf(fix)} corrected: the old one is voided, this one posted` : opening ? "Opening stock posted" : `Bill ${billNo.trim()} posted${paid ? ", marked paid" : ""}`);
       onPosted();
     } catch (x) {
@@ -525,6 +555,7 @@ function PurchaseDoc({ kind, fix, startWithSheet, suppliers, onSupplier, onCance
 
   return (
     <>
+      <DocStrip tab={title} onClose={leave} onList={leave} />
       {err && <p className="adm-err">{err}</p>}
       <DocHead>
         <HF label="Number">
@@ -534,7 +565,20 @@ function PurchaseDoc({ kind, fix, startWithSheet, suppliers, onSupplier, onCance
           {opening ? (
             <HV muted>No bill for opening stock</HV>
           ) : (
-            <input className="adm-input" value={billNo} placeholder="Bill no., e.g. 4471" aria-invalid={!billNo.trim()} onChange={(e) => (setBillNo(e.target.value), setDup(false))} />
+            <input
+              className="adm-input"
+              value={billNo}
+              placeholder="Bill no., e.g. 4471"
+              aria-invalid={!billNo.trim()}
+              autoFocus={!fix}
+              onChange={(e) => (setBillNo(e.target.value), setDup(false))}
+              onKeyDown={(e) => {
+                // on to the products
+                if (e.key !== "Enter") return;
+                e.preventDefault();
+                document.getElementById(PICK_SEARCH_ID)?.focus();
+              }}
+            />
           )}
         </HF>
         <HF label="Supplier" wide>
@@ -605,7 +649,7 @@ function PurchaseDoc({ kind, fix, startWithSheet, suppliers, onSupplier, onCance
 
       {tab === "items" && (
         <div className="arx-body">
-          <ProductTree rows={rows} onPick={add} onRefresh={() => void loadCatalogue()} />
+          <ProductTree rows={rows} onPick={add} onRefresh={() => void loadCatalogue()} autoFocus={opening} />
           <div className="arx-pane">
             <MiniBar
               tools={[
@@ -666,10 +710,15 @@ function PurchaseDoc({ kind, fix, startWithSheet, suppliers, onSupplier, onCance
                             aria-label={`${pack > 1 ? "Boxes" : "Quantity"} of ${lineName(c)}`}
                             aria-invalid={!(l.qty > 0)}
                             onChange={(e) => patch(l.variant_id, { qty: Number(e.target.value.replace(/\D/g, "")) })}
+                            onKeyDown={(e) => {
+                              if (e.key !== "Enter") return;
+                              e.preventDefault();
+                              focusSoon(`pd-price-${l.variant_id}`);
+                            }}
                           />
                         </td>
                         <td className="r">
-                          <PriceCell line={l} label={`${pack > 1 ? "Price per box" : "Price"} before GST for ${lineName(c)}`} onPrice={(p) => patch(l.variant_id, { unit_price: p })} />
+                          <PriceCell id={`pd-price-${l.variant_id}`} line={l} label={`${pack > 1 ? "Price per box" : "Price"} before GST for ${lineName(c)}`} onPrice={(p) => patch(l.variant_id, { unit_price: p })} />
                         </td>
                         <td className="r">
                           <select className="arx-cell-in" value={l.gst_rate} aria-label={`GST on ${lineName(c)}`} onChange={(e) => patch(l.variant_id, { gst_rate: Number(e.target.value) })}>
@@ -725,10 +774,10 @@ function PurchaseDoc({ kind, fix, startWithSheet, suppliers, onSupplier, onCance
         preview={{ disabled: true }}
         print={{ disabled: true }}
         save={{ label: busy ? "Posting" : fix ? "Post correction" : opening ? "Post opening count" : "Post bill", disabled: !valid || busy || dup, onClick: () => void post(), title: problem || `Post · ${money(t.total)}` }}
-        saveMenu={menuOf([{ label: `Post ${opening ? "opening count" : "bill"}${lines.length ? ` · ${money(t.total)}` : ""}`, disabled: !valid || busy || dup, onClick: () => void post() }], [{ label: "Cancel", onClick: onCancel, disabled: busy }])}
+        saveMenu={menuOf([{ label: `Post ${opening ? "opening count" : "bill"}${lines.length ? ` · ${money(t.total)}` : ""}`, disabled: !valid || busy || dup, onClick: () => void post() }], [{ label: "Cancel", onClick: leave, disabled: busy }])}
       >
         {problem && lines.length > 0 && <span className="arx-sub">{problem}</span>}
-        <button type="button" className="arx-fb" disabled={busy} onClick={onCancel}>
+        <button type="button" className="arx-fb" disabled={busy} onClick={leave}>
           Cancel
         </button>
       </DocFooter>
@@ -743,12 +792,13 @@ function PurchaseDoc({ kind, fix, startWithSheet, suppliers, onSupplier, onCance
 }
 
 // the price is typed as text so "12." and "0.5" survive while typing
-function PriceCell({ line, label, onPrice }: { line: Line; label: string; onPrice: (n: number) => void }) {
+function PriceCell({ id, line, label, onPrice }: { id: string; line: Line; label: string; onPrice: (n: number) => void }) {
   const [price, setPrice] = useState(priceEntered(line) ? String(line.unit_price) : "");
   // a price set from outside (an uploaded sheet) shows in the box
   if (!Object.is(priceOf(price), line.unit_price)) setPrice(priceEntered(line) ? String(line.unit_price) : "");
   return (
     <input
+      id={id}
       className="arx-cell-in is-wide"
       inputMode="decimal"
       value={price}
@@ -760,6 +810,12 @@ function PriceCell({ line, label, onPrice }: { line: Line; label: string; onPric
         if (!priceTyping(v)) return;
         setPrice(v);
         onPrice(priceOf(v));
+      }}
+      onKeyDown={(e) => {
+        // the next line: back to the product search
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        document.getElementById(PICK_SEARCH_ID)?.focus();
       }}
     />
   );

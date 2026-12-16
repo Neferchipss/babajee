@@ -17,7 +17,35 @@ const PRESETS = [
   { id: "30", label: "Last 30 days", from: () => isoDay(-29), to: () => isoDay(0) },
   { id: "90", label: "Last 90 days", from: () => isoDay(-89), to: () => isoDay(0) },
   { id: "month", label: "This month", from: () => isoDay(0).slice(0, 8) + "01", to: () => isoDay(0) },
+  { id: "lastmonth", label: "Last month", from: () => lastMonth()[0], to: () => lastMonth()[1] },
 ] as const;
+
+// the first and last day of the month before this one
+function lastMonth(): [string, string] {
+  const [y, m] = isoDay(0).split("-").map(Number);
+  const py = m === 1 ? y - 1 : y;
+  const pm = m === 1 ? 12 : m - 1;
+  const days = new Date(Date.UTC(py, pm, 0)).getUTCDate();
+  const mm = String(pm).padStart(2, "0");
+  return [`${py}-${mm}-01`, `${py}-${mm}-${days}`];
+}
+
+// ?from=yyyy-mm-dd&to=yyyy-mm-dd in the address (a link from another page,
+// say the GST return's "Issue them in Invoices") picks those dates first
+function fromAddress(): Range | null {
+  try {
+    const q = new URLSearchParams(window.location.search);
+    const from = q.get("from") ?? "";
+    const to = q.get("to") ?? "";
+    const ok = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d);
+    if (!ok(from) || !ok(to)) return null;
+    const [a, b] = from <= to ? [from, to] : [to, from];
+    const p = PRESETS.find((x) => x.from() === a && x.to() === b);
+    return p ? { id: p.id, from: a, to: b } : { id: "custom", from: a, to: b };
+  } catch {
+    return null;
+  }
+}
 
 const KEY = "adm-range";
 
@@ -40,6 +68,8 @@ export function useRange(fallback = "30") {
   // admin pages only render in the browser (behind RequireAdmin), so the
   // saved choice can be read straight away
   const [range, setRange] = useState<Range>(() => {
+    const linked = fromAddress();
+    if (linked) return linked;
     try {
       const saved = JSON.parse(sessionStorage.getItem(KEY) ?? "null") as Range | null;
       // presets are re-dated, so "Today" saved yesterday still means today

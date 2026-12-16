@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useLeaveGuard } from "@/components/admin/kit";
+import { Failed, useLeaveGuard } from "@/components/admin/kit";
+import { askDiscard } from "@/components/admin/ui";
+import { plainError } from "@/lib/plain-error";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { deleteRow, listRows, reorder, saveRow, uploadBannerImage, type Banner, type Tone } from "@/lib/content";
-import { errText } from "@/lib/orders-db";
 import "@/components/admin/storefront.css";
 import AroniumBanners from "@/components/admin/shells/AroniumBanners";
 import { useAdminStyle } from "@/lib/admin-style";
@@ -25,34 +26,55 @@ export default function BannersPage() {
   return useAdminStyle() === "aronium" ? <AroniumBanners /> : <BannersPageOriginal />;
 }
 
+// the fields a person changes: "unsaved" compares only these, so a saved
+// banner settles even when the database adds its own (updated_at, position)
+const FIELDS = ["title", "subtitle", "image_url", "link_url", "button_label", "tone", "starts_at", "ends_at", "is_visible"] as const;
+const same = (a: Banner, b: Banner) => FIELDS.every((k) => (a[k] ?? null) === (b[k] ?? null));
+const NEW: Omit<Banner, "id" | "position"> = { title: "New banner", subtitle: "", image_url: "", link_url: "/shop/", button_label: "Shop now", tone: "gold", starts_at: null, ends_at: null, is_visible: false };
+
 function BannersPageOriginal() {
   const [list, setList] = useState<Banner[] | null>(null);
   const [err, setErr] = useState("");
-  const load = () => listRows("site_banners").then((l) => setList(l.slice().sort((a, b) => a.position - b.position)), (e) => setErr(errText(e)));
+  // a new banner being written, at the top; nothing is saved until Save
+  const [draft, setDraft] = useState<Banner | null>(null);
+  const load = () =>
+    listRows("site_banners").then(
+      (l) => (setErr(""), setList(l.slice().sort((a, b) => a.position - b.position))),
+      (e) => setErr(plainError(e, "Couldn't load the banners. Check the internet connection and try again.")),
+    );
   useEffect(() => {
     void load();
   }, []);
 
-  async function add() {
-    try {
-      // first in the list, where it's being worked on; off the homepage until it's ready
-      const top = Math.min(0, ...(list ?? []).map((b) => b.position)) - 1;
-      await saveRow("site_banners", { title: "New banner", subtitle: "", image_url: "", link_url: "/shop/", button_label: "Shop now", tone: "gold", position: top, is_visible: false });
-      await load();
-      toast("Banner added at the top, off the homepage until you tick On the homepage");
-    } catch (e) {
-      toastError(errText(e));
-    }
+  function add() {
+    // first in the list, where it's being worked on
+    const top = Math.min(0, ...(list ?? []).map((b) => b.position)) - 1;
+    setDraft({ ...NEW, id: "", position: top });
   }
   async function move(i: number, d: number) {
     if (!list) return;
+    const was = list;
     const next = list.slice();
     [next[i], next[i + d]] = [next[i + d], next[i]];
     setList(next);
     try {
       await reorder("site_banners", next.map((b) => b.id));
     } catch (e) {
-      toastError(errText(e));
+      // the order on screen goes back to what's saved
+      setList(was);
+      toastError(e);
+    }
+  }
+  // delete at once, with Undo in the notice (it puts the banner back as it was)
+  async function remove(b: Banner) {
+    try {
+      await deleteRow("site_banners", b.id);
+      await load();
+      const { id: _id, ...back } = b;
+      void _id;
+      toast(`Banner "${b.title || "untitled"}" deleted`, { undo: () => void saveRow("site_banners", back).then(load, toastError) });
+    } catch (e) {
+      toastError(e);
     }
   }
 
@@ -62,44 +84,51 @@ function BannersPageOriginal() {
         <h1>Banners</h1>
         <p>The banners that turn on the homepage, in this order. A banner with dates only shows between them.</p>
       </header>
-      {err && <p className="adm-err">{err}</p>}
-      <button type="button" className="adm-btn pri" style={{ justifySelf: "start", marginBottom: 10 }} onClick={add}>
-        + Add a banner
-      </button>
-      {list === null ? (
+      {!draft && (
+        <button type="button" className="adm-btn pri" style={{ justifySelf: "start", marginBottom: 10 }} onClick={add}>
+          + Add a banner
+        </button>
+      )}
+      {err ? (
+        <Failed error={err} onRetry={() => void load()} />
+      ) : list === null ? (
         <p className="adm-muted">Loading.</p>
       ) : (
         <div className="sfm-list">
+          {draft && <BannerEditor key="new" b={draft} first last onMove={() => {}} onDelete={() => setDraft(null)} onChanged={() => (setDraft(null), void load())} />}
           {list.map((b, i) => (
-            <BannerEditor key={b.id} b={b} first={i === 0} last={i === list.length - 1} onMove={(d) => move(i, d)} onChanged={load} />
+            <BannerEditor key={b.id} b={b} first={i === 0} last={i === list.length - 1} onMove={(d) => move(i, d)} onDelete={() => remove(b)} onChanged={load} />
           ))}
-          {!list.length && <p className="adm-muted">No banners yet.</p>}
+          {!list.length && !draft && <p className="adm-muted">No banners yet.</p>}
         </div>
       )}
     </div>
   );
 }
 
-function BannerEditor({ b, first, last, onMove, onChanged }: { b: Banner; first: boolean; last: boolean; onMove: (d: number) => void; onChanged: () => void }) {
+function BannerEditor({ b, first, last, onMove, onDelete, onChanged }: { b: Banner; first: boolean; last: boolean; onMove: (d: number) => void; onDelete: () => void; onChanged: () => void }) {
+  const isNew = !b.id;
   const [d, setD] = useState(b);
+  // what is saved now; after Save the editor settles until the next change
+  const [saved, setSaved] = useState(b);
   const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState(false);
-  const dirty = JSON.stringify(d) !== JSON.stringify(b);
-  useLeaveGuard(dirty);
+  const dirty = isNew || !same(d, saved);
+  useLeaveGuard(isNew ? !same(d, b) : dirty);
   const set = (p: Partial<Banner>) => setD({ ...d, ...p });
 
   // On the homepage: saves at once, with Undo. With unsaved edits, putting it
   // on saves them too, so the homepage never shows the old words.
   async function show(on: boolean) {
-    if (on && dirty) return save({ is_visible: true });
+    if (isNew || (on && dirty)) return save({ is_visible: on });
     setD((x) => ({ ...x, is_visible: on }));
     try {
       await saveRow("site_banners", { id: d.id, is_visible: on });
+      setSaved((x) => ({ ...x, is_visible: on }));
       toast(on ? "Banner on the homepage" : "Banner off the homepage", { undo: () => void show(!on) });
       onChanged();
     } catch (e) {
       setD((x) => ({ ...x, is_visible: !on }));
-      toastError(errText(e));
+      toastError(e);
     }
   }
   async function save(patch: Partial<Banner> = {}) {
@@ -115,11 +144,17 @@ function BannerEditor({ b, first, last, onMove, onChanged }: { b: Banner; first:
     }
     setBusy(true);
     try {
-      await saveRow("site_banners", next);
-      toast(patch.is_visible ? "Banner saved and on the homepage" : "Banner saved");
+      if (isNew) {
+        const { id: _id, ...row } = next;
+        void _id;
+        await saveRow("site_banners", row);
+      } else await saveRow("site_banners", next);
+      setD(next);
+      setSaved(next);
+      toast(next.is_visible ? (isNew ? "Banner added and on the homepage" : "Banner saved and on the homepage") : isNew ? "Banner added, off the homepage until you tick On the homepage" : "Banner saved");
       onChanged();
     } catch (e) {
-      toastError(errText(e));
+      toastError(e);
     }
     setBusy(false);
   }
@@ -128,13 +163,19 @@ function BannerEditor({ b, first, last, onMove, onChanged }: { b: Banner; first:
     setBusy(true);
     try {
       const url = await uploadBannerImage(f);
-      // the upload is the change: it's saved at once (other edits still wait for Save)
-      await saveRow("site_banners", { id: d.id, image_url: url });
-      setD((x) => ({ ...x, image_url: url }));
-      toast(b.is_visible ? "Picture saved: it's on the homepage now" : "Picture saved");
-      onChanged();
+      if (isNew) {
+        // a new banner keeps the picture with its other words until Save
+        setD((x) => ({ ...x, image_url: url }));
+      } else {
+        // the upload is the change: it's saved at once (other edits still wait for Save)
+        await saveRow("site_banners", { id: d.id, image_url: url });
+        setD((x) => ({ ...x, image_url: url }));
+        setSaved((x) => ({ ...x, image_url: url }));
+        toast(saved.is_visible ? "Picture saved: it's on the homepage now" : "Picture saved");
+        onChanged();
+      }
     } catch (e) {
-      toastError(errText(e));
+      toastError(e);
     }
     setBusy(false);
   }
@@ -145,6 +186,9 @@ function BannerEditor({ b, first, last, onMove, onChanged }: { b: Banner; first:
         <label className="adm-small sfm-show">
           <input type="checkbox" checked={d.is_visible} disabled={busy} onChange={(e) => show(e.target.checked)} /> On the homepage
         </label>
+        {isNew ? (
+          <b className="adm-small">New banner</b>
+        ) : (
         <span className="col-move">
           <button type="button" aria-label="Move up" title={first ? "Already first" : "Move up"} disabled={first} onClick={() => onMove(-1)}>
             ↑
@@ -153,6 +197,7 @@ function BannerEditor({ b, first, last, onMove, onChanged }: { b: Banner; first:
             ↓
           </button>
         </span>
+        )}
       </div>
       <div className="sfm-banner-preview" data-tone={d.tone} style={d.image_url ? { backgroundImage: `url("${d.image_url.replace(/"/g, "")}")` } : undefined}>
         <b>{d.title || "Heading"}</b>
@@ -208,29 +253,13 @@ function BannerEditor({ b, first, last, onMove, onChanged }: { b: Banner; first:
             Remove picture
           </button>
         )}
-        {confirm ? (
-          <>
-            <button
-              type="button"
-              className="adm-btn bad"
-              onClick={async () => {
-                try {
-                  await deleteRow("site_banners", b.id);
-                  onChanged();
-                } catch (e) {
-                  toastError(errText(e));
-                }
-              }}
-            >
-              Delete banner
-            </button>
-            <button type="button" className="adm-btn" onClick={() => setConfirm(false)}>
-              Keep
-            </button>
-          </>
+        {isNew ? (
+          <button type="button" className="adm-btn" disabled={busy} onClick={() => askDiscard(!same(d, b)) && onDelete()}>
+            Cancel
+          </button>
         ) : (
-          <button type="button" className="adm-btn" onClick={() => setConfirm(true)}>
-            Delete…
+          <button type="button" className="adm-btn" disabled={busy} title="Delete (you can undo)" onClick={onDelete}>
+            Delete
           </button>
         )}
       </div>

@@ -182,16 +182,23 @@ export function DeleteCategoryDialog({
                 It has {plural(n, "product")}
                 {archived ? ` (${archived} of them archived, so not in the everyday list)` : ""}. They move to another {word} first; their sub-categories of {cat.name} drop off. Its own sub-categories go with it.
               </p>
-              <label className="adm-label">
-                Move them to
-                <select className="adm-input" value={target} onChange={(e) => setTo(e.target.value)}>
-                  {others.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              {others.length ? (
+                <label className="adm-label">
+                  Move them to
+                  <select className="adm-input" value={target} onChange={(e) => setTo(e.target.value)}>
+                    {others.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                // the only one: say why it can't go, here, not only on the button
+                <p className={aronium ? "ara-help" : "adm-err"} role="alert" style={{ margin: 0 }}>
+                  It&apos;s the only {word}, so there&apos;s nowhere to move its products. Add another {word} first, then delete this one.
+                </p>
+              )}
             </>
           ) : (
             <p className={aronium ? "ara-help" : "adm-muted"} style={{ margin: 0 }}>

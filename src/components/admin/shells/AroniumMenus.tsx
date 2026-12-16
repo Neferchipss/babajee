@@ -3,11 +3,11 @@
 import { useEffect, useState } from "react";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { deleteRow, listRows, reorder, saveRow, type MenuLink } from "@/lib/content";
-import { errText } from "@/lib/orders-db";
+import { plainError } from "@/lib/plain-error";
 import { ArEmpty, ArGrid, ArScreen, ArSection, ArSwitch, ArToolbar, stdMenu, Tick, useArKeys, type ArCol } from "./aronium-kit";
 import { ArField, ArHelp, ArInfo, ArPanel } from "./aronium-help";
-import { ArConfirm, ArSubTabs } from "./aronium-d-kit";
-import { useLeaveGuard } from "../kit";
+import { ArSubTabs } from "./aronium-d-kit";
+import { Failed } from "../kit";
 import { PagePicker, usePageLinks, type PageLink } from "../page-links";
 
 // Storefront • Menus as an Aronium list: the extra links in the shop's
@@ -30,7 +30,6 @@ export default function AroniumMenus() {
   const [loc, setLoc] = useState<Loc>("header");
   const [sel, setSel] = useState<string | null>(null);
   const [edit, setEdit] = useState<MenuLink | null>(null);
-  const [del, setDel] = useState<MenuLink | null>(null);
   const [help, setHelp] = useState(false);
   const links = usePageLinks();
   const load = () =>
@@ -39,7 +38,7 @@ export default function AroniumMenus() {
         setList(l.slice().sort((a, b) => a.position - b.position));
         setErr("");
       },
-      (e) => setErr(errText(e)),
+      (e) => setErr(plainError(e, "Couldn't load the menus. Check the internet connection and try again.")),
     );
   useEffect(() => {
     void load();
@@ -55,10 +54,12 @@ export default function AroniumMenus() {
   }
   async function move(k: number, d: number) {
     if (k + d < 0 || k + d >= mine.length) return;
+    const was = list;
     const next = mine.slice();
     [next[k], next[k + d]] = [next[k + d], next[k]];
     setList([...(list ?? []).filter((m) => m.location !== loc), ...next]);
-    await reorder("site_menus", next.map((m) => m.id)).catch((e) => toastError(errText(e)));
+    // a failure puts the order on screen back as it's saved
+    await reorder("site_menus", next.map((m) => m.id)).catch((e) => (setList(was), toastError(e)));
   }
   async function show(m: MenuLink, on: boolean) {
     setList((l) => (l ?? []).map((x) => (x.id === m.id ? { ...x, is_visible: on } : x)));
@@ -67,19 +68,23 @@ export default function AroniumMenus() {
       toast(on ? `${m.label} shown` : `${m.label} hidden`, { undo: () => void show({ ...m, is_visible: on }, !on) });
     } catch (e) {
       setList((l) => (l ?? []).map((x) => (x.id === m.id ? { ...x, is_visible: !on } : x)));
-      toastError(errText(e));
+      toastError(e);
     }
   }
+  // delete at once, with Undo in the notice
   async function remove(m: MenuLink) {
     try {
       await deleteRow("site_menus", m.id);
       setSel(null);
       await load();
+      const { id: _id, ...back } = m;
+      void _id;
+      toast(`${m.label} deleted`, { undo: () => void saveRow("site_menus", back).then(load, toastError) });
     } catch (e) {
-      toastError(errText(e));
+      toastError(e);
     }
   }
-  useArKeys({ add: () => void add(), del: picked ? () => setDel(picked) : undefined, edit: picked ? () => setEdit(picked) : undefined, refresh: () => void load() });
+  useArKeys({ add: () => void add(), del: picked ? () => void remove(picked) : undefined, edit: picked ? () => setEdit(picked) : undefined, refresh: () => void load() });
 
   const cols: ArCol<MenuLink>[] = [
     { k: "pos", label: "#", right: true, render: (m) => mine.indexOf(m) + 1 },
@@ -93,7 +98,7 @@ export default function AroniumMenus() {
       add: () => void add(),
       addLabel: "New link",
       edit: () => m && setEdit(m),
-      del: () => m && setDel(m),
+      del: () => m && void remove(m),
       refresh: () => void load(),
       has: !!m,
       extra: [
@@ -112,7 +117,7 @@ export default function AroniumMenus() {
           { icon: "refresh", label: "Refresh", onClick: () => void load() },
           { icon: "add", label: "New link", onClick: () => void add() },
           { icon: "edit", label: "Edit", disabled: !picked, reason: "Pick a row in the list first", onClick: () => picked && setEdit(picked) },
-          { icon: "del", label: "Delete", disabled: !picked, reason: "Pick a row in the list first", onClick: () => picked && setDel(picked) },
+          { icon: "del", label: "Delete", disabled: !picked, reason: "Pick a row in the list first", onClick: () => picked && void remove(picked) },
           { icon: "export", label: "Move up", disabled: !picked || i === 0, reason: !picked ? "Pick a row in the list first" : "Already first", onClick: () => move(i, -1) },
           { icon: "import", label: "Move down", disabled: !picked || i === mine.length - 1, reason: !picked ? "Pick a row in the list first" : "Already last", onClick: () => move(i, 1) },
           { icon: "preview", label: picked?.is_visible ? "Hide" : "Show", disabled: !picked, reason: "Pick a row in the list first", onClick: () => picked && show(picked, !picked.is_visible) },
@@ -120,10 +125,11 @@ export default function AroniumMenus() {
         ]}
       />
       <ArSubTabs label="Menus" on={loc} onPick={(l) => (setLoc(l), setSel(null))} tabs={PLACES.map(([id, name]) => [id, name, (list ?? []).filter((m) => m.location === id).length] as const)} />
-      {err && <p className="adm-err">{err}</p>}
       <ArSection title={`${place[1]} links`} n={mine.length} />
       <p className="ard4-note">{place[2]}</p>
-      {list === null && !err ? (
+      {err && list === null ? (
+        <Failed error={err} onRetry={() => void load()} />
+      ) : list === null ? (
         <p className="ard4-loading">Loading…</p>
       ) : !mine.length ? (
         <ArEmpty title="No links here yet" action="Add a link" onAction={() => void add()} />
@@ -132,10 +138,6 @@ export default function AroniumMenus() {
       )}
 
       {edit && <LinkPanel key={edit.id || "new"} m={edit} links={links} onClose={() => setEdit(null)} onShow={(on) => show(edit, on)} onSaved={load} />}
-
-      <ArConfirm open={!!del} title={`Delete ${del?.label ?? "this link"}?`} onYes={() => del && remove(del)} onClose={() => setDel(null)}>
-        <p>It comes out of the shop&apos;s {loc}. The page it points to stays.</p>
-      </ArConfirm>
 
       <ArHelp open={help} onClose={() => setHelp(false)} title="Menus">
         <p>Links to your pages, blog posts, collections or anywhere else, in the shop&apos;s header and footer, after the shop&apos;s own links.</p>
@@ -149,7 +151,6 @@ function LinkPanel({ m, links, onClose, onShow, onSaved }: { m: MenuLink; links:
   const fresh = !m.id;
   const [d, setD] = useState(m);
   const dirty = fresh ? !!(d.label.trim() || d.href.trim()) : d.label !== m.label || d.href !== m.href;
-  useLeaveGuard(dirty);
   const bad = !/^(https:\/\/|\/)/.test(d.href);
   async function save() {
     if (bad) {
@@ -169,12 +170,12 @@ function LinkPanel({ m, links, onClose, onShow, onSaved }: { m: MenuLink; links:
       await onSaved();
       onClose();
     } catch (e) {
-      toastError(errText(e));
+      toastError(e);
     }
   }
   const why = !d.label.trim() ? "Type the link's words first" : !d.href.trim() ? "Pick the page it goes to first" : "Nothing changed yet";
   return (
-    <ArPanel open title={fresh ? "New link" : m.label} width="narrow" canSave={dirty && !!d.label.trim() && !!d.href.trim()} saveReason={why} saveLabel={fresh ? (d.is_visible ? "Save and show" : "Save hidden") : "Save"} onSave={save} onClose={onClose}>
+    <ArPanel open title={fresh ? "New link" : m.label} width="narrow" canSave={dirty && !!d.label.trim() && !!d.href.trim()} saveReason={why} saveLabel={fresh ? (d.is_visible ? "Save and show" : "Save hidden") : "Save"} onSave={save} onClose={onClose} dirty={dirty}>
       <ArField label="Words" invalid={!fresh && !d.label.trim()}>
         <input className="adm-input" maxLength={40} autoFocus={fresh} value={d.label} placeholder="About us" onChange={(e) => setD({ ...d, label: e.target.value })} />
       </ArField>

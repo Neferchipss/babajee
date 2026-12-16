@@ -1,11 +1,12 @@
 "use client";
 
+import { plainError } from "@/lib/plain-error";
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import { AnalyticsTabs, RangePicker, rangeLabel, useRange } from "@/components/admin/RangePicker";
 import { CompareOff, Delta, Funnel, LineChart, money, SortTh, useSort, when } from "@/components/admin/ui";
 import { addDays, dayLabel, daysBetween } from "@/lib/dates";
-import { errText, geo, traffic, trafficInsights, type GeoCity, type Traffic, type TrafficGroup, type TrafficInsights as Insights } from "@/lib/orders-db";
+import { geo, traffic, trafficInsights, type GeoCity, type Traffic, type TrafficGroup, type TrafficInsights as Insights } from "@/lib/orders-db";
 import TrafficInsights from "@/components/admin/TrafficInsights";
 import ArAnalyticsScreen from "@/components/admin/shells/AroniumAnalytics";
 import { ArPeriod } from "@/components/admin/shells/aronium-d-kit";
@@ -71,7 +72,7 @@ function TrafficPageOriginal({ ar = false }: { ar?: boolean }) {
         setCur(a);
         setPrev(b);
       })
-      .catch((e) => setErr(errText(e)));
+      .catch((e) => setErr(plainError(e)));
   }, [from, to]);
 
   const a = cur;

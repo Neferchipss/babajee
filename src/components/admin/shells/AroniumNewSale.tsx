@@ -6,6 +6,7 @@ import type { Pick } from "@/components/admin/OrderForms";
 import { MethodChips } from "@/components/admin/PaymentForms";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { money } from "@/components/admin/ui";
+import { useLeaveGuard } from "@/components/admin/kit";
 import { listCategories, listProducts } from "@/lib/admin-data";
 import { STATES } from "@/lib/addresses";
 import { round2 as r2 } from "@/lib/currency";
@@ -53,6 +54,9 @@ export default function AroniumNewSale() {
   const [err, setErr] = useState("");
   const [tab, setTab] = useState<Tab>("items");
   const [now] = useState(() => new Date().toISOString());
+  // anything typed: leaving (the strip's ×, another page, closing the tab) asks first
+  const [made, setMade] = useState(false);
+  useLeaveGuard(!made && (lines.length > 0 || !!contact.name.trim() || !!contact.phone.trim() || !!notes.trim() || !!addr.line1.trim()));
   const menu = useArMenu();
 
   const loadProducts = () =>
@@ -191,6 +195,7 @@ export default function AroniumNewSale() {
       });
       if (o.payErr) toastError(new Error(`Order ${o.number} created, but not marked paid: ${o.payErr} Mark it paid on the order.`));
       else toast(`Order ${o.number} created${asPaid ? ` as paid by ${method}` : ""}`);
+      setMade(true);
       router.push(`/admin/orders/view?id=${o.id}`);
     } catch (e) {
       setErr(errText(e));
@@ -559,7 +564,19 @@ export default function AroniumNewSale() {
             { label: "Save", onClick: () => void create(), disabled: busy || !!problem || !settings },
             { label: "Save as paid", onClick: () => (setPaid(true), void create(true)), disabled: busy || !!problem || !settings || paid },
           ],
-          [{ label: "Clear the lines", onClick: () => (setLines([]), setSel(null)), disabled: !lines.length }],
+          [
+            {
+              label: "Clear the lines",
+              disabled: !lines.length,
+              onClick: () => {
+                // with Undo, in case it was a slip
+                const was = lines;
+                setLines([]);
+                setSel(null);
+                toast(`${was.length} line${was.length === 1 ? "" : "s"} cleared`, { undo: () => setLines(was) });
+              },
+            },
+          ],
         )}
       >
         {problem && (live.length > 0 || contact.name) && <span className="arx-sub">{problem}</span>}

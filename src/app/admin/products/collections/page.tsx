@@ -358,11 +358,12 @@ function Editor({ c, products, onSave, onDelete, auto, cats, tags, onRules }: Ed
                 <button
                   type="button"
                   aria-label={`Take ${p.name} out`}
-                  onClick={() =>
-                    onSave(c, {
-                      product_ids: c.product_ids.filter((x) => x !== p.id),
-                    })
-                  }
+                  onClick={() => {
+                    // taken out at once, with Undo while the notice shows
+                    const without = c.product_ids.filter((x) => x !== p.id);
+                    onSave(c, { product_ids: without });
+                    toast(`${p.name} taken out of ${c.name}`, { undo: () => onSave({ ...c, product_ids: without }, { product_ids: c.product_ids }, `${p.name} is back in ${c.name}`) });
+                  }}
                 >
                   ×
                 </button>

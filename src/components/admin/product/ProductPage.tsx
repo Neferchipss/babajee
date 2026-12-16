@@ -20,7 +20,10 @@ import { AddPhotos, PhotoGroup } from "@/components/admin/editor/Photos";
 import { BoxSetup, BoxesBlock } from "@/components/admin/editor/Boxes";
 import { BundleBlock } from "@/components/admin/editor/Bundle";
 import { GstNote, type Rules } from "@/components/admin/editor/Pricing";
-import { STATUSES, blockedText, publishCheck, warnText } from "@/components/admin/editor/ProductBasics";
+import { STATUSES, blockedText, keepQuery, publishCheck, warnText } from "@/components/admin/editor/ProductBasics";
+import ProductStock from "@/components/admin/stock/ProductStock";
+import { addStockHref } from "@/components/admin/stock/NewProductStockNote";
+import { Dialog } from "@/components/admin/ui";
 import { DeleteProductsDialog } from "@/components/admin/product/CatalogueDialogs";
 import CollectionChips from "@/components/admin/product/CollectionChips";
 import { photosFor } from "@/lib/product-photos";
@@ -150,6 +153,7 @@ function Editor({ api, product, categories, shop, onReload }: { api: Api; produc
   const setOpt = (key: string, patch: Partial<Option>) => setD((x) => ({ ...x, options: x.options.map((o) => (o.key === key ? { ...o, ...patch } : o)) }));
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [stockOpen, setStockOpen] = useState(false);
 
   // things done at once (photos, stock, boxes, bundle): then the product is read again
   const run = useCallback(
@@ -269,7 +273,7 @@ function Editor({ api, product, categories, shop, onReload }: { api: Api; produc
   return (
     <div className="prd">
       <div className="prd-top">
-        <Link href="/admin/products" className="prd-back">
+        <Link href={keepQuery("/admin/products")} className="prd-back">
           ‹ Products
         </Link>
         <h1>{d.name.trim() || "Untitled product"}</h1>
@@ -420,9 +424,10 @@ function Editor({ api, product, categories, shop, onReload }: { api: Api; produc
           <section className="adm-card prd-card">
             <div className="prd-card-head">
               <h2>Stock</h2>
-              <Link className="adm-btn" href={`/admin/inventory/stock?product=${product.id}`}>
-                Add or adjust in Inventory
-              </Link>
+              {/* the stock dialog right here, as on Inventory > Stock */}
+              <button type="button" className="adm-btn" onClick={() => setStockOpen(true)}>
+                + Add or adjust stock
+              </button>
             </div>
             <ul className="prd-stocklist">
               {product.variants
@@ -540,10 +545,23 @@ function Editor({ api, product, categories, shop, onReload }: { api: Api; produc
         onClose={() => setDeleting(false)}
         onDone={({ gone }) => {
           setDeleting(false);
-          if (gone.length) router.push("/admin/products");
+          if (gone.length) router.push(keepQuery("/admin/products"));
           else void onReload();
         }}
       />
+      <Dialog open={stockOpen} onClose={() => setStockOpen(false)} wide>
+        {stockOpen && (
+          <div style={{ display: "grid", gap: 8 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+              <b>{product.name}</b>
+              <button type="button" className="adm-btn" onClick={() => setStockOpen(false)}>
+                Done
+              </button>
+            </div>
+            <ProductStock product={product} rules={{ rate: d.gst_rate ?? shop.rate }} onChanged={() => void onReload()} />
+          </div>
+        )}
+      </Dialog>
     </div>
   );
 }
@@ -605,7 +623,7 @@ function Organise({ api, d, set, categories }: { api: Api; d: Draft; set: (p: Pa
             ) : (
               <p className="adm-muted adm-small">This category has no sub-categories yet.</p>
             )}
-            <Link className="adm-small" href={`/admin/products/categories?id=${d.category_id}`}>
+            <Link className="adm-small" href={keepQuery(`/admin/products/categories?id=${d.category_id}`)}>
               Manage {categories.find((c) => c.id === d.category_id)?.name}&apos;s sub-categories →
             </Link>
           </div>
@@ -693,7 +711,7 @@ function CostCard({ product, options, rules }: { product: AdminProduct; options:
       )}
       <p className="adm-muted adm-small">
         Buying prices come from purchase bills.{" "}
-        <Link href={`/admin/inventory/stock?product=${product.id}`}>Set or correct them in Inventory → Stock</Link>.
+        <Link href={keepQuery(addStockHref(product.id))}>Set or correct them in Inventory → Stock</Link>.
       </p>
     </section>
   );

@@ -310,7 +310,7 @@ export async function variantCosts(): Promise<Map<string, number>> {
 // ---------------------------------------------------------------- part two (0086)
 // Before 0086 is applied these come back null (or throw a "needs 0086" error),
 // and the till hides what needs them.
-export const NEEDS_0086 = "This needs database update 0086 (till refunds, credit and reports).";
+export const NEEDS_0086 = "Till refunds, sales on account and till reports aren't switched on for this shop yet. Ask whoever looks after the website to turn them on.";
 const missing = (e: { code?: string; message?: string } | null) => !!e && (e.code === "PGRST202" || e.code === "42883" || e.code === "42703" || /does not exist|Could not find the function/i.test(e.message ?? ""));
 const or0086 = (e: { code?: string; message?: string }) => (missing(e) ? new Error(NEEDS_0086) : e);
 
@@ -369,6 +369,8 @@ export type RefundableSale = {
   status: string;
   channel: string;
   contact_name: string;
+  contact_phone: string;
+  profile_id: string | null;
   total: number;
   paid_total: number | null;
   refunded: number;
@@ -379,7 +381,7 @@ export type RefundableSale = {
 export async function findSale(text: string): Promise<RefundableSale | null> {
   const t = text.trim().toUpperCase();
   if (!t) return null;
-  const sel = "id, order_number, invoice_number, created_at, status, channel, contact_name, total, paid_total, counter_on_account, order_items(id, product_name, variant_label, quantity, unit_price), order_refunds(amount, order_refund_items(order_item_id, quantity))";
+  const sel = "id, order_number, invoice_number, created_at, status, channel, contact_name, contact_phone, profile_id, total, paid_total, counter_on_account, order_items(id, product_name, variant_label, quantity, unit_price), order_refunds(amount, order_refund_items(order_item_id, quantity))";
   const sb = await db();
   let res = await sb.from("orders").select(sel).or(`order_number.eq.${t},invoice_number.eq.${t}`).limit(1).maybeSingle();
   if (res.error && missing(res.error)) res = await sb.from("orders").select(sel.replace(", counter_on_account", "")).or(`order_number.eq.${t},invoice_number.eq.${t}`).limit(1).maybeSingle();
@@ -388,7 +390,7 @@ export async function findSale(text: string): Promise<RefundableSale | null> {
   return saleOf(res.data as unknown as Record<string, unknown>);
 }
 export async function saleById(id: string): Promise<RefundableSale> {
-  const sel = "id, order_number, invoice_number, created_at, status, channel, contact_name, total, paid_total, counter_on_account, order_items(id, product_name, variant_label, quantity, unit_price), order_refunds(amount, order_refund_items(order_item_id, quantity))";
+  const sel = "id, order_number, invoice_number, created_at, status, channel, contact_name, contact_phone, profile_id, total, paid_total, counter_on_account, order_items(id, product_name, variant_label, quantity, unit_price), order_refunds(amount, order_refund_items(order_item_id, quantity))";
   const { data, error } = await (await db()).from("orders").select(sel).eq("id", id).single();
   if (error) throw error;
   return saleOf(data as unknown as Record<string, unknown>);
@@ -410,6 +412,8 @@ async function saleOf(o: Record<string, unknown>): Promise<RefundableSale> {
     status: String(o.status),
     channel: String(o.channel ?? "online"),
     contact_name: String(o.contact_name ?? ""),
+    contact_phone: String(o.contact_phone ?? ""),
+    profile_id: o.profile_id ? String(o.profile_id) : null,
     total: toNumber(o.total),
     paid_total: o.paid_total == null ? null : toNumber(o.paid_total),
     refunded: refunds.reduce((n, r) => n + toNumber(r.amount), 0),

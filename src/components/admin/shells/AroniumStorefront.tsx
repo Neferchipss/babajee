@@ -7,11 +7,11 @@ import { adminApi } from "@/lib/admin-api";
 import type { AdminCategory } from "@/lib/admin-data";
 import { listCollections, type Collection } from "@/lib/collections";
 import { deleteRow, getLook, listRows, reorder, saveLook, saveRow, SECTION_KINDS, type HomeSection, type Look, type SectionKind } from "@/lib/content";
-import { errText } from "@/lib/orders-db";
+import { plainError } from "@/lib/plain-error";
 import { ArEmpty, ArGrid, ArScreen, ArSection, ArSwitch, ArToolbar, stdMenu, Tick, useArKeys, type ArCol } from "./aronium-kit";
 import { ArField, ArHelp, ArInfo, ArPanel } from "./aronium-help";
-import { useLeaveGuard } from "../kit";
-import { ArConfirm, ArSubTabs } from "./aronium-d-kit";
+import { Failed, useLeaveGuard } from "../kit";
+import { ArSubTabs } from "./aronium-d-kit";
 import ColourEditor from "@/components/admin/colours/ColourEditor";
 
 // Storefront • Colours and homepage, in Aronium's layout: three tabs under
@@ -34,7 +34,6 @@ export default function AroniumStorefront() {
   const [selS, setSelS] = useState<string | null>(null);
   const [edit, setEdit] = useState<HomeSection | null>(null);
   const [adding, setAdding] = useState(false);
-  const [del, setDel] = useState<HomeSection | null>(null);
   const [help, setHelp] = useState(false);
 
   const loadLook = () =>
@@ -43,7 +42,7 @@ export default function AroniumStorefront() {
         setLook(l);
         setLine({ announcement: l.announcement, announcement_link: l.announcement_link });
       },
-      (e) => setErr(errText(e)),
+      (e) => setErr(plainError(e, "Couldn't load the shop's look. Check the internet connection and try again.")),
     );
   const reload = () =>
     listRows("home_sections").then(
@@ -51,7 +50,7 @@ export default function AroniumStorefront() {
         setSections(l);
         setErr("");
       },
-      (e) => setErr(errText(e)),
+      (e) => setErr(plainError(e, "Couldn't load the homepage sections. Check the internet connection and try again.")),
     );
   const loadAll = () => {
     void loadLook();
@@ -78,7 +77,7 @@ export default function AroniumStorefront() {
       setLine({ announcement: line.announcement.trim(), announcement_link: link });
       toast(line.announcement.trim() ? "Announcement saved" : "Announcement taken down");
     } catch (x) {
-      toastError(errText(x));
+      toastError(x);
     }
   }
 
@@ -90,19 +89,22 @@ export default function AroniumStorefront() {
       const was = Object.fromEntries(Object.keys(patch).map((k) => [k, s[k as keyof HomeSection]])) as Partial<HomeSection>;
       toast(said, undoable ? { undo: () => void update({ ...s, ...patch }, was, "Undone") } : {});
     } catch (e) {
-      toastError(errText(e));
+      toastError(e);
       void reload();
     }
   }
   async function move(i: number, d: number) {
     if (i + d < 0 || i + d >= list.length) return;
+    const was = sections;
     const next = list.slice();
     [next[i], next[i + d]] = [next[i + d], next[i]];
     setSections(next.map((s, k) => ({ ...s, position: k })));
     try {
       await reorder("home_sections", next.map((s) => s.id));
     } catch (e) {
-      toastError(errText(e));
+      // the order on screen goes back to what's saved
+      setSections(was);
+      toastError(e);
     }
   }
   async function add(kind: SectionKind) {
@@ -121,16 +123,20 @@ export default function AroniumStorefront() {
       setSelS(id);
       toast(`${k.label} added at the bottom`);
     } catch (e) {
-      toastError(errText(e));
+      toastError(e);
     }
   }
+  // delete at once, with Undo in the notice (it puts the section back where it was)
   async function remove(s: HomeSection) {
     try {
       await deleteRow("home_sections", s.id);
       setSelS(null);
       await reload();
+      const { id: _id, ...back } = s;
+      void _id;
+      toast(`${kindOf(s)?.label ?? "Section"} removed from the homepage`, { undo: () => void saveRow("home_sections", back).then(reload, toastError) });
     } catch (e) {
-      toastError(errText(e));
+      toastError(e);
     }
   }
 
@@ -146,7 +152,7 @@ export default function AroniumStorefront() {
 
   useArKeys({
     add: tab === "sections" ? () => setAdding(true) : undefined,
-    del: tab === "sections" && pickedS ? () => setDel(pickedS) : undefined,
+    del: tab === "sections" && pickedS ? () => void remove(pickedS) : undefined,
     edit: tab === "sections" && pickedS ? () => setEdit(pickedS) : undefined,
     refresh: loadAll,
   });
@@ -165,7 +171,7 @@ export default function AroniumStorefront() {
       add: () => setAdding(true),
       addLabel: "New section",
       edit: () => s && setEdit(s),
-      del: () => s && setDel(s),
+      del: () => s && void remove(s),
       refresh: loadAll,
       has: !!s,
       extra: [
@@ -193,7 +199,7 @@ export default function AroniumStorefront() {
             { icon: "refresh", label: "Refresh", onClick: loadAll },
             { icon: "add", label: "New section", onClick: () => setAdding(true) },
             { icon: "edit", label: "Edit", disabled: !pickedS, reason: "Pick a row in the list first", onClick: () => pickedS && setEdit(pickedS) },
-            { icon: "del", label: "Delete", disabled: !pickedS, reason: "Pick a row in the list first", onClick: () => pickedS && setDel(pickedS) },
+            { icon: "del", label: "Delete", disabled: !pickedS, reason: "Pick a row in the list first", onClick: () => pickedS && void remove(pickedS) },
             { icon: "export", label: "Move up", disabled: !pickedS || si === 0, reason: !pickedS ? "Pick a row in the list first" : "Already first", onClick: () => move(si, -1) },
             { icon: "import", label: "Move down", disabled: !pickedS || si === list.length - 1, reason: !pickedS ? "Pick a row in the list first" : "Already last", onClick: () => move(si, 1) },
             {
@@ -262,7 +268,9 @@ export default function AroniumStorefront() {
           <p className="ard4-note">
             Top to bottom, for every design except Current (which is the painted walk-in). Banners come from <Link href="/admin/storefront/banners">Banners</Link>.
           </p>
-          {sections === null && !err ? (
+          {sections === null && err ? (
+            <Failed error={err} onRetry={loadAll} />
+          ) : sections === null ? (
             <p className="ard4-loading">Loading…</p>
           ) : !list.length ? (
             <ArEmpty title="The homepage has no sections" action="Add a section" onAction={() => setAdding(true)} />
@@ -303,10 +311,6 @@ export default function AroniumStorefront() {
         />
       )}
 
-      <ArConfirm open={!!del} title={`Remove ${del ? (kindOf(del)?.label ?? del.kind) : "this section"}?`} yes="Remove" onYes={() => del && remove(del)} onClose={() => setDel(null)}>
-        <p>It comes off the homepage. What it showed (products, banners) is untouched.</p>
-      </ArConfirm>
-
       <ArHelp open={help} onClose={() => setHelp(false)} title="Colours and homepage">
         <p>Colours: how the shop looks, light and dark. Pick a preset, change any part, look at it in the preview, then Save.</p>
         <p>Announcement: one short line along the top of every page. Leave it empty for none.</p>
@@ -320,13 +324,14 @@ function SectionPanel({ s, cats, cols, onClose, onSave, onShow }: { s: HomeSecti
   const k = SECTION_KINDS.find((x) => x.kind === s.kind);
   const [d, setD] = useState({ title: s.title, body: s.body, ref: s.ref, item_count: s.item_count, is_visible: s.is_visible });
   const dirty = d.title !== s.title || d.body !== s.body || d.ref !== s.ref || d.item_count !== s.item_count;
-  useLeaveGuard(dirty);
   return (
     <ArPanel
       open
       title={k?.label ?? s.kind}
       width="mid"
       canSave={dirty}
+      saveReason="Nothing changed yet"
+      dirty={dirty}
       onSave={async () => {
         await onSave({ title: d.title, body: d.body, ref: d.ref, item_count: d.item_count });
         onClose();

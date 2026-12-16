@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { askDiscard } from "@/components/admin/ui";
 import { blankRule, FIELDS, kindOf, meetsAll, needsValue, opsFor, type Rule, type RuleField } from "@/lib/customer-groups";
 import type { Customer } from "@/lib/orders-db";
 
@@ -28,6 +29,7 @@ export function GroupBuilder({
   onCancel,
   onSave,
   onDelete,
+  onDirty,
 }: {
   start: { id?: string; name: string; rules: Rule[] };
   rows: Customer[];
@@ -37,11 +39,17 @@ export function GroupBuilder({
   onCancel: () => void;
   onSave: (g: { id?: string; name: string; rules: Rule[] }) => Promise<void>;
   onDelete?: () => void;
+  // typed but not saved, for the dialog around it to ask before closing
+  onDirty?: (dirty: boolean) => void;
 }) {
   const [name, setName] = useState(start.name);
   const [rules, setRules] = useState<Rule[]>(start.rules);
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
+  const dirty = name !== start.name || JSON.stringify(rules) !== JSON.stringify(start.rules);
+  useEffect(() => {
+    onDirty?.(dirty);
+  }, [dirty, onDirty]);
   const n = rows.filter((c) => meetsAll(c, rules)).length;
   // a rule that needs a value and has none would be dropped: say so and wait
   const blankAt = rules.findIndex((r) => needsValue(r) && !r.value.trim());
@@ -147,7 +155,7 @@ export function GroupBuilder({
           <span />
         )}
         <span style={{ display: "flex", gap: 8 }}>
-          <button type="button" className="adm-btn" onClick={onCancel}>
+          <button type="button" className="adm-btn" onClick={() => askDiscard(dirty) && onCancel()}>
             Cancel
           </button>
           <button className="adm-btn pri" disabled={busy || !!why} title={why || undefined}>

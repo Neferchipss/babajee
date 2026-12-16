@@ -10,7 +10,8 @@ import { csv, REPORTS } from "@/components/admin/reports-config";
 import { reportFromUrl, reportToUrl } from "../report-groups";
 import { isoDay } from "@/lib/dates";
 import { download } from "@/lib/orders-csv";
-import { errText, getSettings, report, type ReportKind, type ReportRow } from "@/lib/orders-db";
+import { getSettings, report, type ReportKind, type ReportRow } from "@/lib/orders-db";
+import { plainError } from "@/lib/plain-error";
 import { isTill, setTillFilter, useTillFilter, type TillFilter as TillFilterValue } from "@/lib/counter-report";
 import TillFilter from "@/components/admin/counter/TillFilter";
 import { ArEmpty, ArIcon, ArScreen, useArKeys } from "./aronium-kit";
@@ -41,7 +42,8 @@ const labelOf = (k: ReportKind) => REPORTS.find((r) => r.id === k)?.label ?? k;
 
 export default function AroniumReports() {
   const [kind, setKind] = useState<ReportKind | null>(null);
-  const [from, setFrom] = useState(`${isoDay(0).slice(0, 8)}01`);
+  // the last 30 days, as in the Legacy design's reports
+  const [from, setFrom] = useState(isoDay(-29));
   const [to, setTo] = useState(isoDay(0));
   const [q, setQ] = useState("");
   const [tabs, setTabs] = useState<Opened[]>([]);
@@ -49,6 +51,7 @@ export default function AroniumReports() {
   const seq = useRef(0);
   const [company, setCompany] = useState<Company | null>(null);
   const [printing, setPrinting] = useState(false);
+  const [filters, setFilters] = useState(false);
   useEffect(() => {
     getSettings().then(
       (s) => setCompany(companyOf(s)),
@@ -176,33 +179,20 @@ export default function AroniumReports() {
             {!groups.length && <ArEmpty title="No report called that" />}
           </section>
 
-          <aside className="ars-filter" aria-label="Filter">
+          <aside className={`ars-filter ${filters ? "is-open" : ""}`} aria-label="Filter">
             <h2>Filter</h2>
+            {/* a phone: the dates and buttons fold behind one button, so the reports come first */}
+            <button type="button" className="ars-filter-toggle" aria-expanded={filters} onClick={() => setFilters(!filters)}>
+              Filters: {from} to {to} {filters ? "▴" : "▾"}
+            </button>
             <TillFilter kind={kind && isTill(kind) ? kind : null} aronium />
-            {["Customers & suppliers", "Cash register", "Product"].map((l) => (
-              <label key={l}>
-                <span>{l}</span>
-                <select className="adm-input" disabled>
-                  <option>All</option>
-                </select>
-              </label>
-            ))}
-            <label>
-              <span>Product group</span>
-              <select className="adm-input" disabled>
-                <option>Products</option>
-              </select>
-            </label>
-            <label className="ars-filter-check">
-              <input type="checkbox" checked disabled readOnly /> Include subgroups
-            </label>
             <div className="ars-daterange">
               <ArIcon name="calendar" size={22} />
               <input className="adm-input" type="date" value={from} max={to} onChange={(e) => e.target.value && setFrom(e.target.value)} aria-label="From" />
               <span>-</span>
               <input className="adm-input" type="date" value={to} min={from} onChange={(e) => e.target.value && setTo(e.target.value)} aria-label="To" />
             </div>
-            <p className="arf-note">Every report filters by dates; the till&apos;s reports also by User (who made the sale) and Channel. The other filters are Aronium&apos;s and stay on All.</p>
+            <p className="arf-note">Every report filters by dates; the till&apos;s reports also by User (who made the sale) and Channel.</p>
             <div className="ars-filter-btns">
               <button type="button" disabled={!kind} onClick={() => openReport(kind)}>
                 <ArIcon name="search" size={18} /> Show report
@@ -210,7 +200,7 @@ export default function AroniumReports() {
               <button type="button" disabled={!kind || printing} onClick={() => printNow(kind)}>
                 <ArIcon name="print" size={18} /> Print
               </button>
-              <button type="button" disabled={!kind} onClick={() => kind && report(kind, from, to).then((rows) => download(`babajee-${kind}-${from}-to-${to}.csv`, csv(rows, REPORTS.find((r) => r.id === kind)!.cols)))}>
+              <button type="button" disabled={!kind} onClick={() => kind && report(kind, from, to).then((rows) => download(`babajee-${kind}-${from}-to-${to}.csv`, csv(rows, REPORTS.find((r) => r.id === kind)!.cols)), toastError)}>
                 <ArIcon name="excel" size={18} /> Excel
               </button>
               <button type="button" disabled={!kind || printing} onClick={() => printNow(kind)} title="Pick “Save as PDF” as the printer">
@@ -234,7 +224,7 @@ function ReportView({ t, company }: { t: Opened; company: Company | null }) {
     setTillFilter(t.till);
     report(t.kind, t.from, t.to).then(
       (rows) => live && setRes({ rows }),
-      (e) => live && setRes({ err: errText(e) }),
+      (e) => live && setRes({ err: plainError(e, "Couldn't load this report. Check the internet connection and try again.") }),
     );
     return () => {
       live = false;

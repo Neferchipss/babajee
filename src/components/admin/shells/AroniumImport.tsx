@@ -6,7 +6,8 @@ import { toast, toastError } from "@/components/admin/Toaster";
 import { adminApi, isAdminDemo } from "@/lib/admin-api";
 import type { AdminCategory, AdminProduct } from "@/lib/admin-data";
 import { errText } from "@/lib/orders-db";
-import { FIELD_LABELS, planImport, planSummary, type ImportField, type ImportPlan } from "@/lib/product-import";
+import { FIELD_LABELS, noStockNote, planImport, planSummary, type ImportField, type ImportPlan } from "@/lib/product-import";
+import { keepQuery } from "@/components/admin/editor/ProductBasics";
 import { downloadTemplate, runImport, type ImportResult } from "@/lib/product-import-run";
 import { readSheet } from "@/lib/stock-in/sheet";
 import { ArEmpty, ArGrid, ArScreen, ArSection, ArToolbar, type ArCol } from "./aronium-kit";
@@ -69,11 +70,12 @@ export default function AroniumImport() {
   async function apply() {
     if (!plan) return;
     const res = await runImport(api, plan, (done, of) => setGoing({ done, of }), { live });
+    const stockNote = noStockNote(plan);
     setGoing(null);
     setResult(res);
     setPlan(null);
     if (res.failed.length) toastError(`${res.failed.length} row${res.failed.length === 1 ? "" : "s"} didn't go in: see the list`);
-    else toast(`Import done: ${res.ok} change${res.ok === 1 ? "" : "s"}`);
+    else toast(`Import done: ${res.ok} change${res.ok === 1 ? "" : "s"}.${stockNote ? ` ${stockNote}` : ""}`, stockNote ? { tone: "info", link: { label: "Add stock", href: keepQuery("/admin/inventory/stock") } } : {});
     await load().catch(() => {});
   }
 
@@ -166,6 +168,7 @@ export default function AroniumImport() {
                   {file}: {planSummary(plan)}
                 </small>
                 <small>Columns found: {found.map((f) => FIELD_LABELS[f]).join(", ") || "none"}</small>
+                {noStockNote(plan) && <small>{noStockNote(plan)}</small>}
               </>
             ) : (
               <small>Nothing is saved until you press Import.</small>

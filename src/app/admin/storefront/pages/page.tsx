@@ -2,10 +2,10 @@
 
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
-import { useLeaveGuard } from "@/components/admin/kit";
+import { Failed, useLeaveGuard } from "@/components/admin/kit";
+import { plainError } from "@/lib/plain-error";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { deleteRow, listRows, reorder, saveRow, slugify, type Faq, type PageSeo, type SitePage } from "@/lib/content";
-import { errText } from "@/lib/orders-db";
 import "@/components/admin/storefront.css";
 import AroniumPages from "@/components/admin/shells/AroniumPages";
 import { useAdminStyle } from "@/lib/admin-style";
@@ -72,7 +72,7 @@ function Writing({ kind }: { kind: "page" | "post" }) {
   const load = () =>
     listRows("site_pages").then(
       (l) => setAll(l.filter((p) => p.kind === kind)),
-      (e) => setErr(errText(e)),
+      (e) => setErr(plainError(e, "Couldn't load the pages. Check the internet connection and try again.")),
     );
   useEffect(() => {
     void load();
@@ -90,14 +90,14 @@ function Writing({ kind }: { kind: "page" | "post" }) {
       await load();
       setOpen(id);
     } catch (e) {
-      toastError(errText(e));
+      toastError(e);
     }
   }
 
   return (
     <div className="sfm-two">
       <aside className="adm-card">
-        {err && <p className="adm-err">{err}</p>}
+        {err && <Failed error={err} onRetry={() => void load()} />}
         <ul className="sfm-pages-list">
           {list.map((p) => (
             <li key={p.id}>
@@ -120,12 +120,16 @@ function Writing({ kind }: { kind: "page" | "post" }) {
   );
 }
 
+const PAGE_FIELDS = ["title", "slug", "body", "excerpt", "cover_url", "seo_title", "seo_description", "is_visible"] as const;
+
 function PageEditor({ p, taken, onChanged, onGone }: { p: SitePage; taken: string[]; onChanged: () => void; onGone: () => void }) {
   const [d, setD] = useState(p);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  // what is saved now; only the fields a person types count as a change
+  const [saved, setSaved] = useState(p);
   const set = (x: Partial<SitePage>) => setD({ ...d, ...x });
-  const dirty = JSON.stringify(d) !== JSON.stringify(p);
+  const dirty = PAGE_FIELDS.some((k) => JSON.stringify(d[k]) !== JSON.stringify(saved[k]));
   useLeaveGuard(dirty);
   const url = `${BASE}/${p.kind === "post" ? "blog" : "pages"}/view/?slug=${d.slug}`;
 
@@ -145,10 +149,12 @@ function PageEditor({ p, taken, onChanged, onGone }: { p: SitePage; taken: strin
       void _u;
       void _p;
       await saveRow("site_pages", row);
+      setD(next);
+      setSaved(next);
       toast(x.is_visible === true ? "Live on the shop" : x.is_visible === false ? "Taken off the shop" : "Saved");
       onChanged();
     } catch (e) {
-      toastError(errText(e));
+      toastError(e);
     }
     setBusy(false);
   }
@@ -225,7 +231,7 @@ function PageEditor({ p, taken, onChanged, onGone }: { p: SitePage; taken: strin
                   await deleteRow("site_pages", p.id);
                   onGone();
                 } catch (e) {
-                  toastError(errText(e));
+                  toastError(e);
                 }
               }}
             >
@@ -250,7 +256,12 @@ function Faqs() {
   // a new question being written, at the top; nothing is saved until Save
   const [draft, setDraft] = useState<Pick<Faq, "topic" | "question" | "answer"> | null>(null);
   const [busy, setBusy] = useState(false);
-  const load = () => listRows("faqs").then((l) => setList(l.slice().sort((a, b) => a.position - b.position)));
+  const [err, setErr] = useState("");
+  const load = () =>
+    listRows("faqs").then(
+      (l) => (setErr(""), setList(l.slice().sort((a, b) => a.position - b.position))),
+      (e) => setErr(plainError(e, "Couldn't load the questions. Check the internet connection and try again.")),
+    );
   useEffect(() => {
     void load();
   }, []);
@@ -268,16 +279,18 @@ function Faqs() {
       toast(show ? "Question added and shown on the FAQ page" : "Question saved, hidden from the shop until you tick Shown");
       await load();
     } catch (e) {
-      toastError(errText(e));
+      toastError(e);
     }
     setBusy(false);
   }
   async function move(i: number, d: number) {
     if (!list) return;
+    const was = list;
     const next = list.slice();
     [next[i], next[i + d]] = [next[i + d], next[i]];
     setList(next);
-    await reorder("faqs", next.map((f) => f.id)).catch(toastError);
+    // a failure puts the order on screen back as it's saved
+    await reorder("faqs", next.map((f) => f.id)).catch((e) => (setList(was), toastError(e)));
   }
   // delete at once, with Undo in the notice (it puts the question back as it was)
   async function remove(f: Faq) {
@@ -288,7 +301,7 @@ function Faqs() {
       void _id;
       toast(`Deleted "${f.question}"`, { undo: () => void saveRow("faqs", back).then(load, toastError) });
     } catch (e) {
-      toastError(errText(e));
+      toastError(e);
     }
   }
 
@@ -336,6 +349,9 @@ function Faqs() {
           + Add a question
         </button>
       )}
+      {err && <Failed error={err} onRetry={() => void load()} />}
+      {!err && list === null && <p className="adm-muted">Loading.</p>}
+      {list?.length === 0 && !draft && <p className="adm-muted">No questions yet.</p>}
       {(list ?? []).map((f, i) => (
         <FaqRow key={f.id} f={f} first={i === 0} last={i === (list?.length ?? 0) - 1} onMove={(d) => move(i, d)} onDelete={() => remove(f)} onChanged={load} />
       ))}
@@ -343,17 +359,28 @@ function Faqs() {
   );
 }
 
+const FAQ_FIELDS = ["topic", "question", "answer", "is_visible"] as const;
+
 function FaqRow({ f, first, last, onMove, onDelete, onChanged }: { f: Faq; first: boolean; last: boolean; onMove: (d: number) => void; onDelete: () => void; onChanged: () => void }) {
   const [d, setD] = useState(f);
-  const dirty = JSON.stringify(d) !== JSON.stringify(f);
+  // what is saved now: the tick and Save both update it, so nothing reverts
+  const [saved, setSaved] = useState(f);
+  const dirty = FAQ_FIELDS.some((k) => d[k] !== saved[k]);
   useLeaveGuard(dirty);
   async function save(x: Partial<Faq> = {}) {
+    // the Shown tick saves only itself; typed words still wait for Save
+    const only = "is_visible" in x && Object.keys(x).length === 1;
+    const row = only ? { id: f.id, ...x } : { ...d, ...x };
+    if (only) setD((v) => ({ ...v, ...x }));
     try {
-      await saveRow("faqs", { ...d, ...x });
+      await saveRow("faqs", row);
+      setSaved((v) => (only ? { ...v, ...x } : { ...d, ...x }));
+      if (!only) setD((v) => ({ ...v, ...x }));
       toast(x.is_visible === true ? "Shown on the FAQ page" : x.is_visible === false ? "Hidden from the FAQ page" : "Saved");
       onChanged();
     } catch (e) {
-      toastError(errText(e));
+      if (only) setD((v) => ({ ...v, is_visible: saved.is_visible }));
+      toastError(e);
     }
   }
   return (
@@ -409,14 +436,21 @@ const BUILT_IN: [string, string][] = [
 
 function Seo() {
   const [rows, setRows] = useState<PageSeo[] | null>(null);
+  const [err, setErr] = useState("");
+  const load = () =>
+    listRows("page_seo").then(
+      (r) => (setErr(""), setRows(r)),
+      (e) => setErr(plainError(e, "Couldn't load the search listings. Check the internet connection and try again.")),
+    );
   useEffect(() => {
-    listRows("page_seo").then(setRows);
+    void load();
   }, []);
   return (
     <div className="sfm-list">
       <p className="adm-muted adm-small" style={{ margin: 0 }}>
         What Google shows for the shop&apos;s own pages. Empty: the shop&apos;s own wording. Products, categories and sub-categories have theirs on their own pages.
       </p>
+      {err && <Failed error={err} onRetry={() => void load()} />}
       {rows &&
         BUILT_IN.map(([path, name]) => <SeoRow key={path} path={path} name={name} have={rows.find((r) => r.path === path) ?? { path, title: "", description: "", image_url: "" }} />)}
     </div>
@@ -452,7 +486,7 @@ function SeoRow({ path, name, have }: { path: string; name: string; have: PageSe
         onClick={() =>
           saveRow("page_seo", d).then(
             () => (setSaved(d), toast("Saved: it takes effect with the shop's next update")),
-            (e) => toastError(errText(e)),
+            (e) => toastError(e),
           )
         }
       >

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { findPage, listPosts, listRows, type Faq, type SitePage } from "@/lib/content";
+import { findPage, listPosts, shopRows, type Faq, type SitePage } from "@/lib/content";
 import { RichText } from "./ShopHome";
 import "./content-page.css";
 
@@ -108,7 +108,7 @@ const STARTER: { topic: string; q: string; a: string }[] = [
 export function FaqList() {
   const [list, setList] = useState<Faq[] | null>(null);
   useEffect(() => {
-    listRows("faqs").then((l) => setList(l.filter((f) => f.is_visible).sort((a, b) => a.position - b.position)));
+    shopRows("faqs").then((l) => setList(l.filter((f) => f.is_visible).sort((a, b) => a.position - b.position)));
   }, []);
   const topics = [...new Set((list ?? []).map((f) => f.topic))];
   return (

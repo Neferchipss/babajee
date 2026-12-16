@@ -12,7 +12,9 @@ import { getSupabase } from "@/lib/supabase";
 // open with another filter (Orders › To pack while on Orders) tells that page
 // to switch in place: the "adm-nav" event, which the orders and products
 // pages listen for.
-export type Page = { label: string; href: string; count?: keyof HomeCounts | "attention" | "messages"; warn?: boolean };
+// treeOnly: in the wide menu's tree, not in the phone's chip row (where the
+// page itself already has that chip, like Settings' own Delivery topic)
+export type Page = { label: string; href: string; count?: keyof HomeCounts | "attention" | "messages"; warn?: boolean; treeOnly?: boolean };
 type Section = { label: string; href: string; icon: ReactNode; pages?: Page[] };
 
 export const I = (d: string) => (
@@ -124,7 +126,7 @@ const ALL_SECTIONS: Section[] = [
     icon: I("M10 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4"),
     pages: [
       { label: "Store", href: "/admin/settings" },
-      { label: "Shipping", href: "/admin/settings?t=delivery" },
+      { label: "Shipping", href: "/admin/settings?t=delivery", treeOnly: true },
       { label: "Countries", href: "/admin/countries" },
       { label: "Team and roles", href: "/admin/settings/team" },
       { label: "Admin design", href: "/admin/settings/design" },
@@ -179,7 +181,8 @@ export function useAdminNav() {
   const current = sections.find((s) => s.pages?.some((p) => pageOn(p.href))) ?? sections.find(loose);
   const sectionOn = (s: Section) => s.href === current?.href;
   const n = (p: Page) => (p.count === "messages" ? msgs : p.count && counts ? (counts[p.count as keyof HomeCounts] ?? 0) : 0);
-  const sectionCount = (s: Section) => (s.href === "/admin/orders" && counts ? counts.unpaid + counts.to_pack + counts.to_ship : s.href === "/admin/inventory/stock" ? low : 0);
+  // Orders: everything waiting on the shop, customer requests included
+  const sectionCount = (s: Section) => (s.href === "/admin/orders" && counts ? counts.unpaid + counts.to_pack + counts.to_ship + (counts.requests ?? 0) : s.href === "/admin/inventory/stock" ? low : 0);
   // same page, another filter: let the page switch without reloading
   const tap = (href: string) => () => {
     const [p, q] = href.split("?");

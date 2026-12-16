@@ -3,7 +3,10 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import LineEditor, { type Line, lineTotals, priceEntered } from "@/components/admin/stock/LineEditor";
+import LineEditor, { FIND_ID, type Line, lineTotals, priceEntered } from "@/components/admin/stock/LineEditor";
+import { useLeaveGuard } from "@/components/admin/kit";
+import { askDiscard } from "@/components/admin/ui";
+import { lastSupplier, rememberSupplier } from "@/lib/stock-in/last-supplier";
 import { RangePicker, rangeLabel, useRange } from "@/components/admin/RangePicker";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { listProducts } from "@/lib/admin-data";
@@ -91,8 +94,8 @@ function StockInPageOriginal() {
 
   return (
     <div style={{ maxWidth: 720 }}>
-      <Link href="/admin/products" className="adm-back adm-only-narrow">
-        ← Products
+      <Link href={`/admin/inventory/stock${isAdminDemo() ? "?demo=1" : ""}`} className="adm-back adm-only-narrow">
+        ← Stock
       </Link>
       <header className="adm-pagehead">
         <h1>Purchases</h1>
@@ -101,7 +104,7 @@ function StockInPageOriginal() {
       {err && <p className="adm-err">{err}</p>}
       {noGstin && (
         <p className="adm-small sti-voidnote">
-          Set the shop&apos;s GSTIN in <Link href="/admin/settings">Settings</Link> to split GST into CGST/SGST/IGST.
+          Set the shop&apos;s GSTIN in <Link href={`/admin/settings${isAdminDemo() ? "?demo=1" : ""}`}>Settings</Link> to split GST into CGST/SGST/IGST.
         </p>
       )}
 
@@ -210,6 +213,16 @@ function NewBill({ kind, fix, startWithSheet, suppliers, onSupplier, onCancel, o
   const [sheet, setSheet] = useState(startWithSheet);
   // set when this supplier and bill number are already posted
   const [dup, setDup] = useState(false);
+  // a new bill starts with the last bill's supplier, once the list is in
+  const [seeded, setSeeded] = useState(!!fix || opening);
+  if (!seeded && suppliers.length) {
+    setSeeded(true);
+    const last = lastSupplier();
+    if (!supplier && suppliers.some((s) => s.id === last)) setSupplier(last);
+  }
+  // typed work: Cancel, closing the tab or another page asks first
+  const dirty = !busy && (fix ? JSON.stringify(lines) !== JSON.stringify(fix.lines.map((l) => ({ variant_id: l.variant_id, qty: l.qty, unit_price: Number(l.unit_price), gst_rate: Number(l.gst_rate) }))) || billNo !== fix.bill_no : lines.length > 0 || billNo.trim() !== "");
+  useLeaveGuard(dirty);
 
   useEffect(() => {
     stockCatalogue().then(setCatalogue, (e) => (setErr(errText(e)), setCatalogue([])));
@@ -290,6 +303,7 @@ function NewBill({ kind, fix, startWithSheet, suppliers, onSupplier, onCancel, o
         const f = await getReceiptFlags(rid);
         await setReceiptFlags(rid, { ...f, paid_on: today() });
       }
+      if (!opening) rememberSupplier(supplierId);
       toast(fix ? "Bill corrected: the old one is voided, this one posted" : opening ? "Opening stock posted" : `Bill ${billNo.trim()} posted${paid ? ", marked paid" : ""}`);
       onPosted();
     } catch (x) {
@@ -342,7 +356,19 @@ function NewBill({ kind, fix, startWithSheet, suppliers, onSupplier, onCancel, o
           <div className="sti-grid">
             <label className="adm-label">
               Bill no.
-              <input className="adm-input" value={billNo} placeholder="e.g. 4471" onChange={(e) => (setBillNo(e.target.value), setDup(false))} />
+              <input
+                className="adm-input"
+                value={billNo}
+                placeholder="e.g. 4471"
+                autoFocus={!fix}
+                onChange={(e) => (setBillNo(e.target.value), setDup(false))}
+                onKeyDown={(e) => {
+                  // on to the products, not the Post button
+                  if (e.key !== "Enter") return;
+                  e.preventDefault();
+                  document.getElementById(FIND_ID)?.focus();
+                }}
+              />
             </label>
             <label className="adm-label">
               Date
@@ -394,7 +420,7 @@ function NewBill({ kind, fix, startWithSheet, suppliers, onSupplier, onCancel, o
         <button className="adm-btn pri" disabled={!valid || busy || dup} style={{ flex: 1 }} title={problem || undefined}>
           {busy ? "Posting" : `Post ${fix ? "correction" : opening ? "opening count" : "bill"}${lines.length ? ` · ${formatPrice(t.total, { paise: true })}` : ""}`}
         </button>
-        <button type="button" className="adm-btn" disabled={busy} onClick={onCancel}>
+        <button type="button" className="adm-btn" disabled={busy} onClick={() => askDiscard(dirty) && onCancel()}>
           Cancel
         </button>
       </div>

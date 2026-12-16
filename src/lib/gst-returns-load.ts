@@ -34,7 +34,7 @@ export async function loadReturns(from: string, to: string): Promise<ReturnData>
     checks.push({ text, fix });
   };
   if (!shop.gstin || !shop.store_state) warn("The shop's GSTIN or state isn't set in Settings, so GST can't be split into CGST/SGST/IGST. Set them before filing.", { href: "/admin/settings?t=business", label: "Open Settings" });
-  if (missing) warn(`${missing} paid order${missing === 1 ? "" : "s"} placed in this range ${missing === 1 ? "has" : "have"} no invoice yet (paid before invoices were automatic).`, { href: "/admin/finance/invoices", label: "Issue them in Invoices" });
+  if (missing) warn(`${missing} paid order${missing === 1 ? "" : "s"} placed in this range ${missing === 1 ? "has" : "have"} no invoice yet (paid before invoices were automatic).`, { href: `/admin/finance/invoices?from=${from}&to=${to}`, label: "Issue them in Invoices" });
 
   const posOf = (state: string) => {
     const code = stateCode(state);
@@ -76,7 +76,11 @@ export async function loadReturns(from: string, to: string): Promise<ReturnData>
   }
   if (tests) warn(`${tests} test order${tests === 1 ? " was" : "s were"} left out.`);
   if (cancelled.length) warn(`${cancelled.length} invoice${cancelled.length === 1 ? " was" : "s were"} cancelled after issue and ${cancelled.length === 1 ? "is" : "are"} counted as cancelled in the document summary.`);
-  if (noHsn.size) warn(`${noHsn.size} product${noHsn.size === 1 ? " has" : "s have"} no HSN code on its invoice (${[...noHsn].slice(0, 3).join(", ")}${noHsn.size > 3 ? "…" : ""}). New orders pick the code up once it's set.`, { href: "/admin/finance/gst", label: "Set HSN codes" });
+  if (noHsn.size)
+    warn(
+      `${noHsn.size} product${noHsn.size === 1 ? " was" : "s were"} sold in this range without an HSN code (${[...noHsn].slice(0, 3).join(", ")}${noHsn.size > 3 ? "…" : ""}). Invoices already issued can't be changed, so the HSN summary lists ${noHsn.size === 1 ? "it" : "them"} with a blank code: give the CA the code by hand. Setting the code now fixes new orders only, and this note stays for this range.`,
+      { href: "/admin/finance/gst", label: "Set HSN for new orders" },
+    );
 
   // credit notes may correct invoices from an earlier period
   const noteOrders = new Map<string, Order>((await getOrders([...new Set(notes.map((n) => n.order_id))])).map((o) => [o.id, o]));

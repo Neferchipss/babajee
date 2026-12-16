@@ -12,7 +12,7 @@ import "@/components/admin/admin-products.css";
 import { adminApi, isAdminDemo } from "@/lib/admin-api";
 import { Bin } from "@/components/admin/ui";
 import { DeleteProductsDialog } from "@/components/admin/product/CatalogueDialogs";
-import { setStatusMany, STATUS_WORD } from "@/components/admin/editor/ProductBasics";
+import { setStatusMany, STATUS_WORD, undoStatusMany } from "@/components/admin/editor/ProductBasics";
 import { type AdminCategory, type AdminProduct, type ProductStatus } from "@/lib/admin-data";
 import { formatPrice } from "@/lib/currency";
 import { photosFor } from "@/lib/product-photos";
@@ -209,7 +209,19 @@ function ProductsAdmin() {
     try {
       // the one publish rule: any without a selling price are skipped and named
       const r = await setStatusMany(api, rows.filter((x) => selected.has(x.id)), status);
-      toast(r.message, { tone: r.skipped.length ? "info" : "ok" });
+      toast(r.message, {
+        tone: r.skipped.length ? "info" : "ok",
+        undo: r.changed.length
+          ? async () => {
+              try {
+                toast(await undoStatusMany(api, r.changed));
+                await load();
+              } catch (e) {
+                toastError(e);
+              }
+            }
+          : undefined,
+      });
       setSelected(new Set(rows.filter((x) => r.skipped.includes(x.name) && selected.has(x.id)).map((x) => x.id)));
       await load();
     } catch (e) {

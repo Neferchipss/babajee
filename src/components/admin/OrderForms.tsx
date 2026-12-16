@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { money } from "@/components/admin/ui";
+import { askDiscard, money } from "@/components/admin/ui";
 import { listProducts, type AdminProduct } from "@/lib/admin-data";
 import { STATES } from "@/lib/addresses";
 import { bill, gstLabel } from "@/lib/gst";
@@ -39,11 +39,14 @@ export function RefundForm({
   onSubmit,
   onEdit,
   preset,
+  onDirty,
 }: {
   order: Order;
   mode: "refund" | "return";
   busy: boolean;
   onCancel: () => void;
+  // told whether anything has been picked or typed, so the dialog asks before closing
+  onDirty?: (dirty: boolean) => void;
   onSubmit: (r: RefundInput) => void;
   // offered when part of the order was never paid and it can still be edited
   onEdit?: () => void;
@@ -79,6 +82,9 @@ export function RefundForm({
   // an edit after payment can leave part of the order never paid for
   const unpaid = r2(o.total - paid);
   const amount = typed == null ? auto : num(typed);
+
+  const dirty = (!preset && picked) || typed != null || reason !== (preset?.note ?? "");
+  useEffect(() => onDirty?.(dirty), [dirty, onDirty]);
 
   const problem =
     mode === "return" && !picked
@@ -216,7 +222,7 @@ export function RefundForm({
       {problem && (picked || typed != null || num(ship) > 0) && <p className="adm-err" style={{ margin: 0 }}>{problem}</p>}
 
       <div className="adm-actions" style={{ justifyContent: "flex-end" }}>
-        <button type="button" className="adm-btn" onClick={onCancel}>
+        <button type="button" className="adm-btn" onClick={() => askDiscard(dirty) && onCancel()}>
           Back
         </button>
         <button className="adm-btn bad" disabled={busy || !!problem}>
@@ -312,7 +318,7 @@ type Row = { key: string; item?: string; variant?: string; name: string; label: 
 // Before it ships: change quantities, take items off, add items at today's
 // price, change delivery, contact or address. The new total shows as you go,
 // with what that means for a paid order.
-export function EditForm({ order: o, busy, onCancel, onSubmit }: { order: Order; busy: boolean; onCancel: () => void; onSubmit: (e: EditInput) => void }) {
+export function EditForm({ order: o, busy, onCancel, onSubmit, onDirty }: { order: Order; busy: boolean; onCancel: () => void; onSubmit: (e: EditInput) => void; onDirty?: (dirty: boolean) => void }) {
   const [rows, setRows] = useState<Row[]>(() =>
     (o.order_items ?? []).map((i) => ({ key: i.id, item: i.id, name: i.product_name, label: i.variant_label, price: i.unit_price, qty: i.quantity, was: i.quantity, rate: i.gst_rate ?? o.gst_rate ?? 0, cess: i.cess_rate ?? 0 })),
   );
@@ -340,6 +346,20 @@ export function EditForm({ order: o, busy, onCancel, onSubmit }: { order: Order;
   }
 
   const empty = !rows.some((r) => r.qty > 0);
+  const dirty =
+    rows.some((r) => r.qty !== r.was) ||
+    num(ship) !== o.shipping ||
+    (who &&
+      (contact.name !== o.contact_name ||
+        contact.phone !== o.contact_phone ||
+        contact.email !== o.contact_email ||
+        addr.line1 !== o.address_line1 ||
+        addr.line2 !== o.address_line2 ||
+        addr.landmark !== o.address_landmark ||
+        addr.city !== o.address_city ||
+        addr.state !== o.address_state ||
+        addr.pincode !== o.address_pincode));
+  useEffect(() => onDirty?.(dirty), [dirty, onDirty]);
   const badWho = who && (!contact.name.trim() || !contact.phone.trim() || !addr.line1.trim() || !addr.city.trim() || !addr.state || !addr.pincode.trim());
 
   return (
@@ -463,7 +483,7 @@ export function EditForm({ order: o, busy, onCancel, onSubmit }: { order: Order;
       {badWho && <p className="adm-err" style={{ margin: 0 }}>Fill in the name, phone and full address.</p>}
 
       <div className="adm-actions" style={{ justifyContent: "flex-end" }}>
-        <button type="button" className="adm-btn" onClick={onCancel}>
+        <button type="button" className="adm-btn" onClick={() => askDiscard(dirty) && onCancel()}>
           Back
         </button>
         <button className="adm-btn pri" disabled={busy || empty || badWho}>

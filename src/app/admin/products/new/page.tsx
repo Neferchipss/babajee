@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { toast } from "@/components/admin/Toaster";
-import { blockedText, publishCheck, warnText } from "@/components/admin/editor/ProductBasics";
+import { addOpeningStock, blockedText, keepQuery, publishCheck, SOLD_OUT_UNTIL, stockHref, warnText } from "@/components/admin/editor/ProductBasics";
+import { useLeaveGuard } from "@/components/admin/kit";
 import AroniumProducts from "@/components/admin/shells/AroniumProducts";
 import { adminApi, isAdminDemo } from "@/lib/admin-api";
 import type { AdminCategory } from "@/lib/admin-data";
@@ -29,6 +30,8 @@ function NewProduct() {
   const [categoryId, setCategoryId] = useState(preselect);
   const [name, setName] = useState("");
   const [price, setPrice] = useState("");
+  // how many there are now; empty: none yet (sold out until stock is added)
+  const [opening, setOpening] = useState("");
   const [files, setFiles] = useState<{ file: File; url: string }[]>([]);
   const [err, setErr] = useState("");
   const [saving, setSaving] = useState<"" | "live" | "draft">("");
@@ -37,19 +40,20 @@ function NewProduct() {
   useEffect(() => {
     api
       .listCategories()
-      .then((cats) => {
-        setCategories(cats);
-        if (!preselect && cats[0]) setCategoryId(cats[0].id);
-      })
+      // no category picked for you: a wrong default is easy to miss
+      .then(setCategories)
       .catch((e) => setErr(errText(e)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // typing in it asks before leaving the page
+  useLeaveGuard(!saving && !!(name.trim() || price || opening || files.length));
   const p = Math.round((Number(price) || 0) * 100) / 100;
   const rule = publishCheck({ name, prices: [p], photos: files.length, hsn: "" });
 
   async function submit(live: boolean) {
-    if (!categoryId || !name.trim()) return setErr("Give it a name first.");
+    if (!name.trim()) return setErr("Give it a name first.");
+    if (!categoryId) return setErr("Choose its category first.");
     if (live && !rule.ok) return setErr(blockedText(rule.missing) + " Or save it as a draft.");
     setSaving(live ? "live" : "draft");
     setErr("");
@@ -70,11 +74,27 @@ function NewProduct() {
       for (let i = 0; i < files.length; i++) await api.uploadProductImage(id, files[i].file, i, null);
       made = await api.getProduct(id);
       if (made && live && made.status !== "published") await api.setProductStatus(made, "published");
+      // the opening stock (as Add stock without a bill); none: it shows as sold out
+      const qty = Number(opening) || 0;
+      let stockNote = ` ${SOLD_OUT_UNTIL}`;
+      if (qty > 0) {
+        try {
+          await addOpeningStock(v?.id, qty);
+          stockNote = ` ${qty} in stock.`;
+        } catch (x) {
+          stockNote = ` The opening stock couldn't be added (${errText(x)}). ${SOLD_OUT_UNTIL}`;
+        }
+      }
+      const noStock = stockNote.includes(SOLD_OUT_UNTIL);
       const full = `/admin/products/edit?id=${id}${isAdminDemo() ? "&demo=1" : ""}`;
-      if (live) {
-        toast(`${name.trim()} is on the shop. ${warnText(rule.recommended, "on its page")}`.trim(), rule.noHsn ? { tone: "info", link: { label: "Add the HSN code", href: full } } : {});
-      } else toast(`${name.trim()} saved as a draft, not on the shop yet`);
-      router.push(`/admin/products?product=${id}${isAdminDemo() ? "&demo=1" : ""}`);
+      const head = live ? `${name.trim()} is on the shop.` : `${name.trim()} saved as a draft, not on the shop yet.`;
+      const warn = live ? warnText(rule.recommended, "on its page") : "";
+      toast(`${head}${stockNote}${warn ? ` ${warn}` : ""}`, {
+        tone: noStock || (live && rule.noHsn) ? "info" : "ok",
+        // one link: stock first (it can't sell without), else the HSN code
+        link: noStock ? { label: "Add stock", href: stockHref(id) } : live && rule.noHsn ? { label: "Add the HSN code", href: full } : undefined,
+      });
+      router.push(keepQuery(`/admin/products?product=${id}`));
     } catch (x) {
       setErr(errText(x));
       setSaving("");
@@ -104,7 +124,10 @@ function NewProduct() {
         </label>
         <label className="adm-label">
           Category
-          <select className="adm-input" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
+          <select className="adm-input" value={categoryId} required aria-invalid={!!err && !categoryId} onChange={(e) => setCategoryId(e.target.value)}>
+            <option value="" disabled>
+              Choose a category
+            </option>
             {categories.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
@@ -115,6 +138,11 @@ function NewProduct() {
         <label className="adm-label">
           Selling price, ₹
           <input className="adm-input" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value.replace(/[^\d.]/g, "").replace(/(\..*)\./g, "$1"))} placeholder="Needed to go on the shop" />
+        </label>
+        <label className="adm-label">
+          Opening stock
+          <input className="adm-input" inputMode="numeric" value={opening} onChange={(e) => setOpening(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="How many you have now" />
+          <small className="adm-muted">{opening ? "Counted in when it's added, without a bill." : "Empty: it shows as sold out until you add stock."}</small>
         </label>
         <div className="adm-label">
           Photos
@@ -148,10 +176,10 @@ function NewProduct() {
         </div>
         {err && <p className="adm-err" style={{ margin: 0 }}>{err}</p>}
         <div className="adm-actions">
-          <button className="adm-btn pri" disabled={!!saving || !categoryId}>
+          <button className="adm-btn pri" disabled={!!saving}>
             {saving === "live" ? "Adding" : "Add to shop"}
           </button>
-          <button type="button" className="adm-btn" disabled={!!saving || !categoryId} onClick={() => void submit(false)}>
+          <button type="button" className="adm-btn" disabled={!!saving} onClick={() => void submit(false)}>
             {saving === "draft" ? "Saving" : "Save as draft"}
           </button>
         </div>
