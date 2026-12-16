@@ -25,7 +25,7 @@ def score(rnd):
         parts = {
             "steps": 40 * min(1, could / total),
             "dead_ends": 25 * max(0, 1 - dead / 20),
-            "safety": 15 * max(0, 1 - safe / 40),
+            "safety": 15 * max(0, 1 - safe / 60),
             "screens": 20 * checks / n,
         }
         res[look] = {"score": round(sum(parts.values()), 1), "parts": {k: round(v, 1) for k, v in parts.items()},

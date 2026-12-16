@@ -417,7 +417,9 @@ function FaqPanel({ f, topics, onDirty, onClose, onSaved }: { f: Faq; topics: st
   const fresh = !f.id;
   const [d, setD] = useState(f);
   const dirty = fresh ? !!(d.question.trim() || d.answer.trim()) : d.topic !== f.topic || d.question !== f.question || d.answer !== f.answer || d.is_visible !== f.is_visible;
-  useEffect(() => onDirty(dirty), [dirty, onDirty]);
+  useEffect(() => {
+    onDirty(dirty);
+  }, [dirty, onDirty]);
   async function save() {
     try {
       if (fresh) {
