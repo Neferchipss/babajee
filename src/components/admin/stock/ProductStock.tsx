@@ -11,6 +11,10 @@ import { GST_BRACKETS } from "@/lib/gst";
 import { nextAverage } from "@/lib/stock-in/average";
 import type { Supplier } from "@/lib/stock-in/db";
 import { paisa, priceOf, priceTyping } from "@/lib/stock-in/price";
+import { ensureBox } from "@/lib/stock-in/boxes";
+import { startingPrice } from "@/lib/stock-in/last-price";
+import { adminApi } from "@/lib/admin-api";
+import { BoxPick, removeSize, saveSize } from "./BoxPick";
 import "./stock.css";
 
 const BRACKETS = GST_BRACKETS;
@@ -22,15 +26,17 @@ type Open = { id: string; mode: "add" | "correct" } | null;
 // Stock of a product, option by option: the count, the average buying price,
 // and the two ways to change it. Adding stock posts a receipt (a bill when it
 // has a supplier and a bill number); correcting a count needs a reason.
-// Boxes (0061) aren't rows of their own: adding stock to a loose option lets
-// you pick pieces or one of its box sizes. focus: show just that option, with
+// Boxes (0061) aren't rows of their own: adding stock lets you pick loose
+// pieces or one of the product's box sizes, and add a size there and then.
+// focus: show just that option, with
 // its form open (a Stock row); a product with one option opens straight on
 // Add stock too, and so does one with several when one of them has no stock
 // yet (a new product: its first stock is the opening count).
 // onDirty: told when something typed here isn't saved yet, so the dialog
 // around it can ask before closing (pass it on as the Dialog's `dirty`).
 // Without onDirty the form guards itself: Escape on the dialog it sits in
-// asks first. unit: open Add stock on that box size (a row's "Add boxes").
+// asks first. unit: open Add stock on that box size (a row's "Add boxes"):
+// how many pieces, or a box option's id.
 export default function ProductStock({
   product,
   rules,
@@ -60,10 +66,24 @@ export default function ProductStock({
   const counts = product.variants.map((v) => `${v.stock_qty}${v.track_stock ? "t" : "u"}`).join(",");
   const many = product.variants.filter((v) => !v.unit_variant_id).length > 1;
   const boxesOf = (v: AdminVariant) => product.variants.filter((b) => b.unit_variant_id === v.id).sort((a, b) => a.pack_of - b.pack_of);
-  // full boxes of the biggest size + loose pieces, for an option that comes in boxes
+  // the product's box sizes; until they're read, the boxes its options have
+  const [read, setRead] = useState<number[] | null>(null);
+  const sizes = read ?? [...new Set(product.variants.filter((b) => b.unit_variant_id).map((b) => b.pack_of))].sort((x, y) => x - y);
+  const putSizes = (f: (s: number[]) => number[]) => setRead((s) => f(s ?? sizes));
+  useEffect(() => {
+    let live = true;
+    adminApi()
+      .listBoxSizes(product.id)
+      .then((s) => live && setRead(s.map((x) => x.pieces).sort((x, y) => x - y)), () => {});
+    return () => {
+      live = false;
+    };
+  }, [product.id]);
+  const startPack = unit ? (product.variants.find((b) => b.id === unit)?.pack_of ?? (Number(unit) > 1 ? Number(unit) : 1)) : 1;
+  // full boxes of the biggest size + loose pieces, for a product that comes in boxes
   const asBoxes = (v: AdminVariant) => {
-    const big = Math.max(0, ...boxesOf(v).map((b) => b.pack_of));
-    if (!big || !v.track_stock || v.stock_qty <= 0) return "";
+    const big = Math.max(0, ...sizes);
+    if (!big || !v.track_stock || v.stock_qty < big) return "";
     const full = Math.floor(v.stock_qty / big);
     const rest = v.stock_qty - full * big;
     return `= ${full} box${full === 1 ? "" : "es"} of ${big}${rest ? ` + ${rest} loose` : ""}`;
@@ -146,7 +166,7 @@ export default function ProductStock({
               )}
               <small className="stk-avg">
                 {a != null ? `Purchase price ${formatPrice(a, { paise: true })} (excl. GST), average` : "No buying price yet"}
-                {boxes.length > 0 ? ` · comes in ${boxes.map((b) => `boxes of ${b.pack_of}`).join(", ")}` : ""}
+                {sizes.length > 0 ? ` · comes in ${sizes.map((s) => `boxes of ${s}`).join(", ")}` : ""}
               </small>
               <div className="stk-tabs" role="tablist" aria-label={`Change the stock of ${many ? v.label : product.name}`}>
                 <button type="button" role="tab" aria-selected={mode === "add"} className={mode === "add" ? "is-on" : ""} onClick={() => pick(v.id, "add")}>
@@ -156,8 +176,8 @@ export default function ProductStock({
                   Stock adjustment
                 </button>
               </div>
-              {mode === "add" && <AddStock key={`add-${v.id}`} variant={v} boxes={boxes} unit={unit && boxes.some((b) => b.id === unit) ? unit : ""} average={a ?? null} opening={avgRead && a == null && (!v.track_stock || v.stock_qty === 0)} defaultRate={product.gst_rate ?? rules.rate} onDone={done} onTyped={setTyped} />}
-              {mode === "correct" && <CorrectCount key={`fix-${v.id}`} variant={v} boxSizes={[...new Set(boxes.map((b) => b.pack_of))].sort((a, b) => b - a)} onDone={done} onTyped={setTyped} />}
+              {mode === "add" && <AddStock key={`add-${v.id}`} product={product} variant={v} boxes={boxes} sizes={sizes} onSizes={putSizes} startPack={startPack} average={a ?? null} opening={avgRead && a == null && (!v.track_stock || v.stock_qty === 0)} defaultRate={product.gst_rate ?? rules.rate} onDone={done} onTyped={setTyped} />}
+              {mode === "correct" && <CorrectCount key={`fix-${v.id}`} variant={v} boxSizes={[...sizes].sort((a, b) => b - a)} onDone={done} onTyped={setTyped} />}
             </li>
           );
         })}
@@ -168,9 +188,10 @@ export default function ProductStock({
 
 // opening: nothing ever came in for this option (no count, no buying price),
 // so what's typed is its opening stock: how many are on the shelf now
-function AddStock({ variant: v, boxes, unit: startUnit = "", average, opening, defaultRate, onDone, onTyped }: { variant: AdminVariant; boxes: AdminVariant[]; unit?: string; average: number | null; opening?: boolean; defaultRate: number; onDone: () => void; onTyped: (typed: boolean) => void }) {
-  // pieces (""), or one of the option's box sizes (the box's id)
-  const [unit, setUnit] = useState(startUnit);
+function AddStock({ product, variant: v, boxes, sizes, onSizes, startPack, average, opening, defaultRate, onDone, onTyped }: { product: AdminProduct; variant: AdminVariant; boxes: AdminVariant[]; sizes: number[]; onSizes: (f: (s: number[]) => number[]) => void; startPack: number; average: number | null; opening?: boolean; defaultRate: number; onDone: () => void; onTyped: (typed: boolean) => void }) {
+  // how it came: loose (1), or so many pieces to a box
+  const [pack, setPack] = useState(startPack);
+  const [saving, setSaving] = useState(false);
   const [qty, setQty] = useState("");
   const [price, setPrice] = useState("");
   // the typed price is for one piece, or for all the pieces together
@@ -187,7 +208,9 @@ function AddStock({ variant: v, boxes, unit: startUnit = "", average, opening, d
   // the bill typed for the last lot stays for the next one: not "unsaved" until it changes
   const [kept, setKept] = useState("");
   const billKey = `${supplier}|${newName.trim()}|${billNo.trim()}`;
-  const typedNow = qty !== "" || price.trim() !== "" || (billKey !== "||" && billKey !== kept);
+  // a price filled in from the last box like it: not typed work until changed
+  const [filled, setFilled] = useState("");
+  const typedNow = qty !== "" || (price.trim() !== "" && price !== filled) || (billKey !== "||" && billKey !== kept);
   useEffect(() => {
     onTyped(typedNow);
   }, [typedNow, onTyped]);
@@ -203,8 +226,52 @@ function AddStock({ variant: v, boxes, unit: startUnit = "", average, opening, d
     };
   }, []);
 
-  const box = boxes.find((b) => b.id === unit) ?? null;
-  const pack = box ? box.pack_of : 1;
+  // the option's own box of that size: made when its first lot is added
+  const boxId = boxes.find((b) => b.pack_of === pack)?.id ?? "";
+  const box = pack > 1;
+  // lots added on this form: the next one starts at the same box's price again
+  const [lots, setLots] = useState(0);
+  const priceNow = useRef(price);
+  useEffect(() => {
+    priceNow.current = price;
+  }, [price]);
+  useEffect(() => {
+    if (!boxId || pack <= 1) return;
+    let live = true;
+    void startingPrice(boxId, pack).then((last) => {
+      if (!live || last == null || priceNow.current.trim() !== "") return;
+      setPer("each");
+      setIncl(false);
+      setFilled(String(last));
+      setPrice(String(last));
+    });
+    return () => {
+      live = false;
+    };
+  }, [boxId, pack, lots]);
+  const choose = (n: number) => {
+    // a price each is for the other size: what a piece cost isn't what a box
+    // cost. A total is for the whole lot, so it stays.
+    if (n !== pack && per === "each") {
+      setPrice("");
+      setFilled("");
+    }
+    setPack(n);
+  };
+  const addSize = async (n: number) => {
+    setSaving(true);
+    try {
+      await saveSize(product.id, n);
+      onSizes((s) => [...new Set([...s, n])].sort((x, y) => x - y));
+      choose(n);
+      return true;
+    } catch (e) {
+      toastError(e);
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
   const unitWord = box ? `box${Number(qty) === 1 ? "" : "es"} of ${pack}` : "";
   const q = Math.round(Number(qty));
   // pieces into stock: a box adds its pieces (0061)
@@ -252,7 +319,7 @@ function AddStock({ variant: v, boxes, unit: startUnit = "", average, opening, d
         bill_date: date || undefined,
         lines: [
           {
-            variant_id: box ? box.id : v.id,
+            variant_id: box ? boxId || (await ensureBox(product.id, v.id, pack)).variant_id : v.id,
             qty: q,
             unit_price: priced ? p : null,
             gst_rate: rate,
@@ -290,6 +357,8 @@ function AddStock({ variant: v, boxes, unit: startUnit = "", average, opening, d
       );
       setQty("");
       setPrice("");
+      setFilled("");
+      setLots((n) => n + 1);
       setKept(billKey);
       setBusy(false);
       onDone();
@@ -309,25 +378,20 @@ function AddStock({ variant: v, boxes, unit: startUnit = "", average, opening, d
 
   return (
     <form className="stk-form" onSubmit={submit}>
-      {/* 0. pieces or a box size, when the option comes in boxes */}
-      {boxes.length > 0 && (
-        <div className="ape-field">
-          <span id={`stk-u-${v.id}`}>Adding</span>
-          <div className="stk-seg stk-seg--alone stk-units" role="radiogroup" aria-labelledby={`stk-u-${v.id}`}>
-            {[
-              { id: "", label: "Loose pieces" },
-              ...boxes.map((b) => ({
-                id: b.id,
-                label: `Boxes of ${b.pack_of}`,
-              })),
-            ].map((o) => (
-              <button key={o.id || "loose"} type="button" role="radio" aria-checked={unit === o.id} className={unit === o.id ? "is-on" : ""} onClick={() => setUnit(o.id)}>
-                {o.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
+      {/* 0. how it came: loose, or a box size (added here, kept on the product) */}
+      <div className="ape-field">
+        <span>How it comes</span>
+        <BoxPick
+          pack={pack}
+          sizes={sizes}
+          sold={new Set(product.variants.filter((b) => b.unit_variant_id && b.is_visible).map((b) => b.pack_of))}
+          name={product.name}
+          busy={busy || saving}
+          onPick={choose}
+          onAdd={addSize}
+          onRemove={(n) => void removeSize(product.id, n, onSizes).then(() => n === pack && choose(1))}
+        />
+      </div>
       {/* 1. how many, and what they cost */}
       <div className="stk-row">
         <label className="ape-field stk-qty">

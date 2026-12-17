@@ -1,12 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { formatPrice } from "@/lib/currency";
 import { GST_BRACKETS } from "@/lib/gst";
 import type { Candidate } from "@/lib/stock-in/match";
 import { paisa, priceOf, priceTyping } from "@/lib/stock-in/price";
 import { toast } from "@/components/admin/Toaster";
 import { startingPrice } from "@/lib/stock-in/last-price";
+import { pickable, useLineBoxes } from "./BoxPick";
 import "./stockin.css";
 
 // unit_price is NaN until a price has been typed: "not entered" is not the same as 0
@@ -57,12 +58,15 @@ export default function LineEditor({
   catalogue,
   lines,
   onChange,
+  onMade,
   gstOf,
   noteOf,
 }: {
   catalogue: Candidate[];
   lines: Line[];
   onChange: (l: Line[] | ((prev: Line[]) => Line[])) => void;
+  // a box made while typing this bill, to add to the catalogue
+  onMade: (c: Candidate) => void;
   gstOf: (variant_id: string) => number;
   // a warning to show on a line, if any
   noteOf?: (variant_id: string) => string | null;
@@ -70,11 +74,14 @@ export default function LineEditor({
   const [q, setQ] = useState("");
   const byId = useMemo(() => new Map(catalogue.map((c) => [c.variant_id, c])), [catalogue]);
 
+  const boxPick = useLineBoxes({ catalogue, onMade, lines, onChange, priceId });
+
   const found = useMemo(() => {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length) return [];
     return catalogue
       .filter((c) => {
+        if (!pickable(c)) return false;
         const hay = `${c.product} ${c.option} ${c.sku ?? ""}`.toLowerCase();
         return words.every((w) => hay.includes(w));
       })
@@ -141,7 +148,7 @@ export default function LineEditor({
       ) : (
         <ul className="sti-rows">
           {lines.map((l, i) => (
-            <Row key={l.variant_id} line={l} pack={byId.get(l.variant_id)?.pack ?? 1} name={lineName(byId.get(l.variant_id))} note={noteOf?.(l.variant_id) ?? null} onPatch={(p) => patch(i, p)} onRemove={() => remove(i)} />
+            <Row key={l.variant_id} line={l} boxes={boxPick(l)} pack={byId.get(l.variant_id)?.pack ?? 1} name={lineName(byId.get(l.variant_id))} note={noteOf?.(l.variant_id) ?? null} onPatch={(p) => patch(i, p)} onRemove={() => remove(i)} />
           ))}
         </ul>
       )}
@@ -168,7 +175,7 @@ export default function LineEditor({
   );
 }
 
-function Row({ line, name, pack, note, onPatch, onRemove }: { line: Line; name: string; pack: number; note: string | null; onPatch: (p: Partial<Line>) => void; onRemove: () => void }) {
+function Row({ line, boxes, name, pack, note, onPatch, onRemove }: { line: Line; boxes: ReactNode; name: string; pack: number; note: string | null; onPatch: (p: Partial<Line>) => void; onRemove: () => void }) {
   // the price is typed as text so "12." and "0.5" survive while typing
   const [price, setPrice] = useState(priceEntered(line) ? String(line.unit_price) : "");
   // a price set from outside (an uploaded sheet) shows in the box
@@ -178,13 +185,13 @@ function Row({ line, name, pack, note, onPatch, onRemove }: { line: Line; name: 
       <div className="sti-row-head">
         <span className="sti-row-name">
           {name}
-          <span className={`sti-kind ${pack > 1 ? "is-box" : ""}`}>{pack > 1 ? `Box of ${pack}` : "Loose"}</span>
         </span>
         <button type="button" className="adm-btn sti-x" aria-label={`Remove ${name}`} onClick={onRemove}>
           Remove
         </button>
       </div>
       {note && <p className="adm-small sti-voidnote" style={{ margin: 0 }}>{note}</p>}
+      {boxes}
       {pack > 1 && line.qty > 0 && (
         <p className="adm-small adm-muted sti-pieces">
           = {(line.qty * pack).toLocaleString("en-IN")} pieces into stock

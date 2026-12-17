@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast, toastError } from "@/components/admin/Toaster";
-import { listCategories, listProducts, type AdminCategory, type AdminProduct } from "@/lib/admin-data";
+import { listCategories, listProducts, sellOptions, type AdminCategory, type AdminProduct } from "@/lib/admin-data";
 import { counterSales, creditLimitOf, customerBalance, getCounterSettings, getCreditRules, NEEDS_0086, openSession, recordVoid, refundAtTill, ringUp, saleKey, saveCreditRules, tillMethods, variantCosts, type CounterSettings, type CreditRules, type DrawerSession } from "@/lib/counter";
 import { discounted, evenly, pctForAmount, pctOff, priceProblem, quickCash, settle, withOrderDiscount } from "@/lib/counter-math";
 import { round2 } from "@/lib/currency";
@@ -81,7 +81,10 @@ function writeParked(p: Parked[]) {
 // the ticket being rung up, kept on this device as it changes: leaving the
 // till (Management, another page, a reload) never loses it
 const TICKET_KEY = "bj-till-ticket";
-type Kept = { lines: Line[]; orderPct: number; who: Who; note: string };
+// exchange: a refund held for this ticket (or just given): without it the
+// customer would be charged full price when the ticket comes back
+type Exchange = { number: string; amount: number; held?: HeldRefund };
+type Kept = { lines: Line[]; orderPct: number; who: Who; note: string; exchange?: Exchange | null };
 function readTicket(): Kept | null {
   try {
     const t = JSON.parse(localStorage.getItem(TICKET_KEY) ?? "null") as Kept | null;
@@ -92,7 +95,7 @@ function readTicket(): Kept | null {
 }
 function writeTicket(t: Kept) {
   try {
-    if (!t.lines.length && !t.who.id && !t.who.name && !t.note) localStorage.removeItem(TICKET_KEY);
+    if (!t.lines.length && !t.who.id && !t.who.name && !t.note && !t.exchange) localStorage.removeItem(TICKET_KEY);
     else localStorage.setItem(TICKET_KEY, JSON.stringify(t));
   } catch {}
 }
@@ -139,7 +142,7 @@ export default function Till() {
   // a refund just given at the till, so the new ticket (an exchange) shows the
   // net; or one held (an exchange): given when the new items are paid, so
   // only the difference changes hands
-  const [exchange, setExchange] = useState<{ number: string; amount: number; held?: HeldRefund } | null>(null);
+  const [exchange, setExchange] = useState<Exchange | null>(null);
   // the last credit payment taken here: its receipt is on a band, the till stays
   const [lastCredit, setLastCredit] = useState<{ id: string; amount: number; name: string } | null>(null);
   // an open panel with typed work in it: closing it (→, ✕, Escape) asks first
@@ -158,22 +161,25 @@ export default function Till() {
   const [restored, setRestored] = useState(false);
   useEffect(() => {
     const t = readTicket();
-    if (t && (t.lines.length || t.who.id || t.who.name || t.note)) {
+    if (t && (t.lines.length || t.who.id || t.who.name || t.note || t.exchange)) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- read once from this device on arrival
       setLines(t.lines);
       setOrderPct(t.orderPct || 0);
       setWho({ ...WALKIN, ...t.who });
       setNote(t.note || "");
-      if (t.lines.length) toast(`Your unfinished ticket is back (${t.lines.length} line${t.lines.length === 1 ? "" : "s"})`);
+      setExchange(t.exchange ?? null);
+      const held = t.exchange?.held ? `the exchange on ${t.exchange.number}` : "";
+      if (t.lines.length) toast(`Your unfinished ticket is back (${t.lines.length} line${t.lines.length === 1 ? "" : "s"}${held ? `, with ${held}` : ""})`);
+      else if (held) toast(`Your unfinished ticket is back: ${held}. Add what they're taking now.`);
     }
     setRestored(true);
   }, []);
   useEffect(() => {
-    if (restored) writeTicket({ lines, orderPct, who, note });
-  }, [restored, lines, orderPct, who, note]);
+    if (restored) writeTicket({ lines, orderPct, who, note, exchange });
+  }, [restored, lines, orderPct, who, note, exchange]);
   // leaving the till: the ticket stays, and says so
   const leaving = () => {
-    if (lines.length) toast("The ticket is kept on this device: it's here when you come back to the till");
+    if (lines.length || exchange?.held) toast("The ticket is kept on this device: it's here when you come back to the till");
   };
 
   const loadSession = () =>
@@ -187,7 +193,8 @@ export default function Till() {
       ([s, r, p, c, k]) => {
         setShop(s);
         setRules(r);
-        setProducts(p.filter((x) => x.status !== "archived"));
+        // a box that is only stocked in isn't rung up
+        setProducts(p.filter((x) => x.status !== "archived").map((x) => ({ ...x, variants: sellOptions(x) })));
         setCats(c);
         setCosts(k);
         if (r?.drawer) void loadSession();

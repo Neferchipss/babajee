@@ -59,6 +59,7 @@ export default function AroniumTaxReturns() {
   const check = useReturnData(range.from, range.to, tick);
 
   async function returns(which: "returns" | "registers") {
+    if (which === "returns" && check.blocked) return setErr(check.checking ? "" : `${check.blocked}.`);
     setMaking(which);
     setErr("");
     try {
@@ -104,7 +105,12 @@ export default function AroniumTaxReturns() {
           {check.checking ? (
             <ArInfo>Checking {range.from} to {range.to} before filing…</ArInfo>
           ) : check.err ? (
-            <ArInfo tone="warn">{check.err}</ArInfo>
+            <ArInfo tone="warn">
+              {check.err}{" "}
+              <button type="button" className="arc-btn" onClick={() => setTick((t) => t + 1)}>
+                Check again
+              </button>
+            </ArInfo>
           ) : check.data?.checks.length ? (
             <ArInfo tone="warn">
               <b>Check before filing</b>
@@ -179,7 +185,7 @@ export default function AroniumTaxReturns() {
           </div>
           <div className="ars-filter-btns">
             {LIST.map((r) => (
-              <button key={r.id} type="button" disabled={!!making} onClick={() => void make(r.id)} className={r.id === kind ? "is-on" : ""}>
+              <button key={r.id} type="button" disabled={!!making || (r.id === "returns" && !!check.blocked)} title={r.id === "returns" ? check.blocked || undefined : undefined} onClick={() => void make(r.id)} className={r.id === kind ? "is-on" : ""}>
                 <ArIcon name={r.file === "CSV" ? "excel" : "export"} size={18} />
                 {making === r.id ? "Preparing." : `${r.label} (${r.file})`}
               </button>

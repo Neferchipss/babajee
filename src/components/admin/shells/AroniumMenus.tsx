@@ -137,7 +137,7 @@ export default function AroniumMenus() {
         <ArGrid cols={cols} rows={mine} keyOf={(m) => m.id} sel={sel} onSel={setSel} onOpen={setEdit} menu={menu} className="ars-grid" />
       )}
 
-      {edit && <LinkPanel key={edit.id || "new"} m={edit} links={links} onClose={() => setEdit(null)} onShow={(on) => show(edit, on)} onSaved={load} />}
+      {edit && <LinkPanel key={edit.id || "new"} m={edit} shown={(list ?? []).find((x) => x.id === edit.id)?.is_visible ?? edit.is_visible} links={links} onClose={() => setEdit(null)} onShow={(on) => show(edit, on)} onSaved={load} />}
 
       <ArHelp open={help} onClose={() => setHelp(false)} title="Menus">
         <p>Links to your pages, blog posts, collections or anywhere else, in the shop&apos;s header and footer, after the shop&apos;s own links.</p>
@@ -147,7 +147,9 @@ export default function AroniumMenus() {
   );
 }
 
-function LinkPanel({ m, links, onClose, onShow, onSaved }: { m: MenuLink; links: PageLink[]; onClose: () => void; onShow: (on: boolean) => Promise<void>; onSaved: () => Promise<void> | void }) {
+// shown: on the shop now, as the list has it. The switch saves at once, so
+// Save never writes it back from when the panel opened.
+function LinkPanel({ m, shown, links, onClose, onShow, onSaved }: { m: MenuLink; shown: boolean; links: PageLink[]; onClose: () => void; onShow: (on: boolean) => Promise<void>; onSaved: () => Promise<void> | void }) {
   const fresh = !m.id;
   const [d, setD] = useState(m);
   const dirty = fresh ? !!(d.label.trim() || d.href.trim()) : d.label !== m.label || d.href !== m.href;
@@ -164,7 +166,9 @@ function LinkPanel({ m, links, onClose, onShow, onSaved }: { m: MenuLink; links:
         await saveRow("site_menus", { ...row, label: d.label.trim() });
         toast(d.is_visible ? `${d.label.trim()} added to the ${d.location}` : `${d.label.trim()} saved, hidden until you show it`);
       } else {
-        await saveRow("site_menus", { ...d, is_visible: m.is_visible });
+        const { is_visible: _on, ...row } = d;
+        void _on;
+        await saveRow("site_menus", row);
         toast("Saved");
       }
       await onSaved();
@@ -188,11 +192,11 @@ function LinkPanel({ m, links, onClose, onShow, onSaved }: { m: MenuLink; links:
       {!!d.href && bad && <ArInfo tone="warn">A link starts with / (a page on the shop) or https://</ArInfo>}
       <div className="ara-toggles">
         <ArSwitch
-          on={d.is_visible}
-          label={d.is_visible ? "Shown on the shop" : "Hidden from the shop"}
+          on={fresh ? d.is_visible : shown}
+          label={(fresh ? d.is_visible : shown) ? "Shown on the shop" : "Hidden from the shop"}
           onChange={(on) => {
-            setD((x) => ({ ...x, is_visible: on }));
-            if (!fresh) void onShow(on);
+            if (fresh) setD((x) => ({ ...x, is_visible: on }));
+            else void onShow(on);
           }}
         />
       </div>

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { askDiscard, money } from "@/components/admin/ui";
-import { listProducts, type AdminProduct } from "@/lib/admin-data";
+import { listProducts, sellOptions, type AdminProduct } from "@/lib/admin-data";
 import { STATES } from "@/lib/addresses";
 import { bill, gstLabel } from "@/lib/gst";
 import { refundsOf, type EditAddress, type EditContact, type EditLine, type Order } from "@/lib/orders-db";
@@ -263,7 +263,7 @@ export function ProductPicker({ onPick, unpriced = false, placeholder = "Add a p
     const out: Pick[] = [];
     for (const p of products) {
       const named = p.name.toLowerCase().includes(w);
-      for (const v of p.variants)
+      for (const v of sellOptions(p))
         if ((named || `${v.label} ${v.sku ?? ""} ${v.barcode ?? ""}`.toLowerCase().includes(w)) && (v.price > 0 || unpriced))
           out.push({ variant: v.id, name: p.name, label: v.label === "Default" ? "" : v.label, price: v.price, stock: v.track_stock ? v.stock_qty : null, gst: p.gst_rate, cess: p.cess_rate ?? 0, draft: p.status === "draft" });
       if (out.length >= 8) break;

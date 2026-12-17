@@ -1,0 +1,89 @@
+/* How the stock comes (loose, or a box size), on Add stock and bill lines. */
+.bxp {
+  --bxp-line: var(--adm-line, var(--ap-line, #8886));
+  --bxp-muted: var(--adm-muted, var(--ap-muted, #888));
+  --bxp-on: var(--adm-gold, var(--color-rasta-gold, #d9a400));
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.bxp-row,
+.bxp-saved,
+.bxp-new {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.bxp-chip {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--bxp-line);
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.bxp-chip.is-on {
+  border-color: var(--bxp-on);
+  background: color-mix(in srgb, var(--bxp-on) 20%, transparent);
+}
+.bxp-chip.is-add {
+  border-style: dashed;
+}
+.bxp-chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.bxp-chip:focus-visible,
+.bxp-new input:focus-visible {
+  outline: 2px solid var(--bxp-on);
+  outline-offset: 2px;
+}
+.bxp-new {
+  padding: 10px;
+  border: 1px solid var(--bxp-line);
+  border-radius: 12px;
+}
+.bxp-new label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.85rem;
+}
+.bxp-new input {
+  width: 84px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--bxp-line);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.bxp-new small,
+.bxp-saved {
+  flex-basis: 100%;
+  color: var(--bxp-muted);
+  font-size: 0.78rem;
+}
+@media (max-width: 760px) {
+  .bxp-chip,
+  .bxp-new input {
+    min-height: 44px;
+  }
+  /* 16px: iPhones zoom the page into anything smaller */
+  .bxp-new input {
+    font-size: 16px;
+  }
+}
+/* a picked row in Aronium is solid blue: white on it, not blue on blue */
+.aro-table tr.is-sel .bxp {
+  --bxp-on: currentColor;
+  --bxp-muted: currentColor;
+  --bxp-line: color-mix(in srgb, currentColor 45%, transparent);
+}

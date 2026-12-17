@@ -13,7 +13,7 @@ import { adminApi, isAdminDemo } from "@/lib/admin-api";
 import { Bin } from "@/components/admin/ui";
 import { DeleteProductsDialog } from "@/components/admin/product/CatalogueDialogs";
 import { setStatusMany, STATUS_WORD, undoStatusMany } from "@/components/admin/editor/ProductBasics";
-import { type AdminCategory, type AdminProduct, type ProductStatus } from "@/lib/admin-data";
+import { sellOptions, type AdminCategory, type AdminProduct, type ProductStatus } from "@/lib/admin-data";
 import { formatPrice } from "@/lib/currency";
 import { photosFor } from "@/lib/product-photos";
 import { slugify } from "@/lib/slug";
@@ -491,7 +491,8 @@ function Card({
   const n = needsOf(p);
   const st = stockOf(p);
   const photo = p.images[0]?.url ?? photosFor(p.slug)[0];
-  const prices = p.variants.map((v) => v.price).filter((x) => x > 0);
+  const options = sellOptions(p);
+  const prices = options.map((v) => v.price).filter((x) => x > 0);
   const lo = prices.length ? Math.min(...prices) : 0;
   const hi = prices.length ? Math.max(...prices) : 0;
   return (
@@ -524,8 +525,8 @@ function Card({
       </span>
       </button>
       {/* name and price, edited right here; a product with options keeps its prices in the editor */}
-      {p.variants.length === 1 ? (
-        <EditablePrice className="apc-price" value={p.variants[0].price} label={`${p.name} price`} onSave={(price) => onSave(() => api.upsertVariant(p.id, { ...p.variants[0], price }))} />
+      {options.length === 1 ? (
+        <EditablePrice className="apc-price" value={options[0].price} label={`${p.name} price`} onSave={(price) => onSave(() => api.upsertVariant(p.id, { ...options[0], price }))} />
       ) : (
         <span className="apc-price-row">
           {/* the main price, which the options follow; some may have their own */}
@@ -544,7 +545,7 @@ function Card({
         </button>
       )}
       <span className="apc-meta">
-        {[`${sold} sold`, p.variants.length > 1 && `${p.variants.length} options`, p.status === "draft" && "Draft", p.status === "archived" && "Archived"].filter(Boolean).join(" · ")}
+        {[`${sold} sold`, options.length > 1 && `${options.length} options`, p.status === "draft" && "Draft", p.status === "archived" && "Archived"].filter(Boolean).join(" · ")}
       </span>
     </div>
   );

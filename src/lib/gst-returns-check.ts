@@ -34,5 +34,9 @@ export function useReturnData(from: string, to: string, tick = 0) {
     };
   }, [ask, from, to]);
   const now = got?.ask === ask ? got : null;
-  return { data: now?.d ?? null, err: now?.err ?? "", checking: !now };
+  // why the GST return can't be downloaded yet, or "": without the shop's GSTIN
+  // and state every tax split in it is wrong, and the CA would file it. The
+  // checks have to be in first; if they can't be read, so can't the return.
+  const blocked = !now ? "Checking the period first" : now.err ? "The period couldn't be checked: press Check again" : now.d?.checks.some((c) => c.blocks) ? "Set the shop's GSTIN and state in Settings first: without them the CGST, SGST and IGST in this file are wrong" : "";
+  return { data: now?.d ?? null, err: now?.err ?? "", checking: !now, blocked };
 }

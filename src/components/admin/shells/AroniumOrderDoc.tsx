@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { CLOSE_IT, refundedSince, refundThen } from "@/components/admin/order/answer";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import AddressMap from "@/components/admin/AddressMap";
@@ -32,7 +33,6 @@ import {
   getOrder,
   getSettings,
   paymentsFor,
-  refundOrder,
   refundsOf,
   resolveRequest,
   sendAgain,
@@ -167,12 +167,13 @@ export default function AroniumOrderDoc() {
     setBusy(false);
   }
 
-  async function act(f: () => Promise<void>, done?: string) {
+  async function act(f: () => Promise<unknown>, done?: string) {
     setBusy(true);
     setErr("");
     try {
-      await f();
-      if (done) toast(done);
+      // false: only part of it went through, and it has said so itself
+      const ok = (await f()) !== false;
+      if (ok && done) toast(done);
       setFormDirty(false);
       setForm(null);
       setUndoing(null);
@@ -450,14 +451,20 @@ export default function AroniumOrderDoc() {
                 .join(", ") + " · "}
             {openReq.reason ? `“${openReq.reason}”` : "No reason given"} · {when(openReq.created_at)}
           </p>
+          {/* refunded since they asked (the refund went in, closing didn't): close it, don't refund twice */}
+          {refundedSince(o, openReq) > 0 && (
+            <button type="button" className="arx-minib is-b" disabled={busy} onClick={() => act(() => resolveRequest(openReq.id, true, ""), `Request on ${o.order_number} closed`)}>
+              Close the request ({money(refundedSince(o, openReq))} already refunded)
+            </button>
+          )}
           <button
             type="button"
-            className="arx-minib is-b"
+            className={refundedSince(o, openReq) > 0 ? "arx-minib" : "arx-minib is-b"}
             disabled={busy || (!canRefund && !(o.status === "pending" && openReq.kind === "cancel"))}
             title={canRefund || o.status === "pending" ? undefined : "Nothing left to refund on this order"}
             onClick={() => accept(openReq)}
           >
-            {o.status === "pending" && openReq.kind === "cancel" ? "Accept and cancel" : openReq.kind === "cancel" ? "Accept and refund everything" : "Accept and refund"}
+            {o.status === "pending" && openReq.kind === "cancel" ? "Accept and cancel" : refundedSince(o, openReq) > 0 ? "Refund more" : openReq.kind === "cancel" ? "Accept and refund everything" : "Accept and refund"}
           </button>
           <button type="button" className="arx-minib" disabled={busy} onClick={() => (setReply(""), setDeclining(openReq))}>
             Decline
@@ -1152,9 +1159,10 @@ export default function AroniumOrderDoc() {
             onSubmit={(r: RefundInput) =>
               act(
                 async () => {
-                  await refundOrder(o.id, r);
-                  if (answering) await resolveRequest(answering.id, true, "");
-                  if (comingBack) await cameBack(o.id, o.delivery_failed_reason ?? "");
+                  const asked = answering;
+                  if (asked) return refundThen(o.id, r, () => resolveRequest(asked.id, true, ""), CLOSE_IT);
+                  if (comingBack) return refundThen(o.id, r, () => cameBack(o.id, o.delivery_failed_reason ?? ""), "It isn't noted as come back: add a comment on the order.");
+                  return refundThen(o.id, r, null, "");
                 },
                 comingBack
                   ? `${o.order_number} came back · ${money(r.amount)} refunded`

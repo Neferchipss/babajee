@@ -303,10 +303,14 @@ export async function updateProduct(
 // showing or hiding the product always carries its one option with it.
 // A product with real choices (colour, size, ...) still needs each option
 // set individually on its edit page, since those genuinely differ.
+// A box only stocked in (added on a bill or on Add stock, never put on sale)
+// isn't one of the choices: a product with one option and such a box is still
+// a single-option product, here and on the product lists, till and phone orders.
+export const sellOptions = <V extends Pick<AdminVariant, "unit_variant_id" | "is_visible">>(p: { variants: V[] }): V[] => p.variants.filter((v) => !v.unit_variant_id || v.is_visible);
 export async function setProductVisibility(product: AdminProduct, visible: boolean) {
   await updateProduct(product.id, { is_visible: visible });
-  if (product.variants.length === 1) {
-    await upsertVariant(product.id, { ...product.variants[0], is_visible: visible });
+  if (sellOptions(product).length === 1) {
+    await upsertVariant(product.id, { ...sellOptions(product)[0], is_visible: visible });
   }
 }
 
@@ -314,8 +318,8 @@ export async function setProductVisibility(product: AdminProduct, visible: boole
 // follows, as with setProductVisibility above.
 export async function setProductStatus(product: AdminProduct, status: ProductStatus) {
   await updateProduct(product.id, { status });
-  if (product.variants.length === 1) {
-    await upsertVariant(product.id, { ...product.variants[0], is_visible: status === "published" });
+  if (sellOptions(product).length === 1) {
+    await upsertVariant(product.id, { ...sellOptions(product)[0], is_visible: status === "published" });
   }
 }
 
@@ -412,8 +416,8 @@ export async function subcategoriesOf(categoryId: string): Promise<string[]> {
 export async function bulkSetVisibility(products: AdminProduct[], ids: string[], visible: boolean) {
   if (ids.length === 0) return;
   await bulkSetProductVisibility(ids, visible);
-  const singles = products.filter((p) => ids.includes(p.id) && p.variants.length === 1);
-  await Promise.all(singles.map((p) => upsertVariant(p.id, { ...p.variants[0], is_visible: visible })));
+  const singles = products.filter((p) => ids.includes(p.id) && sellOptions(p).length === 1);
+  await Promise.all(singles.map((p) => upsertVariant(p.id, { ...sellOptions(p)[0], is_visible: visible })));
 }
 
 export async function bulkSetProductVisibility(ids: string[], visible: boolean) {
@@ -520,6 +524,17 @@ export async function listBoxSizes(productId: string): Promise<BoxSize[]> {
   const { data, error } = await db().from("product_box_sizes").select("pieces, price, sort_order").eq("product_id", productId).order("sort_order").order("pieces");
   if (error) throw error;
   return (data ?? []).map((r) => ({ pieces: r.pieces as number, price: r.price == null ? null : toNumber(r.price), sort_order: r.sort_order as number }));
+}
+
+// every product's box sizes, by product: for the bill forms and the Stock list
+export async function listAllBoxSizes(): Promise<Map<string, number[]>> {
+  const out = new Map<string, number[]>();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await db().from("product_box_sizes").select("product_id, pieces").order("product_id").order("pieces").range(from, from + 999);
+    if (error) throw error;
+    for (const r of data ?? []) out.set(r.product_id as string, [...(out.get(r.product_id as string) ?? []), r.pieces as number]);
+    if ((data ?? []).length < 1000) return out;
+  }
 }
 
 export async function saveBoxSize(productId: string, size: { pieces: number; price?: number | null; sort_order?: number }) {

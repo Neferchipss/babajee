@@ -112,7 +112,7 @@ export const needsWork = (p: AdminProduct) => Object.values(needsOf(p)).some(Boo
 // over none). Options follow it unless one is given a price of its own.
 export function mainPrice(p: AdminProduct): number {
   const tally = new Map<number, number>();
-  for (const v of p.variants) if (v.price > 0) tally.set(v.price, (tally.get(v.price) ?? 0) + 1);
+  for (const v of p.variants) if (v.price > 0 && !v.unit_variant_id) tally.set(v.price, (tally.get(v.price) ?? 0) + 1);
   let best = 0;
   let n = 0;
   for (const [price, k] of tally) if (k > n) [best, n] = [price, k];
@@ -122,5 +122,5 @@ export function mainPrice(p: AdminProduct): number {
 // yet, moves with it; an option with its own price keeps it.
 export async function setMainPrice(api: Api, p: AdminProduct, price: number) {
   const old = mainPrice(p);
-  await Promise.all(p.variants.filter((v) => v.price === old || v.price === 0).map((v) => api.upsertVariant(p.id, { ...v, price })));
+  await Promise.all(p.variants.filter((v) => !v.unit_variant_id && (v.price === old || v.price === 0)).map((v) => api.upsertVariant(p.id, { ...v, price })));
 }

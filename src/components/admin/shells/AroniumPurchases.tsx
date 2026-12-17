@@ -4,6 +4,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { fillStartingPrice, lineName, lineTotals, priceEntered, type Line } from "@/components/admin/stock/LineEditor";
+import { pickable, useLineBoxes } from "@/components/admin/stock/BoxPick";
 import { adminHref } from "@/lib/admin-style";
 import SheetImport from "@/components/admin/stock/SheetImport";
 import { RangePicker, rangeLabel, useRange } from "@/components/admin/RangePicker";
@@ -480,10 +481,12 @@ function PurchaseDoc({ title, kind, fix, startWithSheet, suppliers, onSupplier, 
     );
     getSettings().then((s) => setShopRate(s.gst_rate), () => {});
   }, [loadCatalogue]);
-  const gstOf = useCallback((id: string) => rates.get(id) ?? shopRate, [rates, shopRate]);
-  const noteOf = (id: string) => (opening && counted.has(id) ? `Already counted: ${counted.get(id)}. This adds to it.` : null);
+  // a box's loose option: its slab and its count are the box's
+  const unitOf = useCallback((id: string) => (catalogue ?? []).find((c) => c.variant_id === id)?.unit ?? id, [catalogue]);
+  const gstOf = useCallback((id: string) => rates.get(id) ?? rates.get(unitOf(id)) ?? shopRate, [rates, unitOf, shopRate]);
+  const noteOf = (id: string) => (opening && counted.has(unitOf(id)) ? `Already counted: ${counted.get(unitOf(id))}. This adds to it.` : null);
   const byId = useMemo(() => new Map((catalogue ?? []).map((c) => [c.variant_id, c])), [catalogue]);
-  const rows = useMemo<PickRow[] | null>(() => (catalogue ? catalogue.map((c) => ({ key: c.variant_id, group: c.product, name: c.product, label: c.option, code: c.sku, note: (c.pack ?? 1) > 1 ? `Box of ${c.pack}` : undefined })) : null), [catalogue]);
+  const rows = useMemo<PickRow[] | null>(() => (catalogue ? catalogue.filter(pickable).map((c) => ({ key: c.variant_id, group: c.product, name: c.product, label: c.option, code: c.sku, note: (c.pack ?? 1) > 1 ? `Box of ${c.pack}` : undefined })) : null), [catalogue]);
   const t = useMemo(() => lineTotals(lines), [lines]);
   const hasSupplier = supplier === NEW_SUPPLIER ? newName.trim() !== "" : supplier !== "";
   const linesOk = lines.length > 0 && lines.every((l) => l.qty > 0 && priceEntered(l));
@@ -502,6 +505,7 @@ function PurchaseDoc({ title, kind, fix, startWithSheet, suppliers, onSupplier, 
             ? "Type the bill number (External document)."
             : "";
 
+  const boxPick = useLineBoxes({ catalogue: catalogue ?? [], onMade: (c) => setCatalogue((cs) => [...(cs ?? []), c]), lines, onChange: setLines, priceId: (id) => `pd-price-${id}` });
   const add = (id: string) => {
     const c = byId.get(id);
     if (!c) return;
@@ -718,7 +722,7 @@ function PurchaseDoc({ title, kind, fix, startWithSheet, suppliers, onSupplier, 
                             </span>
                           )}
                         </td>
-                        <td>{pack > 1 ? `Box of ${pack}` : "Loose"}</td>
+                        <td>{boxPick(l) ?? (pack > 1 ? `Box of ${pack}` : "Loose")}</td>
                         <td className="r">
                           <input
                             id={`pd-qty-${l.variant_id}`}

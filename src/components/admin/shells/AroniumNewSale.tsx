@@ -7,7 +7,7 @@ import { MethodChips } from "@/components/admin/PaymentForms";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { money } from "@/components/admin/ui";
 import { useLeaveGuard } from "@/components/admin/kit";
-import { listCategories, listProducts } from "@/lib/admin-data";
+import { listCategories, listProducts, sellOptions } from "@/lib/admin-data";
 import { STATES } from "@/lib/addresses";
 import { round2 as r2 } from "@/lib/currency";
 import { bill, gstLabel } from "@/lib/gst";
@@ -68,7 +68,7 @@ export default function AroniumNewSale() {
         const out: PickRow[] = [];
         // archived products aren't sold; drafts can be, and say so
         for (const p of ps.filter((x) => x.status !== "archived"))
-          for (const v of p.variants) {
+          for (const v of sellOptions(p)) {
             const label = v.label === "Default" ? "" : v.label;
             const draft = p.status === "draft";
             m.set(v.id, { variant: v.id, name: p.name, label, price: v.price, stock: v.track_stock ? v.stock_qty : null, gst: p.gst_rate, cess: p.cess_rate ?? 0, draft });
