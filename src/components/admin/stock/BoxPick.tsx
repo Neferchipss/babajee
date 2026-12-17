@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { adminApi } from "@/lib/admin-api";
 import { boxLabel } from "@/lib/admin-data";
 import { dropBoxSize, ensureBox, MAX_PIECES } from "@/lib/stock-in/boxes";
 import type { Candidate } from "@/lib/stock-in/match";
+import { boxMemory } from "@/lib/stock-in/db";
+import { type BoxMemory, usualPack } from "@/lib/stock-in/usual";
 import { toast, toastError } from "@/components/admin/Toaster";
 import { fillStartingPrice, type Line } from "./LineEditor";
 import "./boxpick.css";
@@ -125,17 +127,50 @@ export async function removeSize(productId: string, pieces: number, put: (f: (si
 }
 
 // A bill's lines in boxes: picking a size turns the line into that box of the
-// same option (its price starts again, as it is now for a box). Shared by both
-// designs' bill forms.
+// same option (its price starts again, as it is now for a box). startOn: what
+// a product added to the bill starts as: the box it last came in (usual.ts).
+// Shared by both designs' bill forms.
 export function useLineBoxes({ catalogue, onMade, lines, onChange, priceId }: { catalogue: Candidate[]; onMade: (c: Candidate) => void; lines: Line[]; onChange: (f: (prev: Line[]) => Line[]) => void; priceId: (variant_id: string) => string }) {
-  const [sizes, setSizes] = useState<Map<string, number[]>>(new Map());
+  const [memory, setMemory] = useState<BoxMemory | null>(null);
   const [busy, setBusy] = useState("");
+  // a product added before this is read waits for it
+  const reading = useRef<Promise<BoxMemory> | null>(null);
   useEffect(() => {
-    adminApi().listAllBoxSizes().then(setSizes, toastError);
+    const none = (e: unknown): BoxMemory => (toastError(e), { recent: [], sizes: new Map() });
+    reading.current = boxMemory().catch(none);
+    void reading.current.then(setMemory);
   }, []);
   const byId = useMemo(() => new Map(catalogue.map((c) => [c.variant_id, c])), [catalogue]);
   const unitOf = (c: Candidate) => c.unit ?? c.variant_id;
-  const put = (productId: string) => (f: (s: number[]) => number[]) => setSizes((m) => new Map(m).set(productId, f(m.get(productId) ?? [])));
+  const put = (productId: string) => (f: (s: number[]) => number[]) => setMemory((m) => (m ? { ...m, sizes: new Map(m.sizes).set(productId, f(m.sizes.get(productId) ?? [])) } : m));
+  // a box used on this bill is the one to start on if it's added again
+  const used = (id: string) => setMemory((m) => (m ? { ...m, recent: [id, ...m.recent.filter((x) => x !== id)] } : m));
+
+  // A box found by its own code stays that box; with no boxes, loose.
+  async function startOn(c: Candidate): Promise<Candidate> {
+    if (c.unit || !c.product_id) return c;
+    const m = memory ?? (await reading.current);
+    if (!m) return c;
+    const family = catalogue.filter((x) => x.product_id === c.product_id);
+    const pack = usualPack(
+      c.variant_id,
+      c.product_id,
+      family.map((x) => ({ id: x.variant_id, unit: x.unit, pack: x.pack })),
+      m,
+    );
+    if (pack === 1) return c;
+    const have = family.find((x) => x.unit === c.variant_id && x.pack === pack);
+    if (have) return have;
+    try {
+      const made = await ensureBox(c.product_id, c.variant_id, pack);
+      onMade(made);
+      return made;
+    } catch (e) {
+      toastError(e);
+      return c;
+    }
+  }
+
 
   async function turn(from: Candidate, pack: number) {
     const unit = unitOf(from);
@@ -145,6 +180,7 @@ export function useLineBoxes({ catalogue, onMade, lines, onChange, priceId }: { 
       onMade(to);
     }
     const id = to.variant_id;
+    if (pack > 1) used(id);
     onChange((ls) => (ls.some((l) => l.variant_id === id) ? ls : ls.map((l) => (l.variant_id === from.variant_id ? { ...l, variant_id: id, unit_price: NaN } : l))));
     setTimeout(() => (document.getElementById(priceId(id)) as HTMLInputElement | null)?.select(), 0);
     fillStartingPrice(id, pack, onChange, priceId(id));
@@ -173,7 +209,7 @@ export function useLineBoxes({ catalogue, onMade, lines, onChange, priceId }: { 
     return (
       <BoxPick
         pack={c.pack ?? 1}
-        sizes={sizes.get(productId) ?? []}
+        sizes={memory?.sizes.get(productId) ?? []}
         taken={new Set(others.filter((x) => x && unitOf(x) === unit).map((x) => x!.pack ?? 1))}
         sold={new Set(family.filter((x) => x.sold).map((x) => x.pack ?? 1))}
         name={c.product}
@@ -190,7 +226,7 @@ export function useLineBoxes({ catalogue, onMade, lines, onChange, priceId }: { 
       />
     );
   };
-  return boxPick;
+  return { boxPick, startOn };
 }
 
 // What the search of a bill offers: the options. A box is picked on its line,

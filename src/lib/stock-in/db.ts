@@ -1,6 +1,7 @@
 import { getSupabase } from "../supabase";
 import { adminApi, isAdminDemo } from "../admin-api";
 import type { Candidate } from "./match";
+import type { BoxMemory } from "./usual";
 
 // Stock in: suppliers, bills and purchase GST (migration 0050). Admins only.
 export type Supplier = { id: string; name: string; gstin: string; phone: string; notes: string; active: boolean; created_at: string };
@@ -193,6 +194,42 @@ export async function lastBoxPrice(variantId: string): Promise<number | null> {
     .limit(1);
   if (error) throw error;
   return data?.length ? Number(data[0].unit_price) : null;
+}
+
+// What stock came in by the box, to start the next lot the same way (usual.ts):
+// for one product, or for all of them.
+export async function boxMemory(productId?: string): Promise<BoxMemory> {
+  if (isAdminDemo()) return { recent: [], sizes: await adminApi().listAllBoxSizes() };
+  const readSizes = async () => {
+    const sizes: BoxMemory["sizes"] = new Map();
+    for (let from = 0; ; from += 1000) {
+      let q = db().from("product_box_sizes").select("product_id, pieces");
+      if (productId) q = q.eq("product_id", productId);
+      const { data, error } = await q.order("created_at").order("sort_order").order("pieces").order("product_id").range(from, from + 999);
+      if (error) throw error;
+      for (const r of data ?? []) sizes.set(r.product_id as string, [...(sizes.get(r.product_id as string) ?? []), r.pieces as number]);
+      if ((data ?? []).length < 1000) return sizes;
+    }
+  };
+  const readRecent = async () => {
+    const recent = new Set<string>();
+    // the newest 5,000 box lines: an older product starts on its first size
+    for (let from = 0; from < 5000; from += 1000) {
+      let q = db()
+        .from("stock_receipt_lines")
+        .select("variant_id, stock_receipts!inner(status), product_variants!inner(product_id, unit_variant_id)")
+        .eq("stock_receipts.status", "posted")
+        .not("product_variants.unit_variant_id", "is", null);
+      if (productId) q = q.eq("product_variants.product_id", productId);
+      const { data, error } = await q.order("created_at", { ascending: false }).order("id").range(from, from + 999);
+      if (error) throw error;
+      for (const r of data ?? []) recent.add(r.variant_id as string);
+      if ((data ?? []).length < 1000) break;
+    }
+    return [...recent];
+  };
+  const [sizes, recent] = await Promise.all([readSizes(), readRecent()]);
+  return { sizes, recent };
 }
 
 // Input tax credit per month (0051): GST on claimable bills, and the part

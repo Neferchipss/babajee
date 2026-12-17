@@ -12,7 +12,9 @@ import { nextAverage } from "@/lib/stock-in/average";
 import type { Supplier } from "@/lib/stock-in/db";
 import { paisa, priceOf, priceTyping } from "@/lib/stock-in/price";
 import { ensureBox } from "@/lib/stock-in/boxes";
+import { boxMemory } from "@/lib/stock-in/db";
 import { startingPrice } from "@/lib/stock-in/last-price";
+import { type BoxMemory, usualPack } from "@/lib/stock-in/usual";
 import { adminApi } from "@/lib/admin-api";
 import { BoxPick, removeSize, saveSize } from "./BoxPick";
 import "./stock.css";
@@ -79,7 +81,30 @@ export default function ProductStock({
       live = false;
     };
   }, [product.id]);
-  const startPack = unit ? (product.variants.find((b) => b.id === unit)?.pack_of ?? (Number(unit) > 1 ? Number(unit) : 1)) : 1;
+  // what came in before, for the size to start on (usual.ts); read again when
+  // a count moves. The form waits for it, so the size can't change under what's
+  // being typed; unread, it starts loose.
+  const [memory, setMemory] = useState<BoxMemory | null>(null);
+  useEffect(() => {
+    let live = true;
+    boxMemory(product.id).then(
+      (m) => live && setMemory(m),
+      () => live && setMemory((m) => m ?? { recent: [], sizes: new Map() }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [product.id, counts]);
+  const made = memory?.sizes.get(product.id) ?? [];
+  const usual = (v: AdminVariant) =>
+    usualPack(
+      v.id,
+      product.id,
+      product.variants.map((b) => ({ id: b.id, unit: b.unit_variant_id, pack: b.pack_of })),
+      // sizes added or taken off here since it was read
+      { recent: memory?.recent ?? [], sizes: new Map([[product.id, read ? [...made.filter((n) => read.includes(n)), ...read.filter((n) => !made.includes(n))] : made]]) },
+    );
+  const askedPack = unit ? (product.variants.find((b) => b.id === unit)?.pack_of ?? (Number(unit) > 1 ? Number(unit) : 1)) : null;
   // full boxes of the biggest size + loose pieces, for a product that comes in boxes
   const asBoxes = (v: AdminVariant) => {
     const big = Math.max(0, ...sizes);
@@ -176,7 +201,8 @@ export default function ProductStock({
                   Stock adjustment
                 </button>
               </div>
-              {mode === "add" && <AddStock key={`add-${v.id}`} product={product} variant={v} boxes={boxes} sizes={sizes} onSizes={putSizes} startPack={startPack} average={a ?? null} opening={avgRead && a == null && (!v.track_stock || v.stock_qty === 0)} defaultRate={product.gst_rate ?? rules.rate} onDone={done} onTyped={setTyped} />}
+              {mode === "add" && askedPack === null && !memory && <p className="stk-avg">Loading</p>}
+              {mode === "add" && (askedPack !== null || memory) && <AddStock key={`add-${v.id}`} product={product} variant={v} boxes={boxes} sizes={sizes} onSizes={putSizes} startPack={askedPack ?? usual(v)} average={a ?? null} opening={avgRead && a == null && (!v.track_stock || v.stock_qty === 0)} defaultRate={product.gst_rate ?? rules.rate} onDone={done} onTyped={setTyped} />}
               {mode === "correct" && <CorrectCount key={`fix-${v.id}`} variant={v} boxSizes={[...sizes].sort((a, b) => b - a)} onDone={done} onTyped={setTyped} />}
             </li>
           );

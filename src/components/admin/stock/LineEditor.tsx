@@ -74,7 +74,7 @@ export default function LineEditor({
   const [q, setQ] = useState("");
   const byId = useMemo(() => new Map(catalogue.map((c) => [c.variant_id, c])), [catalogue]);
 
-  const boxPick = useLineBoxes({ catalogue, onMade, lines, onChange, priceId });
+  const { boxPick, startOn } = useLineBoxes({ catalogue, onMade, lines, onChange, priceId });
 
   const found = useMemo(() => {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
@@ -88,15 +88,14 @@ export default function LineEditor({
       .slice(0, 8);
   }, [q, catalogue]);
 
-  const add = (c: Candidate) => {
-    const at = lines.findIndex((l) => l.variant_id === c.variant_id);
-    if (at >= 0) onChange(lines.map((l, i) => (i === at ? { ...l, qty: l.qty + 1 } : l)));
-    else {
-      onChange([...lines, { variant_id: c.variant_id, qty: 1, unit_price: NaN, gst_rate: gstOf(c.variant_id) }]);
-      fillStartingPrice(c.variant_id, c.pack ?? 1, onChange, priceId(c.variant_id));
-    }
+  // it starts in the box it last came in, or loose
+  const add = async (picked: Candidate) => {
     setQ("");
-    focusSoon(priceId(c.variant_id));
+    const c = await startOn(picked);
+    const id = c.variant_id;
+    onChange((ls) => (ls.some((l) => l.variant_id === id) ? ls.map((l) => (l.variant_id === id ? { ...l, qty: l.qty + 1 } : l)) : [...ls, { variant_id: id, qty: 1, unit_price: NaN, gst_rate: gstOf(c.unit ?? id) }]));
+    fillStartingPrice(id, c.pack ?? 1, onChange, priceId(id));
+    focusSoon(priceId(id));
   };
   const remove = (i: number) => {
     const gone = lines[i];
@@ -123,7 +122,7 @@ export default function LineEditor({
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
-                if (found[0]) add(found[0]);
+                if (found[0]) void add(found[0]);
               }
             }}
           />
@@ -133,7 +132,7 @@ export default function LineEditor({
             {found.length === 0 && <li className="adm-muted adm-small sti-none">Nothing matches.</li>}
             {found.map((c) => (
               <li key={c.variant_id}>
-                <button type="button" onClick={() => add(c)}>
+                <button type="button" onClick={() => void add(c)}>
                   <span>{lineName(c)}</span>
                   {c.sku && <small className="adm-muted">{c.sku}</small>}
                 </button>

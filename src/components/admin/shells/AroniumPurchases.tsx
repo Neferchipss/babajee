@@ -505,16 +505,15 @@ function PurchaseDoc({ title, kind, fix, startWithSheet, suppliers, onSupplier, 
             ? "Type the bill number (External document)."
             : "";
 
-  const boxPick = useLineBoxes({ catalogue: catalogue ?? [], onMade: (c) => setCatalogue((cs) => [...(cs ?? []), c]), lines, onChange: setLines, priceId: (id) => `pd-price-${id}` });
-  const add = (id: string) => {
-    const c = byId.get(id);
-    if (!c) return;
-    const at = lines.findIndex((l) => l.variant_id === id);
-    if (at >= 0) setLines(lines.map((l, i) => (i === at ? { ...l, qty: l.qty + 1 } : l)));
-    else {
-      setLines([...lines, { variant_id: id, qty: 1, unit_price: NaN, gst_rate: gstOf(id) }]);
-      fillStartingPrice(id, c.pack ?? 1, setLines, `pd-price-${id}`);
-    }
+  const { boxPick, startOn } = useLineBoxes({ catalogue: catalogue ?? [], onMade: (c) => setCatalogue((cs) => [...(cs ?? []), c]), lines, onChange: setLines, priceId: (id) => `pd-price-${id}` });
+  // it starts in the box it last came in, or loose
+  const add = async (picked: string) => {
+    const found = byId.get(picked);
+    if (!found) return;
+    const c = await startOn(found);
+    const id = c.variant_id;
+    setLines((ls) => (ls.some((l) => l.variant_id === id) ? ls.map((l) => (l.variant_id === id ? { ...l, qty: l.qty + 1 } : l)) : [...ls, { variant_id: id, qty: 1, unit_price: NaN, gst_rate: gstOf(c.unit ?? id) }]));
+    fillStartingPrice(id, c.pack ?? 1, setLines, `pd-price-${id}`);
     setSel(id);
     focusSoon(`pd-price-${id}`);
   };
@@ -672,7 +671,7 @@ function PurchaseDoc({ title, kind, fix, startWithSheet, suppliers, onSupplier, 
 
       {tab === "items" && (
         <div className="arx-body">
-          <ProductTree rows={rows} onPick={add} onRefresh={() => void loadCatalogue()} autoFocus={opening} />
+          <ProductTree rows={rows} onPick={(id) => void add(id)} onRefresh={() => void loadCatalogue()} autoFocus={opening} />
           <div className="arx-pane">
             <MiniBar
               tools={[
