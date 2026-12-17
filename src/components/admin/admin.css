@@ -4354,3 +4354,35 @@ html[data-mode="light"] .lb--admin {
   padding: 10px 4px 2px;
   text-decoration: none;
 }
+
+/* Home: bigger type, read across the counter (client: "fonts too tiny").
+   Only the home page; every rem below is relative to the page, so these
+   raise the labels, numbers, tasks and notes by about a fifth. */
+.adm-home {
+  font-size: 1.12rem;
+}
+.adm-home .adm-pagehead p {
+  font-size: 1.1rem;
+}
+.adm-home .adm-metric .lab {
+  font-size: 1rem;
+}
+.adm-home .adm-metric .val {
+  font-size: 1.7rem;
+}
+.adm-home .adm-metric-link .go {
+  font-size: 1.1rem;
+}
+.adm-home .adm-task {
+  font-size: 1.12rem;
+}
+.adm-home .adm-task b {
+  font-size: 1.35rem;
+}
+.adm-home .adm-small,
+.adm-home .adm-task-note {
+  font-size: 1rem;
+}
+.adm-home .adm-card h2 {
+  font-size: 1.3rem;
+}

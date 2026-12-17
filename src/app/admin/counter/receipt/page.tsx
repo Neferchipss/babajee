@@ -140,28 +140,31 @@ function RefundPaper({ r, shop, till, width, reprint }: { r: RefundSlip; shop: S
         <dd>{r.contact_name}</dd>
       </dl>
       {r.lines.length > 0 && (
-        <table className="rcp-items">
+        <table className="rcp-items rcp-cols">
           <thead>
             <tr>
               <th>Returned</th>
-              <th>Qty × price</th>
+              <th>Qty</th>
+              <th>Rate</th>
               <th>Amount</th>
             </tr>
           </thead>
-          <tbody>
-            {r.lines.map((l, n) => (
-              <tr key={n}>
-                <td>
-                  {l.name}
+          {r.lines.map((l, n) => (
+            <tbody key={n}>
+              <tr className="rcp-name">
+                <td colSpan={4}>
+                  {n + 1}. {l.name}
                   {l.label ? ` · ${l.label}` : ""}
                 </td>
-                <td>
-                  {l.qty} × {amt(l.price)}
-                </td>
+              </tr>
+              <tr className="rcp-nums">
+                <td />
+                <td>{l.qty}</td>
+                <td>{amt(l.price)}</td>
                 <td>{amt(l.qty * l.price)}</td>
               </tr>
-            ))}
-          </tbody>
+            </tbody>
+          ))}
         </table>
       )}
       <dl className="rcp-sum">
@@ -244,6 +247,12 @@ function Paper({ o, shop, till, width, reprint }: { o: ReceiptOrder; shop: Store
     o.gst_inclusive,
   );
   const pieces = lines.reduce((n, l) => n + l.qty, 0);
+  // the GST break-up prints whenever GST was charged (with or without the shop's GSTIN on the slip)
+  const taxed = split.some((g) => g.tax > 0);
+  const gstTotal = split.reduce(
+    (t, g) => ({ taxable: t.taxable + g.taxable, cgst: t.cgst + g.cgst, sgst: t.sgst + g.sgst, tax: t.tax + g.tax }),
+    { taxable: 0, cgst: 0, sgst: 0, tax: 0 },
+  );
   return (
     <article className="rcp-paper" style={{ width }}>
       {reprint && <p className="rcp-title">REPRINT</p>}
@@ -283,35 +292,55 @@ function Paper({ o, shop, till, width, reprint }: { o: ReceiptOrder; shop: Store
           </>
         )}
       </dl>
-      <table className="rcp-items">
+      {/* each item: its name on a line of its own, then Qty, Rate and Amount in
+          their own columns, so long names never push the numbers together */}
+      <table className="rcp-items rcp-cols">
         <thead>
           <tr>
-            <th>Item</th>
-            <th>Qty × price</th>
+            <th>#</th>
+            <th>Qty</th>
+            <th>Rate</th>
             <th>Amount</th>
           </tr>
         </thead>
-        <tbody>
-          {lines.map((l, n) => (
-            <tr key={n}>
-              <td>
-                {l.name}
+        {lines.map((l, n) => (
+          <tbody key={n}>
+            <tr className="rcp-name">
+              <td colSpan={4}>
+                {n + 1}. {l.name}
                 {l.label ? ` · ${l.label}` : ""}
+                {(l.hsn || split.some((g) => g.tax > 0)) && (
+                  <small>
+                    {[l.hsn && `HSN ${l.hsn}`, `GST ${l.rate}%`].filter(Boolean).join(" · ")}
+                  </small>
+                )}
               </td>
-              <td>
-                {l.qty} × {amt(l.price)}
-              </td>
+            </tr>
+            <tr className="rcp-nums">
+              <td />
+              <td>{l.qty}</td>
+              <td>{amt(l.price)}</td>
               <td>{amt(l.gross)}</td>
             </tr>
-          ))}
-        </tbody>
+          </tbody>
+        ))}
       </table>
       <dl className="rcp-sum">
         <dt>
           {pieces} item{pieces === 1 ? "" : "s"}
         </dt>
         <dd>{amt(o.subtotal)}</dd>
-        {!o.gst_inclusive && (
+        {taxed && (
+          <>
+            <dt>Taxable value</dt>
+            <dd>{amt(gstTotal.taxable)}</dd>
+            <dt>CGST</dt>
+            <dd>{amt(gstTotal.cgst)}</dd>
+            <dt>SGST</dt>
+            <dd>{amt(gstTotal.sgst)}</dd>
+          </>
+        )}
+        {!o.gst_inclusive && !taxed && o.tax > 0 && (
           <>
             <dt>GST</dt>
             <dd>{amt(o.tax)}</dd>
@@ -326,29 +355,52 @@ function Paper({ o, shop, till, width, reprint }: { o: ReceiptOrder; shop: Store
         <dt className="rcp-total">TOTAL ₹</dt>
         <dd className="rcp-total">{amt(o.total)}</dd>
       </dl>
-      {gstin && split.some((g) => g.tax > 0) && (
-        <table className="rcp-gst">
-          <thead>
-            <tr>
-              <th>GST</th>
-              <th>Taxable</th>
-              <th>CGST</th>
-              <th>SGST</th>
-            </tr>
-          </thead>
-          <tbody>
-            {split.map((g) => (
-              <tr key={g.rate}>
-                <td>{g.rate}%</td>
-                <td>{amt(g.taxable)}</td>
-                <td>{amt(g.cgst)}</td>
-                <td>{amt(g.sgst)}</td>
+      {/* the GST break-up, slab by slab: what's taxable, CGST and SGST (half
+          the slab each, as a sale in the shop's own state), and the GST */}
+      {taxed && (
+        <>
+          <p className="rcp-sub">GST BREAK-UP</p>
+          <table className="rcp-gst">
+            <thead>
+              <tr>
+                <th>GST</th>
+                <th>Taxable</th>
+                <th>CGST</th>
+                <th>SGST</th>
+                <th>Total</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {split
+                .filter((g) => g.taxable > 0)
+                .map((g) => (
+                  <tr key={g.rate}>
+                    <td>{g.rate}%</td>
+                    <td>{amt(g.taxable)}</td>
+                    <td>{amt(g.cgst)}</td>
+                    <td>{amt(g.sgst)}</td>
+                    <td>{amt(g.tax)}</td>
+                  </tr>
+                ))}
+            </tbody>
+            {split.filter((g) => g.taxable > 0).length > 1 && (
+              <tfoot>
+                <tr>
+                  <td>Total</td>
+                  <td>{amt(gstTotal.taxable)}</td>
+                  <td>{amt(gstTotal.cgst)}</td>
+                  <td>{amt(gstTotal.sgst)}</td>
+                  <td>{amt(gstTotal.tax)}</td>
+                </tr>
+              </tfoot>
+            )}
+          </table>
+          <p className="rcp-small">
+            CGST and SGST are half the GST each. {o.gst_inclusive ? "Prices include GST." : "GST is added to the prices."}
+          </p>
+        </>
       )}
-      {o.gst_inclusive && <p className="rcp-small">Prices include GST.</p>}
+      {!taxed && o.gst_inclusive && <p className="rcp-small">Prices include GST.</p>}
       <dl className="rcp-pay">
         {o.payments.map((p, n) => (
           <div key={n}>

@@ -24,7 +24,7 @@ import { BundleBlock } from "@/components/admin/editor/Bundle";
 import { SHOWN_BRACKETS, type Rules } from "@/components/admin/editor/Pricing";
 import { StockHistory, TYPE_HINTS } from "@/components/admin/editor/Details";
 import { useBoxes, usePhotoManager } from "@/components/admin/editor/useProductParts";
-import { addOpeningStock, blockedText, keepQuery, publishCheck, SOLD_OUT_UNTIL, stockHref, warnText, type Api } from "@/components/admin/editor/ProductBasics";
+import { addFirstBox, addOpeningStock, blockedText, keepQuery, publishCheck, SOLD_OUT_UNTIL, stockHref, warnText, type Api } from "@/components/admin/editor/ProductBasics";
 import CollectionChips from "@/components/admin/product/CollectionChips";
 import { photosFor } from "@/lib/product-photos";
 import type { AdminCategory, AdminProduct, AdminVariant, Spec, SubGroup, Subcategory } from "@/lib/admin-data";
@@ -70,6 +70,7 @@ type Draft = {
   hsn: string;
   cess_rate: string;
   low_stock_at: string;
+  price_change: boolean;
   specs: Spec[];
   seo_title: string;
   seo_description: string;
@@ -128,6 +129,7 @@ function draftOf(p: AdminProduct, costs: Map<string, Purchase>, shop: Shop): Dra
     hsn: p.hsn,
     cess_rate: p.cess_rate ? String(p.cess_rate) : "",
     low_stock_at: str(p.low_stock_at),
+    price_change: p.price_change,
     specs: p.specs,
     seo_title: p.seo_title,
     seo_description: p.seo_description,
@@ -149,7 +151,6 @@ const NOT_KEPT = {
   unit: "Babajee sells by the piece or by the box (see Boxes & bundles), so a product has no unit of measurement.",
   defQty: "There's no till here: online orders start at one, so there's no default quantity to switch.",
   age: "Babajee checks age for the whole shop at checkout (date of birth), not product by product.",
-  change: "Prices change only here, never at checkout, so there's nothing to allow.",
   inclusive: "Whether prices include GST is set once for the whole shop, in Settings › Tax.",
   supplier: "Babajee keeps the supplier on each purchase bill (Inventory › Stock in), not on the product.",
   preferred: "Babajee doesn't suggest order quantities; it warns at the reorder point.",
@@ -183,6 +184,7 @@ export function blankProduct(categoryId: string, code: string): AdminProduct {
     subcategory: "",
     specs: [],
     low_stock_at: null,
+    price_change: false,
     sort_order: 0,
     category_id: categoryId,
     variants: [
@@ -328,6 +330,10 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
   const [pending, setPending] = useState<{ file: File; url: string }[]>([]);
   // a new product's opening stock: how many there are now ("" none yet)
   const [opening, setOpening] = useState("");
+  // a new product that comes in boxes of this many pieces ("" loose only),
+  // and whether its opening stock is typed in boxes or pieces
+  const [boxOf, setBoxOf] = useState("");
+  const [openBy, setOpenBy] = useState<"pieces" | "boxes">("pieces");
   // the stock dialog (Add stock / Stock adjustment), over the editor
   const [stockOpen, setStockOpen] = useState(false);
   // typing in the stock form: Escape, Done and the backdrop ask first
@@ -342,7 +348,7 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
   // a new group, named from the Group list
   const [newGrp, setNewGrp] = useState<string | null>(null);
   // unsaved: typed fields, photos held for a new product, its opening stock
-  const dirty = !busy && (JSON.stringify(d) !== JSON.stringify(base) || pending.length > 0 || opening !== "" || (naming !== null && !!(naming.a || naming.b)));
+  const dirty = !busy && (JSON.stringify(d) !== JSON.stringify(base) || pending.length > 0 || opening !== "" || boxOf !== "" || (naming !== null && !!(naming.a || naming.b)));
   useEffect(() => {
     onDirty?.(dirty);
   }, [dirty, onDirty]);
@@ -358,6 +364,7 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
   const [optKey, setOptKey] = useState(live[0]?.key ?? "");
   const cur = live.find((o) => o.key === optKey) ?? live[0];
   const rate = d.gst_rate ?? shop.rate;
+  const perBox = !many && Number(boxOf) >= 2 ? Number(boxOf) : 0;
   const rules: Rules = { rate, inclusive: shop.inclusive, credit: shop.credit, cess: shop.cessOn ? Number(d.cess_rate) || 0 : 0 };
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -421,6 +428,10 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
       toastError(problem);
       return;
     }
+    if (create && !many && boxOf !== "" && !perBox) {
+      toastError("A box holds 2 pieces or more. Clear the box field if it isn't sold in boxes.");
+      return;
+    }
     const rule = ruleOf(d);
     const going = d.active && (!base.active || !!create);
     if (going && !rule.ok) {
@@ -460,6 +471,7 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
       if (!same("gst_rate")) patch.gst_rate = draft.gst_rate;
       if (!same("hsn")) patch.hsn = draft.hsn;
       if (!same("cess_rate")) patch.cess_rate = Number(draft.cess_rate) || 0;
+      if (!same("price_change")) patch.price_change = draft.price_change;
       if (!same("low_stock_at")) patch.low_stock_at = draft.low_stock_at === "" ? null : Math.min(10000, Number(draft.low_stock_at));
       if (!same("specs")) patch.specs = draft.specs.map((s) => ({ label: s.label.trim(), value: s.value.trim() })).filter((s) => s.label && s.value);
       if (!same("seo_title")) patch.seo_title = draft.seo_title.trim();
@@ -520,8 +532,19 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
       for (let i = 0; i < pending.length; i++) await api.uploadProductImage(target.id, pending[i].file, i, null);
       const warn = going && rule.recommended.length ? ` ${warnText(rule.recommended, "on Price & tax")}` : "";
       if (create) {
+        // its box, from the start (as + Sell in boxes on its page)
+        const one = draft.options.filter((o) => !o.remove);
+        let boxNote = "";
+        if (perBox && one.length === 1) {
+          try {
+            await addFirstBox(api, target.id, one[0].id, Number(one[0].price) || 0, perBox);
+            boxNote = ` Sold loose and in boxes of ${perBox}.`;
+          } catch (e) {
+            boxNote = ` The box of ${perBox} couldn't be added (${errText(e)}); add it on Boxes & bundles.`;
+          }
+        }
         // the opening stock, counted in now it exists (as Add stock without a bill)
-        const qty = Number(opening) || 0;
+        const qty = (Number(opening) || 0) * (perBox && openBy === "boxes" ? perBox : 1);
         let stockNote = "";
         if (!draft.service) {
           if (qty > 0 && draft.options.filter((o) => !o.remove).length < 2) {
@@ -534,7 +557,7 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
           } else stockNote = ` ${SOLD_OUT_UNTIL}`;
         }
         const noStock = stockNote.includes(SOLD_OUT_UNTIL);
-        toast(`${draft.name.trim()} ${draft.active ? "is on the shop" : "saved as a draft, not on the shop yet"}.${stockNote}${warn}`, {
+        toast(`${draft.name.trim()} ${draft.active ? "is on the shop" : "saved as a draft, not on the shop yet"}.${boxNote}${stockNote}${warn}`, {
           ...(warn || noStock ? { tone: "info" as const } : {}),
           ...(noStock ? { link: { label: "Add stock", href: stockHref(target.id) } } : {}),
         });
@@ -698,8 +721,31 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
               ))}
             </select>
           </Fld>
+          {create && !many && (
+            <Fld
+              label="Comes in boxes of"
+              w="short"
+              invalid={boxOf !== "" && !perBox}
+              after={<span className="arpx-unit">pcs</span>}
+              hint={perBox ? `Sold loose and as a box of ${perBox}${Number(cur?.price) > 0 ? ` at ₹${r2(Number(cur?.price) * perBox)}` : ""}` : boxOf !== "" ? "A box holds 2 pieces or more" : "Optional. Empty: sold loose only"}
+            >
+              <input className="adm-input is-num" inputMode="numeric" placeholder="e.g. 50" value={boxOf} onChange={(e) => setBoxOf(e.target.value.replace(/\D/g, "").slice(0, 4))} />
+            </Fld>
+          )}
           {create && !many && !d.service && (
-            <Fld label="Opening stock" w="qty" hint={opening ? undefined : "How many you have now. Empty: sold out until you add stock"}>
+            <Fld
+              label="Opening stock"
+              w="qty"
+              hint={!opening ? "How many you have now. Empty: sold out until you add stock" : perBox && openBy === "boxes" ? `${Number(opening) * perBox} pieces` : undefined}
+              after={
+                perBox ? (
+                  <select className="adm-input arpx-openby" aria-label="Counted in" value={openBy} onChange={(e) => setOpenBy(e.target.value as "pieces" | "boxes")}>
+                    <option value="pieces">pcs</option>
+                    <option value="boxes">boxes</option>
+                  </select>
+                ) : undefined
+              }
+            >
               <input className="adm-input is-num" inputMode="numeric" placeholder="0" value={opening} onChange={(e) => setOpening(e.target.value.replace(/\D/g, "").slice(0, 6))} />
             </Fld>
           )}
@@ -801,8 +847,14 @@ function Body({ product, categories, api, onClose, nav, catalogue, tab, setTab, 
           )}
           <div className="arpx-toggles">
             <ArSwitch on={shop.inclusive} disabled label="Price includes tax" title={NOT_KEPT.inclusive} />
-            <ArSwitch on={false} disabled label="Price change allowed" title={NOT_KEPT.change} />
+            <ArSwitch
+              on={d.price_change}
+              label="Price change allowed"
+              title="On: staff at the till can type a different price for this product. Settings › Counter › Allow typing any price turns it on for every product."
+              onChange={(v) => set({ price_change: v })}
+            />
           </div>
+          <small className="arpx-note">Price change allowed: staff at the till can type a different price for this product, higher or lower.</small>
         </div>
       )}
 

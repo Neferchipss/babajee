@@ -56,7 +56,11 @@ type Line = {
   track: boolean;
   stock: number;
   cost: number | null;
+  // the product's own "Price change allowed" (0101): any price may be typed
+  own?: boolean;
 };
+// the till's price rules for one line: its product may allow any price (0101)
+const rulesFor = <R extends { priceChange: boolean }>(l: Line, r: R): R => (l.own ? { ...r, priceChange: true } : r);
 type Who = { id: string | null; name: string; phone: string; gstin: string };
 type Panel = null | "pay" | "customer" | "discount" | "price" | "qty" | "drawer" | "history" | "parked" | "settings" | "menu" | "refund" | "credit" | "split";
 type Mode = "all" | "barcode" | "code" | "name";
@@ -266,6 +270,7 @@ export default function Till() {
         track: v.track_stock,
         stock: v.stock_qty,
         cost: costs.get(v.id) ?? null,
+        own: p.price_change,
       };
       setLines([...lines, line]);
       setSel(lines.length);
@@ -453,7 +458,7 @@ export default function Till() {
       setPanel("price");
       return toast(`${l.name}${l.label ? ` · ${l.label}` : ""} has no price yet: type its price, then pay`, { tone: "info" });
     }
-    const bad = charged.map((l) => (rules ? priceProblem(l.list, l.price, rules) : null)).find(Boolean);
+    const bad = charged.map((l) => (rules ? priceProblem(l.list, l.price, rulesFor(l, rules)) : null)).find(Boolean);
     if (bad) return toast(bad);
     setBusy(true);
     // an exchange: the held refund is given first, then the new sale takes
@@ -1086,14 +1091,14 @@ export default function Till() {
           onLine={(pct) => {
             if (sel == null || !line) return;
             const price = discounted(line.list, pct);
-            const bad = priceProblem(line.list, price, rules);
+            const bad = priceProblem(line.list, price, rulesFor(line, rules));
             if (bad) return toast(bad);
             setLine(sel, { price });
             setPanelDirty(false);
             setPanel(null);
           }}
           onOrder={(pct) => {
-            const bad = lines.map((l) => priceProblem(l.list, discounted(l.price, pct), rules)).find(Boolean);
+            const bad = lines.map((l) => priceProblem(l.list, discounted(l.price, pct), rulesFor(l, rules))).find(Boolean);
             if (bad) return toast(bad);
             setOrderPct(pct);
             setPanelDirty(false);
@@ -1110,7 +1115,7 @@ export default function Till() {
           onClose={closePanel}
           onDirty={onDirty}
           onDone={(v) => {
-            const bad = priceProblem(line.list, round2(v), rules);
+            const bad = priceProblem(line.list, round2(v), rulesFor(line, rules));
             if (bad) return toast(bad);
             setLine(sel!, { price: round2(v) });
             setPanelDirty(false);

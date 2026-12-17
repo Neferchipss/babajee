@@ -255,13 +255,13 @@ export type ReceiptOrder = {
   counter_tendered: number | null;
   counter_change: number;
   channel: string;
-  items: { name: string; label: string; qty: number; price: number; rate: number }[];
+  items: { name: string; label: string; qty: number; price: number; rate: number; hsn: string }[];
   payments: { method: string; amount: number; reference: string }[];
 };
 export async function receiptOrder(id: string): Promise<ReceiptOrder> {
   const { data, error } = await (await db())
     .from("orders")
-    .select("id, order_number, created_at, contact_name, contact_phone, buyer_gstin, invoice_number, gst_inclusive, gst_rate, subtotal, tax, cess, total, counter_tendered, counter_change, channel, order_items(product_name, variant_label, quantity, unit_price, gst_rate), payments(method, amount, reference, status)")
+    .select("id, order_number, created_at, contact_name, contact_phone, buyer_gstin, invoice_number, gst_inclusive, gst_rate, subtotal, tax, cess, total, counter_tendered, counter_change, channel, order_items(product_name, variant_label, quantity, unit_price, gst_rate, hsn), payments(method, amount, reference, status)")
     .eq("id", id)
     .single();
   if (error) throw error;
@@ -289,6 +289,7 @@ export async function receiptOrder(id: string): Promise<ReceiptOrder> {
       qty: toNumber(i.quantity),
       price: toNumber(i.unit_price),
       rate: i.gst_rate == null ? rate : toNumber(i.gst_rate),
+      hsn: String(i.hsn ?? ""),
     })),
     payments: ((o.payments ?? []) as Record<string, unknown>[])
       .filter((p) => p.status === "captured")

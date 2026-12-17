@@ -410,7 +410,7 @@ export const GUIDE: Chapter[] = [
           },
           { t: "**Details**: Name, Code (the SKU), Barcode, Group, **Active** (on the shop; off is a draft), **Service (not using stock)** and Description. A product with options keeps its codes on the Options tab." },
           {
-            t: "**Price & tax**: Cost (the buying price before GST), GST paid on the cost, Markup and Sale price, which follow each other as you type. **Add tax to product** (or **Change tax**) sets the tax the GST way: the **HSN code** first, then its **GST slab**, plus Cess if the shop uses it. Without one, the shop's default slab applies.",
+            t: "**Price & tax**: Cost (the buying price before GST), GST paid on the cost, Markup and Sale price, which follow each other as you type. **GST rate** and **HSN code** sit right on the tab (plus Cess if the shop uses it); without a rate, the shop's default slab applies. **Price change allowed** lets staff at the till type a different price for this product, higher or lower (Settings › Counter › Allow typing any price does it for every product).",
             fig: { caption: "Add tax to product: HSN code first", panel: { title: "Product tax", fields: [{ label: "HSN code#1", value: "96140000" }, { label: "GST slab#2", kind: "select", value: "18%" }, { label: "Cess (%)", value: "" }], saveN: 3 } },
           },
           { t: "**Stock control**: **Reorder point** (warn when stock reaches it; empty uses the shop's level). **Image & color**: the product's picture. **Comments**: Aronium's kitchen-ticket comments, not used here." },
@@ -418,7 +418,7 @@ export const GUIDE: Chapter[] = [
           { t: "**Sub-categories & tags**, **Shop page** (Brand, Product type, Specifications, Videos, search keywords) and **Stock history** (every change to its stock)." },
           { t: "**‹ ›** at the top step to the previous or next product (Alt + ← / →). They are blocked while there are unsaved changes: Save or Cancel first." },
         ],
-        tips: ["Greyed fields (Unit of measurement, Age restriction, Price change allowed, Supplier…) are Aronium's; hover one to see why Babajee doesn't use it."],
+        tips: ["A new product can say **Comes in boxes of** and take its **Opening stock** in pieces or boxes, so it sells loose and by the box from the start.", "Greyed fields (Supplier, Preferred quantity…) are Aronium's; hover one to see why Babajee doesn't use it."],
       },
       {
         id: "product-groups",

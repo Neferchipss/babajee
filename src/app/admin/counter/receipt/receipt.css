@@ -137,6 +137,75 @@
   white-space: nowrap;
   padding-right: 6px;
 }
+/* items: the name on its own line, then Qty, Rate and Amount in fixed
+   columns, right-aligned, with room between them */
+.rcp-cols {
+  table-layout: fixed;
+}
+.rcp-cols th:nth-child(1) {
+  width: 12%;
+}
+.rcp-cols th:nth-child(2) {
+  width: 16%;
+}
+.rcp-cols th:nth-child(3),
+.rcp-cols th:nth-child(4) {
+  width: 36%;
+}
+.rcp-cols th,
+.rcp-cols td {
+  padding-left: 4px;
+}
+.rcp-cols th:first-child,
+.rcp-cols td:first-child {
+  padding-left: 0;
+}
+.rcp-items.rcp-cols td:nth-child(2) {
+  white-space: nowrap;
+  padding-right: 0;
+}
+.rcp-cols .rcp-name td {
+  padding: 4px 0 0;
+  text-align: left;
+  font-weight: 700;
+  white-space: normal;
+}
+.rcp-cols .rcp-name small {
+  display: block;
+  font-weight: 400;
+  font-size: 0.9em;
+}
+.rcp-cols .rcp-nums td {
+  padding: 0 0 3px 4px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.rcp-cols tbody + tbody .rcp-name td {
+  border-top: 1px dotted #888;
+}
+.rcp-sub {
+  margin: 8px 0 0;
+  padding-top: 4px;
+  border-top: 1px dashed #000;
+  text-align: center;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+.rcp-gst {
+  font-variant-numeric: tabular-nums;
+}
+.rcp-gst th,
+.rcp-gst td {
+  padding-left: 6px;
+  white-space: nowrap;
+}
+.rcp-gst :is(th, td):first-child {
+  padding-left: 0;
+}
+.rcp-gst tfoot td {
+  border-top: 1px dashed #000;
+  font-weight: 700;
+}
 .rcp-sum,
 .rcp-pay {
   display: grid;
@@ -196,4 +265,20 @@
     padding: 0;
     box-shadow: none;
   }
+}
+
+/* a 58 mm roll has room for three numbers across: the GST total is on the
+   summary above, and the figures are a touch smaller */
+.rcp.is-58mm .rcp-gst th:nth-child(5),
+.rcp.is-58mm .rcp-gst td:nth-child(5) {
+  display: none;
+}
+.rcp.is-58mm .rcp-gst {
+  font-size: 0.92em;
+}
+.rcp.is-58mm .rcp-gst :is(th, td) {
+  padding-left: 4px;
+}
+.rcp.is-58mm .rcp-gst :is(th, td):first-child {
+  padding-left: 0;
 }

@@ -76,6 +76,9 @@ export type AdminProduct = {
   specs: Spec[];
   // its own low-stock mark, or null for the shop's (0043)
   low_stock_at: number | null;
+  // staff at the till may type a different price for it (0101), even when
+  // Settings › Counter doesn't allow it for the whole shop
+  price_change: boolean;
   sort_order: number;
   category_id: string;
   category_slug?: string;
@@ -191,8 +194,20 @@ export async function moveCategory(rows: AdminCategory[], id: string, direction:
   await Promise.all([updateCategory(a.id, { sort_order: b.sort_order }), updateCategory(b.id, { sort_order: a.sort_order })]);
 }
 
-const PRODUCT_SELECT =
+const PRODUCT_COLUMNS =
   "id, slug, name, description, brand, product_type, tags, seo_title, seo_description, gst_rate, cess_rate, video_urls, hsn, is_visible, status, subcategory, specs, low_stock_at, sort_order, category_id, categories(slug, name), product_variants(id, label, price, stock_qty, track_stock, is_visible, sort_order, sku, barcode, compare_at, pack_of, unit_variant_id, weight_g, length_cm, width_cm, height_cm), product_images(id, storage_path, variant_id, sort_order, alt_text), product_subcategories(subcategory_id)";
+// with products.price_change (0101); until it's applied, read without it
+const PRODUCT_SELECT = `${PRODUCT_COLUMNS}, price_change`;
+let priceChangeCol = true;
+const NO_COLUMN = (e: { code?: string; message?: string } | null) => !!e && (e.code === "42703" || /price_change/.test(e.message ?? ""));
+async function selectProducts<T>(q: (cols: string) => PromiseLike<{ data: T; error: { code?: string; message?: string } | null }>) {
+  if (priceChangeCol) {
+    const r = await q(PRODUCT_SELECT);
+    if (!NO_COLUMN(r.error)) return r;
+    priceChangeCol = false;
+  }
+  return q(PRODUCT_COLUMNS);
+}
 
 type ProductRow = {
   id: string;
@@ -213,6 +228,7 @@ type ProductRow = {
   subcategory?: string | null;
   specs?: Spec[] | null;
   low_stock_at?: number | null;
+  price_change?: boolean | null;
   sort_order: number;
   category_id: string;
   categories: { slug: string; name: string } | { slug: string; name: string }[] | null;
@@ -245,6 +261,7 @@ function toProduct(row: ProductRow): AdminProduct {
     subcategory: row.subcategory ?? "",
     specs: Array.isArray(row.specs) ? row.specs : [],
     low_stock_at: row.low_stock_at ?? null,
+    price_change: !!row.price_change,
     sort_order: row.sort_order,
     category_id: row.category_id,
     category_slug: cat?.slug,
@@ -261,15 +278,16 @@ function toProduct(row: ProductRow): AdminProduct {
 }
 
 export async function listProducts(categoryId?: string): Promise<AdminProduct[]> {
-  let query = db().from("products").select(PRODUCT_SELECT).order("sort_order");
-  if (categoryId) query = query.eq("category_id", categoryId);
-  const { data, error } = await query;
+  const { data, error } = await selectProducts((cols) => {
+    const query = db().from("products").select(cols).order("sort_order");
+    return categoryId ? query.eq("category_id", categoryId) : query;
+  });
   if (error) throw error;
   return ((data ?? []) as unknown as ProductRow[]).map(toProduct);
 }
 
 export async function getProduct(id: string): Promise<AdminProduct | null> {
-  const { data, error } = await db().from("products").select(PRODUCT_SELECT).eq("id", id).maybeSingle();
+  const { data, error } = await selectProducts((cols) => db().from("products").select(cols).eq("id", id).maybeSingle());
   if (error) throw error;
   return data ? toProduct(data as unknown as ProductRow) : null;
 }
@@ -290,7 +308,7 @@ export async function createProduct(input: { category_id: string; slug: string; 
 
 export async function updateProduct(
   id: string,
-  patch: Partial<Pick<AdminProduct, "name" | "description" | "brand" | "product_type" | "tags" | "seo_title" | "seo_description" | "gst_rate" | "cess_rate" | "video_urls" | "hsn" | "is_visible" | "status" | "subcategory" | "specs" | "low_stock_at" | "category_id" | "sort_order">>,
+  patch: Partial<Pick<AdminProduct, "name" | "description" | "brand" | "product_type" | "tags" | "seo_title" | "seo_description" | "gst_rate" | "cess_rate" | "video_urls" | "hsn" | "is_visible" | "status" | "subcategory" | "specs" | "low_stock_at" | "price_change" | "category_id" | "sort_order">>,
 ) {
   const { error } = await db().from("products").update(patch).eq("id", id);
   if (error) throw error;

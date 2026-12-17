@@ -2895,3 +2895,15 @@ select.ape-line-input {
 .apc-status { background: #d9dbdf; }
 .apc-live { color: #0b6b48; border-color: #0b6b48; }
 .apc-live:hover { background: #0b6b48; color: #fff; }
+
+/* Price change allowed: a tick on the right of the price panel */
+.ape-line--tick {
+  cursor: pointer;
+}
+.ape-line--tick input {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
+  accent-color: var(--ap-accent, currentColor);
+  cursor: pointer;
+}

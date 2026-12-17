@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { toast } from "@/components/admin/Toaster";
-import { addOpeningStock, blockedText, keepQuery, publishCheck, SOLD_OUT_UNTIL, stockHref, warnText } from "@/components/admin/editor/ProductBasics";
+import { addFirstBox, addOpeningStock, blockedText, keepQuery, publishCheck, SOLD_OUT_UNTIL, stockHref, warnText } from "@/components/admin/editor/ProductBasics";
 import { useLeaveGuard } from "@/components/admin/kit";
 import AroniumProducts from "@/components/admin/shells/AroniumProducts";
 import { adminApi, isAdminDemo } from "@/lib/admin-api";
@@ -32,8 +32,12 @@ function NewProduct() {
   const [price, setPrice] = useState("");
   // how many there are now; empty: none yet (sold out until stock is added)
   const [opening, setOpening] = useState("");
+  // comes in boxes of this many pieces ("" loose only); opening stock counted in boxes or pieces
+  const [box, setBox] = useState("");
+  const [openBy, setOpenBy] = useState<"pieces" | "boxes">("pieces");
   // sizes or colours from the start: both names at once (no "Default" left on the shop)
   const [sizes, setSizes] = useState<{ a: string; b: string } | null>(null);
+  const perBox = sizes ? 0 : Number(box) >= 2 ? Number(box) : 0;
   const [files, setFiles] = useState<{ file: File; url: string }[]>([]);
   const [err, setErr] = useState("");
   const [saving, setSaving] = useState<"" | "live" | "draft">("");
@@ -69,7 +73,7 @@ function NewProduct() {
   }, []);
 
   // typing in it asks before leaving the page
-  useLeaveGuard(!saving && !!(name.trim() || price || opening || files.length || sizes?.a || sizes?.b));
+  useLeaveGuard(!saving && !!(name.trim() || price || opening || box || files.length || sizes?.a || sizes?.b));
   const p = Math.round((Number(price) || 0) * 100) / 100;
   const rule = publishCheck({ name, prices: [p], photos: files.length, hsn: "" });
 
@@ -78,6 +82,7 @@ function NewProduct() {
     if (!categoryId) return setErr("Choose its category first.");
     if (live && !rule.ok) return setErr(blockedText(rule.missing) + " Or save it as a draft.");
     if (sizes && (!sizes.a.trim() || !sizes.b.trim())) return setErr("Name both sizes or colours, or remove them.");
+    if (!sizes && box !== "" && !perBox) return setErr("A box holds 2 pieces or more. Clear the box field if it isn't sold in boxes.");
     setSaving(live ? "live" : "draft");
     setErr("");
     try {
@@ -95,11 +100,21 @@ function NewProduct() {
       const v = made?.variants[0];
       if (v && (p > 0 || sizes)) await api.upsertVariant(id, { id: v.id, price: p, ...(sizes ? { label: sizes.a.trim() } : {}) });
       if (sizes) await api.upsertVariant(id, { label: sizes.b.trim(), price: p, is_visible: true, sort_order: 1 });
+      // its box, from the start
+      let boxNote = "";
+      if (perBox) {
+        try {
+          await addFirstBox(api, id, v?.id, p, perBox);
+          boxNote = ` Sold loose and in boxes of ${perBox}.`;
+        } catch (x) {
+          boxNote = ` The box of ${perBox} couldn't be added (${errText(x)}); add it on its page.`;
+        }
+      }
       for (let i = 0; i < files.length; i++) await api.uploadProductImage(id, files[i].file, i, null);
       made = await api.getProduct(id);
       if (made && live && made.status !== "published") await api.setProductStatus(made, "published");
       // the opening stock (as Add stock without a bill); none: it shows as sold out
-      const qty = sizes ? 0 : Number(opening) || 0;
+      const qty = sizes ? 0 : (Number(opening) || 0) * (perBox && openBy === "boxes" ? perBox : 1);
       let stockNote = ` ${SOLD_OUT_UNTIL}`;
       if (qty > 0) {
         try {
@@ -113,7 +128,7 @@ function NewProduct() {
       const full = `/admin/products/edit?id=${id}${isAdminDemo() ? "&demo=1" : ""}`;
       const head = live ? `${name.trim()} is on the shop.` : `${name.trim()} saved as a draft, not on the shop yet.`;
       const warn = live ? warnText(rule.recommended, "on its page") : "";
-      toast(`${head}${stockNote}${warn ? ` ${warn}` : ""}`, {
+      toast(`${head}${boxNote}${stockNote}${warn ? ` ${warn}` : ""}`, {
         tone: noStock || (live && rule.noHsn) ? "info" : "ok",
         // one link: stock first (it can't sell without), else the HSN code
         link: noStock ? { label: "Add stock", href: stockHref(id) } : live && rule.noHsn ? { label: "Add the HSN code", href: full } : undefined,
@@ -132,7 +147,7 @@ function NewProduct() {
       </Link>
       <header className="adm-pagehead">
         <h1>Add a product</h1>
-        <p>Name, category, price and a photo. Add it to the shop now, or save it as a draft to finish later. Options, boxes and the rest are on its page afterwards.</p>
+        <p>Name, category, price, boxes, stock and a photo. Add it to the shop now, or save it as a draft to finish later. More options and the rest are on its page afterwards.</p>
       </header>
       <form
         onSubmit={(e) => {
@@ -223,9 +238,31 @@ function NewProduct() {
         )}
         {!sizes && (
         <label className="adm-label">
+          Comes in boxes of
+          <span style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <input className="adm-input" style={{ maxWidth: 120 }} inputMode="numeric" value={box} onChange={(e) => setBox(e.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="e.g. 50" aria-invalid={box !== "" && !perBox} />
+            pieces
+          </span>
+          <small className="adm-muted">
+            {perBox ? `Sold loose and as a box of ${perBox}${p > 0 ? ` at ₹${Math.round(p * perBox * 100) / 100}` : ""}. Change the box price or add more sizes on its page.` : box !== "" ? "A box holds 2 pieces or more." : "Optional. Empty: sold loose only."}
+          </small>
+        </label>
+        )}
+        {!sizes && (
+        <label className="adm-label">
           Opening stock
-          <input className="adm-input" inputMode="numeric" value={opening} onChange={(e) => setOpening(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="How many you have now" />
-          <small className="adm-muted">{opening ? "Counted in when it's added, without a bill." : "Empty: it shows as sold out until you add stock."}</small>
+          <span style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <input className="adm-input" style={{ maxWidth: 160 }} inputMode="numeric" value={opening} onChange={(e) => setOpening(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="How many you have now" />
+            {perBox ? (
+              <select className="adm-input" style={{ maxWidth: 160 }} aria-label="Counted in" value={openBy} onChange={(e) => setOpenBy(e.target.value as "pieces" | "boxes")}>
+                <option value="pieces">pieces</option>
+                <option value="boxes">boxes of {perBox}</option>
+              </select>
+            ) : null}
+          </span>
+          <small className="adm-muted">
+            {opening ? `${perBox && openBy === "boxes" ? `${Number(opening) * perBox} pieces. ` : ""}Counted in when it's added, without a bill.` : "Empty: it shows as sold out until you add stock."}
+          </small>
         </label>
         )}
         <div className="adm-label">
@@ -267,7 +304,7 @@ function NewProduct() {
             {saving === "draft" ? "Saving" : "Save as draft"}
           </button>
         </div>
-        <small className="adm-muted">The HSN code for invoices, options and boxes are added on its page.</small>
+        <small className="adm-muted">The HSN code for invoices, more box sizes and options are added on its page.</small>
       </form>
     </div>
   );

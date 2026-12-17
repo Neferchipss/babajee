@@ -33,7 +33,7 @@ export function Pricing({
   boxes,
 }: {
   product: AdminProduct;
-  onPatch: (patch: { gst_rate?: number | null; cess_rate?: number }) => void;
+  onPatch: (patch: { gst_rate?: number | null; cess_rate?: number; price_change?: boolean }) => void;
   onVariant: (v: AdminVariant, patch: Partial<AdminVariant>) => void;
   onDeleteVariant: (v: AdminVariant) => void;
   // a new size or colour; going from one to two, the first is renamed too
@@ -151,6 +151,13 @@ export function Pricing({
       ) : (
         variants[0] && <PriceRow key={variants[0].id} variant={variants[0]} have={costs.get(variants[0].id)} rules={rules} gst={<>{gst}{cessField}</>} onBuying={(n, g) => saveBuying(variants[0].id, n, g)} onCorrect={(n, r, why) => correctBuying(variants[0].id, n, r, why)} onSave={(patch) => onVariant(variants[0], patch)} boxes={boxes && <BoxesBlock unit={variants[0]} boxes={boxesOf(variants[0])} costs={costs} rules={rules} sizes={boxes.setup.sizes} onAdd={boxes.onAdd} onSave={onVariant} onDelete={onDeleteVariant} />} />
       )}
+      {/* Aronium's "Price change allowed": staff at the till may type another price (0101) */}
+      <label className="ape-line ape-line--tick">
+        <span className="ape-line-label">
+          Price change allowed <small>staff at the till can type a different price for this product, higher or lower</small>
+        </span>
+        <input type="checkbox" checked={product.price_change} onChange={(e) => onPatch({ price_change: e.target.checked })} />
+      </label>
       {err && <p className="ape-err">{err}</p>}
       {naming ? (
         <form

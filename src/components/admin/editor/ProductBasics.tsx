@@ -1,7 +1,7 @@
 "use client";
 
 import { isAdminDemo, type adminApi } from "@/lib/admin-api";
-import { type AdminProduct, type ProductStatus } from "@/lib/admin-data";
+import { boxLabel, type AdminProduct, type ProductStatus } from "@/lib/admin-data";
 import { photosFor } from "@/lib/product-photos";
 import { addStockHref } from "@/components/admin/stock/NewProductStockNote";
 
@@ -90,6 +90,16 @@ export async function addOpeningStock(variantId: string | undefined, qty: number
   if (isAdminDemo()) throw new Error("the demo doesn't keep stock");
   const m = await import("@/lib/stock-in/db");
   await m.postReceipt({ kind: "quick", notes: "Opening stock, with the new product", lines: [{ variant_id: variantId, qty: Math.round(qty), unit_price: null, gst_rate: null }] });
+}
+// A new product that comes in boxes of `pieces`: the box size, and the box
+// itself as an option of its one loose option, sold to customers at the
+// pieces' price x the pieces (as "+ Sell in boxes" does on its page). One
+// tap on its page stops selling the box.
+export async function addFirstBox(api: Api, productId: string, unitId: string | undefined, unitPrice: number, pieces: number) {
+  if (!unitId || !(pieces >= 2)) return;
+  const n = Math.round(pieces);
+  await api.saveBoxSize(productId, { pieces: n, price: null, sort_order: 0 });
+  await api.upsertVariant(productId, { label: boxLabel(n), price: Math.round(unitPrice * n * 100) / 100, is_visible: unitPrice > 0, sort_order: 1, unit_variant_id: unitId, pack_of: n });
 }
 // What a new product's message says about its stock: none counted in yet
 // shows as sold out.
