@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Babajee admin: three rounds of fixes, scored</title>
+<style>
+:root { color-scheme: light dark;
+  --font-anthropic-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-anthropic-serif: Georgia, "Times New Roman", serif;
+  --color-fg: #1f1e1b; --color-fg-muted: #5f5d57; --color-bg: #f7f6f2; --color-panel: #ffffff; --color-border-line: #e2e0d8;
+  --color-ok: #1d7a46; --color-bad: #b3261e;
+  --cds-text-secondary: #5f5d57; --cds-surface-popover: #ffffff; --cds-border: #d8d5cc; --cds-shadow-popover: 0 4px 14px rgba(0,0,0,.12);
+  --cds-chart-axis: #b9b6ac; --cds-chart-grid: #ebe9e2;
+  --cds-gap-xs: 4px; --cds-gap-sm: 8px; --cds-gap-md: 16px; --cds-gap-xl: 32px; --cds-pad-lg: 20px; --cds-radius: 10px;
+  --cds-font-size-heading: 1.2rem; --cds-font-size-body: 1rem; --cds-font-size-caption: 0.88rem; --cds-font-weight-medium: 600; }
+@media (prefers-color-scheme: dark) { :root {
+  --color-fg: #ecebe6; --color-fg-muted: #a9a69c; --color-bg: #1c1b19; --color-panel: #262522; --color-border-line: #3a3935;
+  --color-ok: #5cc28a; --color-bad: #f08a80; --cds-text-secondary: #a9a69c; --cds-surface-popover: #2e2d2a; --cds-border: #45433e;
+  --cds-chart-axis: #5a5852; --cds-chart-grid: #33322e; } }
+body { margin: 0; background: var(--color-bg); padding: 40px 24px 64px; }
+.asr { margin: 0 auto; }
+.dash-select { font: inherit; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--color-border-line); background: var(--color-panel); color: var(--color-fg); min-height: 36px; }
+.asr-chart .gl { stroke: var(--cds-chart-grid); }
+.asr-chart .ax { fill: var(--cds-text-secondary); font-size: 12px; }
+.asr-chart .lbl { fill: var(--color-fg); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+.asr { font-family: var(--font-anthropic-sans); color: var(--color-fg); display: grid; gap: var(--cds-gap-xl); max-width: 1180px; }
+.asr h1 { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: 2rem; margin: 0; line-height: 1.15; }
+.asr h2 { font-size: var(--cds-font-size-heading); font-weight: var(--cds-font-weight-medium); margin: 0 0 var(--cds-gap-sm); }
+.asr h3 { font-size: var(--cds-font-size-body); font-weight: var(--cds-font-weight-medium); margin: 0 0 var(--cds-gap-xs); }
+.asr p, .asr li { line-height: 1.55; }
+.asr-lede { font-size: 1.08rem; max-width: 72ch; margin: var(--cds-gap-sm) 0 0; }
+.asr-sub { color: var(--color-fg-muted); margin: var(--cds-gap-xs) 0 0; font-size: var(--cds-font-size-caption); }
+.asr-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: var(--cds-gap-md); }
+.asr-card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); display: grid; gap: var(--cds-gap-xs); align-content: start; }
+.asr-card .k { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); }
+.asr-card .v { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: 2.2rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.asr-card .d { font-size: var(--cds-font-size-caption); font-variant-numeric: tabular-nums; }
+.asr-good { color: var(--color-ok); }
+.asr-bad { color: var(--color-bad); }
+.asr-panel { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); }
+.asr-chart { position: relative; min-height: 300px; }
+.asr-chart svg { display: block; width: 100%; overflow: visible; }
+.asr-chart .tick text { fill: var(--cds-text-secondary); font-size: 12px; }
+.asr-chart .domain, .asr-chart .tick line { stroke: var(--cds-chart-axis); }
+.asr-chart .grid line { stroke: var(--cds-chart-grid); }
+.asr-legend { display: flex; gap: var(--cds-gap-md); flex-wrap: wrap; font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); margin-bottom: var(--cds-gap-sm); }
+.asr-legend i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+.asr-tip { position: absolute; pointer-events: none; background: var(--cds-surface-popover); border: 1px solid var(--cds-border); box-shadow: var(--cds-shadow-popover); border-radius: var(--cds-radius); padding: 8px 10px; font-size: 12px; line-height: 1.45; white-space: nowrap; z-index: 2; }
+.asr-tip span { color: var(--cds-text-secondary); }
+.asr-scroll { overflow-x: auto; }
+.asr table { border-collapse: collapse; width: 100%; font-size: var(--cds-font-size-caption); font-variant-numeric: tabular-nums; }
+.asr th, .asr td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--color-border-line); vertical-align: top; }
+.asr th { color: var(--color-fg-muted); font-weight: var(--cds-font-weight-medium); white-space: nowrap; }
+.asr td.n, .asr th.n { text-align: right; }
+.asr td.x { color: var(--color-bad); font-weight: 600; }
+.asr tr.area td { background: color-mix(in srgb, var(--color-border-line) 35%, transparent); font-weight: var(--cds-font-weight-medium); color: var(--color-fg); }
+.asr-filters { display: flex; gap: var(--cds-gap-sm); flex-wrap: wrap; align-items: center; margin-bottom: var(--cds-gap-sm); }
+.asr-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--cds-gap-md); }
+.asr-rounds { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--cds-gap-md); }
+.asr-rounds ul, .asr-notes ul { margin: 0; padding-left: 1.1em; }
+.asr-rounds li, .asr-notes li { margin: 0 0 6px; }
+.asr code { font-size: 0.92em; }
+.asr details summary { cursor: pointer; font-weight: var(--cds-font-weight-medium); }
+.asr-tag { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11px; border: 1px solid var(--color-border-line); color: var(--color-fg-muted); white-space: nowrap; }
+</style>
+</head>
+<body>
+<div class="asr" data-read lang="en">
+  <header id="top">
+    <h1>Babajee admin: three rounds of fixes, scored</h1>
+    <p class="asr-lede">
+      Legacy went from <b data-draw="l0" data-source="scores" data-field="score" data-where="round=0&amp;design=Legacy">—</b> to <b data-draw="l3" data-source="scores" data-field="score" data-where="round=3&amp;design=Legacy">—</b> out of 100, and Aronium from <b data-draw="a0" data-source="scores" data-field="score" data-where="round=0&amp;design=Aronium">—</b> to <b data-draw="a3" data-source="scores" data-field="score" data-where="round=3&amp;design=Aronium">—</b>. <span data-draw="leader">—</span>
+    </p>
+    <p class="asr-sub">Branch <code>admin-simplify</code> · each round was audited from scratch by fresh reviewers on the same fixed list of tasks, in both designs · finished 17 December 2026</p>
+  </header>
+
+  <section class="asr-cards" id="headline">
+    <div class="asr-card" id="card-legacy" data-embeddable>
+      <div class="k">Legacy score, after round 3</div>
+      <div class="v" data-draw="cl" data-source="scores" data-field="score" data-where="round=3&amp;design=Legacy">—</div>
+      <div class="d" data-draw="cld">—</div>
+    </div>
+    <div class="asr-card" id="card-aronium" data-embeddable>
+      <div class="k">Aronium score, after round 3</div>
+      <div class="v" data-draw="ca" data-source="scores" data-field="score" data-where="round=3&amp;design=Aronium">—</div>
+      <div class="d" data-draw="cad">—</div>
+    </div>
+    <div class="asr-card" id="card-steps" data-embeddable>
+      <div class="k">Steps for the whole task list (Legacy / Aronium)</div>
+      <div class="v"><span data-draw="sl" data-source="scores" data-field="total_steps" data-where="round=3&amp;design=Legacy">—</span> / <span data-draw="sa" data-source="scores" data-field="total_steps" data-where="round=3&amp;design=Aronium">—</span></div>
+      <div class="d" data-draw="sd">—</div>
+    </div>
+    <div class="asr-card" id="card-dead" data-embeddable>
+      <div class="k">Dead ends left (Legacy / Aronium)</div>
+      <div class="v"><span data-draw="dl" data-source="scores" data-field="dead_ends" data-where="round=3&amp;design=Legacy">—</span> / <span data-draw="da" data-source="scores" data-field="dead_ends" data-where="round=3&amp;design=Aronium">—</span></div>
+      <div class="d" data-draw="dd">—</div>
+    </div>
+  </section>
+
+  <section class="asr-panel" id="score-chart" data-embeddable>
+    <h2>Score out of 100, by round</h2>
+    <div class="asr-legend"><span><i data-draw="lg1"></i>Legacy</span><span><i data-draw="lg2"></i>Aronium</span></div>
+    <div class="asr-chart" data-draw="chart" data-source="scores"></div>
+    <p class="asr-sub">Round 0 is the admin as it was before any fix. Problems found by a later audit that were already in the code are counted against the earlier rounds too, so no round is flattered by a shallower look.</p>
+  </section>
+
+  <section class="asr-panel" id="parts" data-embeddable>
+    <h2>Where the points come from</h2>
+    <p class="asr-sub">Steps (40): the shortest possible steps divided by the actual steps. Dead ends (25): tasks that can't be finished. Safety (15): open problems where work is lost or deleted without asking. Screens (20): 30 automated checks of contrast, tap size, disabled buttons and phone layout.</p>
+    <div class="asr-scroll">
+      <table data-source="scores" data-row-key="round,design">
+        <thead><tr>
+          <th data-field="round">Round</th><th data-field="design">Design</th><th class="n" data-field="score">Score</th>
+          <th class="n" data-field="steps_part">Steps /40</th><th class="n" data-field="dead_ends_part">Dead ends /25</th><th class="n" data-field="safety_part">Safety /15</th><th class="n" data-field="screens_part">Screens /20</th>
+          <th class="n" data-field="total_steps">Total steps</th><th class="n" data-field="dead_ends">Dead ends</th><th class="n" data-field="safety_issues">Open safety problems</th><th class="n" data-field="screen_checks_passed">Screen checks passed /30</th>
+        </tr></thead>
+        <tbody data-draw="partsBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="rounds">
+    <h2>What each round changed</h2>
+    <div class="asr-rounds">
+      <div class="asr-panel">
+        <h3>Round 1: no dead ends</h3>
+        <ul>
+          <li>Stock-in opens straight on a new bill; new products count stock and show in add-stock; boxes can be added to any product.</li>
+          <li>One publish rule and the same words (Draft / On the shop / Archived) in both designs; archive instead of a refused delete; move products and delete a category.</li>
+          <li>Ship from the list, bulk ship, edit tracking, packing slips, cancel-and-refund with restock on, search beyond the newest 1000 orders.</li>
+          <li>Address, contact and GSTIN forms; collect money owed; GST returns start on last month with the checks first; "Issue all" invoices.</li>
+          <li>Home to-do list, search over every page, leave-page guards in settings, bigger tap targets and phone cards.</li>
+          <li>Migrations 0088–0091.</li>
+        </ul>
+      </div>
+      <div class="asr-panel">
+        <h3>Round 2: nothing lost, same steps in both designs</h3>
+        <ul>
+          <li>Every dialog and slide-in panel asks before throwing away typing (Escape, ×, Cancel, leaving the page).</li>
+          <li>The till keeps its open ticket when you leave; a deleted open sale is recorded as voided.</li>
+          <li>Opening stock on new products; supplier bills remember the supplier and move by Enter.</li>
+          <li>The GST return links to the right invoices; the sale tool puts back the exact pre-sale price; payment-type renames reach the till.</li>
+          <li>Undo on bulk and storefront changes; plain-language errors; links keep the chosen design; every control at least 32px tall.</li>
+          <li>Migration 0096.</li>
+        </ul>
+      </div>
+      <div class="asr-panel">
+        <h3>Round 3: the last gaps</h3>
+        <ul>
+          <li>Till panels, stock dialogs, order dialogs and storefront tabs all ask before dropping typing; Escape in a price box cancels instead of saving.</li>
+          <li>Mark paid has no pre-picked method; an exchange charges only the difference; credit sales can be switched on from the till.</li>
+          <li>Undo after adding stock, deleting a till line or a tag; category delete is one step in the database.</li>
+          <li>Customer search works with +91; "Owe money" lists who owes; invoices are never issued just by opening a link on the customer page.</li>
+          <li>Aronium menu gets direct links (Low stock, FAQs, Purchases under Stock, Delivered, Cancelled); search knows every menu label.</li>
+          <li>Migrations 0098 and 0100.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="asr-panel" id="tasks" data-embeddable>
+    <h2>Every task, step by step</h2>
+    <p class="asr-sub">One step is one click, one required field, one confirmation or one screen to get through. "X" is a dead end, scored as 15 steps. "Could be" is the shortest sensible path.</p>
+    <div class="asr-filters">
+      <label for="asr-area">Area</label>
+      <select class="dash-select" id="asr-area" data-draw="areaSel" aria-label="Area" data-source="tasks"></select>
+    </div>
+    <div class="asr-scroll">
+      <table data-source="tasks" data-row-key="task">
+        <thead><tr>
+          <th data-field="task">Task</th><th class="n" data-field="could_be">Could be</th>
+          <th class="n" data-field="r0_legacy">R0 Legacy</th><th class="n" data-field="r0_aronium">R0 Aronium</th>
+          <th class="n" data-field="r1_legacy">R1 Legacy</th><th class="n" data-field="r1_aronium">R1 Aronium</th>
+          <th class="n" data-field="r2_legacy">R2 Legacy</th><th class="n" data-field="r2_aronium">R2 Aronium</th>
+          <th class="n" data-field="r3_legacy">R3 Legacy</th><th class="n" data-field="r3_aronium">R3 Aronium</th>
+        </tr></thead>
+        <tbody data-draw="taskBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="asr-panel" id="safety" data-embeddable>
+    <h2>Safety problems: lost work, silent deletes, misleading defaults</h2>
+    <p class="asr-sub"><span data-draw="safeSum">—</span></p>
+    <div class="asr-scroll">
+      <table data-source="safety" data-row-key="problem">
+        <thead><tr><th data-field="problem">Problem</th><th data-field="designs">Design</th><th class="n" data-field="present_from_round">In the code since round</th><th class="n" data-field="fixed_in_round">Fixed in round</th></tr></thead>
+        <tbody data-draw="safeBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="asr-two" id="notes">
+    <div class="asr-panel asr-notes">
+      <h2>What shipped</h2>
+      <ul>
+        <li>All work is on the branch <code>admin-simplify</code>, pushed to GitHub. It is <b>not merged to main</b>, so the live shop is unchanged until you merge it.</li>
+        <li>Database changes are already live: migrations 0088, 0089, 0090, 0091, 0096, 0098 and 0100. Each was tested in a rolled-back transaction first. They only add functions and columns, so the current shop keeps working with them.</li>
+        <li>Commits: <code>48a0c26</code> round 1, <code>e371e3c</code> round 2, <code>744e5f5</code> round 2 scores and FAQ fix, <code>4e45735</code> round 3, <code>a44a319</code> round 3 scores and all twelve audit reports (in <code>docs/audits/rounds/</code>).</li>
+        <li>Unit tests pass and the type check is clean after every round.</li>
+        <li>The score files live in <code>docs/audits/scores/</code>: the task list, the safety list, the formula and every screen check.</li>
+      </ul>
+    </div>
+    <div class="asr-panel asr-notes">
+      <h2>Honest notes</h2>
+      <ul>
+        <li>Audits from round 1 on counted more strictly than round 0, so some round 0 counts are a little generous to the old admin. Auditors also differ from round to round: round 3's catalogue auditor counted a 3-line supplier bill at <span data-source="tasks" data-field="r3_legacy" data-where="task=Enter a 3-line supplier bill">17</span> steps where round 2's counted <span data-source="tasks" data-field="r2_legacy" data-where="task=Enter a 3-line supplier bill">14</span>. The scorecard always uses the auditors' counts, never the counts the fixers claimed.</li>
+        <li>The final audit still found <span data-source="scores" data-field="safety_issues" data-where="round=3&amp;design=Aronium">20</span> open safety problems in Aronium and <span data-source="scores" data-field="safety_issues" data-where="round=3&amp;design=Legacy">15</span> in Legacy; the worst are listed in the table above (an Aronium banner Save that undoes its show switch, a held till exchange lost on leaving, bulk Mark packed with no undo).</li>
+        <li>A round 2 change crashed Aronium's FAQ screen; the round 2 audit caught it and it was fixed the same night. Round 2 is still scored with those two tasks as dead ends.</li>
+        <li>Stock, saving settings and the live database could not be exercised in demo mode, so those paths were traced in the code, not clicked through.</li>
+        <li>The order page's "Invoice" button (and a typed print address) still issues an invoice when opened. It is a deliberate click, but the Invoices page asks first; worth aligning.</li>
+        <li>One lint error in <code>src/components/home/SiteExtras.tsx</code> was already on main and is outside the admin. Two older SQL tests (0050, 0057) fail against live data on main too.</li>
+        <li>Sign-in for staff with missing details was changed but not tried with a real login.</li>
+      </ul>
+    </div>
+  </section>
+
+  <details class="asr-panel" id="method">
+    <summary>How the score works</summary>
+    <p>Score = steps 40 × min(1, could-be steps ÷ actual steps) + dead ends 25 × (1 − dead ends ÷ 20) + safety 15 × (1 − open problems ÷ 60) + screens 20 × checks passed ÷ 30. A dead end counts as 15 steps. The screen checks are six screens (home, stock, new product, products, orders, customers) × five checks: under 2% of text below 4.5:1 contrast; at most 20% of controls under 32px; no disabled button without a reason; nothing scrolls sideways at 390px; phone inputs at 16px or more. Each round's audit was done by reviewers who had not seen the fixes, from the running app and the code.</p>
+  </details>
+</div>
+
+
+<script>
+const DATA = {"scores": [{"round": "0", "design": "Legacy", "score": "31.4", "steps_part": "15.4", "dead_ends_part": "6.2", "safety_part": "1.8", "screens_part": "8.0", "total_steps": "495.5", "dead_ends": "15", "safety_issues": "53", "screen_checks_passed": "12"}, {"round": "0", "design": "Aronium", "score": "23.2", "steps_part": "14.2", "dead_ends_part": "5.0", "safety_part": "0", "screens_part": "4.0", "total_steps": "538.5", "dead_ends": "16", "safety_issues": "61", "screen_checks_passed": "6"}, {"round": "1", "design": "Legacy", "score": "69.1", "steps_part": "25.9", "dead_ends_part": "25.0", "safety_part": "2.3", "screens_part": "16.0", "total_steps": "295", "dead_ends": "0", "safety_issues": "51", "screen_checks_passed": "24"}, {"round": "1", "design": "Aronium", "score": "63.6", "steps_part": "23.9", "dead_ends_part": "25.0", "safety_part": "0", "screens_part": "14.7", "total_steps": "319", "dead_ends": "0", "safety_issues": "61", "screen_checks_passed": "22"}, {"round": "2", "design": "Legacy", "score": "80.8", "steps_part": "28.1", "dead_ends_part": "25.0", "safety_part": "7.7", "screens_part": "20.0", "total_steps": "272", "dead_ends": "0", "safety_issues": "29", "screen_checks_passed": "30"}, {"round": "2", "design": "Aronium", "score": "72.1", "steps_part": "24.6", "dead_ends_part": "22.5", "safety_part": "6.2", "screens_part": "18.7", "total_steps": "310", "dead_ends": "2", "safety_issues": "35", "screen_checks_passed": "28"}, {"round": "3", "design": "Legacy", "score": "84.7", "steps_part": "28.4", "dead_ends_part": "25.0", "safety_part": "11.2", "screens_part": "20.0", "total_steps": "269", "dead_ends": "0", "safety_issues": "15", "screen_checks_passed": "30"}, {"round": "3", "design": "Aronium", "score": "82.2", "steps_part": "27.2", "dead_ends_part": "25.0", "safety_part": "10.0", "screens_part": "20.0", "total_steps": "281", "dead_ends": "0", "safety_issues": "20", "screen_checks_passed": "30"}], "tasks": [{"area": "Getting around", "task": "Know what needs doing today", "could_be": "0", "r0_legacy": "0", "r0_aronium": "3", "r1_legacy": "1", "r1_aronium": "1", "r2_legacy": "1", "r2_aronium": "1", "r3_legacy": "1", "r3_aronium": "1"}, {"area": "Getting around", "task": "Find any page", "could_be": "1", "r0_legacy": "1", "r0_aronium": "3", "r1_legacy": "2", "r1_aronium": "2", "r2_legacy": "1", "r2_aronium": "2", "r3_legacy": "2", "r3_aronium": "2"}, {"area": "Getting around", "task": "See how many orders wait per job", "could_be": "1", "r0_legacy": "1", "r0_aronium": "2", "r1_legacy": "1", "r1_aronium": "1", "r2_legacy": "1", "r2_aronium": "1", "r3_legacy": "1", "r3_aronium": "1"}, {"area": "Getting around", "task": "Open orders on a phone", "could_be": "2", "r0_legacy": "2", "r0_aronium": "4", "r1_legacy": "1", "r1_aronium": "2", "r2_legacy": "1", "r2_aronium": "2", "r3_legacy": "1", "r3_aronium": "1"}, {"area": "Getting around", "task": "Find staff settings", "could_be": "1", "r0_legacy": "1", "r0_aronium": "3", "r1_legacy": "1", "r1_aronium": "1", "r2_legacy": "1", "r2_aronium": "1", "r3_legacy": "1", "r3_aronium": "1"}, {"area": "Getting around", "task": "Sign in and land in the admin", "could_be": "2", "r0_legacy": "X", "r0_aronium": "X", "r1_legacy": "5", "r1_aronium": "5", "r2_legacy": "4", "r2_aronium": "4", "r3_legacy": "4", "r3_aronium": "4"}, {"area": "Inventory", "task": "Start a stock-in", "could_be": "1", "r0_legacy": "2", "r0_aronium": "X", "r1_legacy": "2", "r1_aronium": "2", "r2_legacy": "2", "r2_aronium": "2", "r3_legacy": "2", "r3_aronium": "2"}, {"area": "Inventory", "task": "Add stock to a counted product", "could_be": "3", "r0_legacy": "6", "r0_aronium": "11.5", "r1_legacy": "5", "r1_aronium": "5", "r2_legacy": "4", "r2_aronium": "4", "r3_legacy": "5", "r3_aronium": "5"}, {"area": "Inventory", "task": "New product: add stock from its page", "could_be": "3", "r0_legacy": "3", "r0_aronium": "X", "r1_legacy": "4", "r1_aronium": "5", "r2_legacy": "5", "r2_aronium": "6", "r3_legacy": "5", "r3_aronium": "5"}, {"area": "Inventory", "task": "New product: add stock from the menu", "could_be": "3", "r0_legacy": "8.5", "r0_aronium": "13.5", "r1_legacy": "5", "r1_aronium": "5", "r2_legacy": "4", "r2_aronium": "4", "r3_legacy": "5", "r3_aronium": "5"}, {"area": "Inventory", "task": "Add a box of stock", "could_be": "4", "r0_legacy": "11", "r0_aronium": "11.5", "r1_legacy": "6", "r1_aronium": "6", "r2_legacy": "5", "r2_aronium": "5", "r3_legacy": "5", "r3_aronium": "5"}, {"area": "Inventory", "task": "Enter a 3-line supplier bill", "could_be": "11", "r0_legacy": "12", "r0_aronium": "18", "r1_legacy": "17", "r1_aronium": "17", "r2_legacy": "14", "r2_aronium": "14", "r3_legacy": "17", "r3_aronium": "17"}, {"area": "Inventory", "task": "Start or stop counting", "could_be": "1", "r0_legacy": "1", "r0_aronium": "2", "r1_legacy": "3", "r1_aronium": "4", "r2_legacy": "3", "r2_aronium": "3", "r3_legacy": "3", "r3_aronium": "3"}, {"area": "Inventory", "task": "Low stock to the item", "could_be": "1", "r0_legacy": "1", "r0_aronium": "3", "r1_legacy": "2", "r1_aronium": "3", "r2_legacy": "2", "r2_aronium": "3", "r3_legacy": "3", "r3_aronium": "3"}, {"area": "Catalogue", "task": "Simple product with a photo, live", "could_be": "5", "r0_legacy": "10", "r0_aronium": "9", "r1_legacy": "6", "r1_aronium": "7", "r2_legacy": "7", "r2_aronium": "8", "r3_legacy": "8", "r3_aronium": "8"}, {"area": "Catalogue", "task": "Product with 2 options", "could_be": "8", "r0_legacy": "13", "r0_aronium": "14", "r1_legacy": "7", "r1_aronium": "9", "r2_legacy": "8", "r2_aronium": "10", "r3_legacy": "9", "r3_aronium": "9"}, {"area": "Catalogue", "task": "Add a box/pack", "could_be": "4", "r0_legacy": "12", "r0_aronium": "12", "r1_legacy": "6", "r1_aronium": "7", "r2_legacy": "5", "r2_aronium": "5", "r3_legacy": "5", "r3_aronium": "5"}, {"area": "Catalogue", "task": "Set GST", "could_be": "3", "r0_legacy": "3", "r0_aronium": "7", "r1_legacy": "4", "r1_aronium": "6", "r2_legacy": "3", "r2_aronium": "4", "r3_legacy": "3", "r3_aronium": "3"}, {"area": "Catalogue", "task": "Publish a product", "could_be": "2", "r0_legacy": "3", "r0_aronium": "2", "r1_legacy": "3", "r1_aronium": "4", "r2_legacy": "3", "r2_aronium": "3", "r3_legacy": "3", "r3_aronium": "3"}, {"area": "Catalogue", "task": "Delete (or archive) an ordered product", "could_be": "3", "r0_legacy": "X", "r0_aronium": "X", "r1_legacy": "4", "r1_aronium": "5", "r2_legacy": "3", "r2_aronium": "4", "r3_legacy": "3", "r3_aronium": "4"}, {"area": "Catalogue", "task": "Create a category", "could_be": "3", "r0_legacy": "3", "r0_aronium": "4", "r1_legacy": "3", "r1_aronium": "4", "r2_legacy": "3", "r2_aronium": "4", "r3_legacy": "4", "r3_aronium": "4"}, {"area": "Catalogue", "task": "Delete a category that has products", "could_be": "3", "r0_legacy": "X", "r0_aronium": "X", "r1_legacy": "4", "r1_aronium": "5", "r2_legacy": "4", "r2_aronium": "5", "r3_legacy": "5", "r3_aronium": "5"}, {"area": "Catalogue", "task": "Import a sheet, live", "could_be": "4", "r0_legacy": "8", "r0_aronium": "7", "r1_legacy": "4", "r1_aronium": "5", "r2_legacy": "4", "r2_aronium": "5", "r3_legacy": "5", "r3_aronium": "5"}, {"area": "Catalogue", "task": "Collection of 3 products", "could_be": "6", "r0_legacy": "11", "r0_aronium": "7", "r1_legacy": "9", "r1_aronium": "11", "r2_legacy": "9", "r2_aronium": "11", "r3_legacy": "10", "r3_aronium": "11"}, {"area": "Catalogue", "task": "Approve 3 reviews", "could_be": "2", "r0_legacy": "3", "r0_aronium": "6", "r1_legacy": "4", "r1_aronium": "5", "r2_legacy": "4", "r2_aronium": "5", "r3_legacy": "5", "r3_aronium": "5"}, {"area": "Catalogue", "task": "Set a price", "could_be": "3", "r0_legacy": "3", "r0_aronium": "3", "r1_legacy": "4", "r1_aronium": "5", "r2_legacy": "2", "r2_aronium": "2", "r3_legacy": "4", "r3_aronium": "4"}, {"area": "Catalogue", "task": "Make 5 products live at once", "could_be": "5", "r0_legacy": "7", "r0_aronium": "8", "r1_legacy": "8", "r1_aronium": "8", "r2_legacy": "8", "r2_aronium": "7", "r3_legacy": "9", "r3_aronium": "8"}, {"area": "Orders", "task": "Handle a customer request", "could_be": "3", "r0_legacy": "4", "r0_aronium": "5", "r1_legacy": "5", "r1_aronium": "5", "r2_legacy": "5", "r2_aronium": "5", "r3_legacy": "4", "r3_aronium": "5"}, {"area": "Orders", "task": "Phone order, existing customer", "could_be": "4", "r0_legacy": "6", "r0_aronium": "7", "r1_legacy": "7", "r1_aronium": "7", "r2_legacy": "7", "r2_aronium": "7", "r3_legacy": "6", "r3_aronium": "7"}, {"area": "Orders", "task": "Record a payment", "could_be": "3", "r0_legacy": "3", "r0_aronium": "4", "r1_legacy": "4", "r1_aronium": "5", "r2_legacy": "4", "r2_aronium": "4", "r3_legacy": "3", "r3_aronium": "4"}, {"area": "Orders", "task": "Ship an order", "could_be": "3", "r0_legacy": "5.5", "r0_aronium": "4", "r1_legacy": "6", "r1_aronium": "7", "r2_legacy": "5", "r2_aronium": "5", "r3_legacy": "4", "r3_aronium": "5"}, {"area": "Orders", "task": "Find an order older than the newest 1000", "could_be": "1", "r0_legacy": "X", "r0_aronium": "X", "r1_legacy": "3", "r1_aronium": "3", "r2_legacy": "3", "r2_aronium": "3", "r3_legacy": "3", "r3_aronium": "3"}, {"area": "Orders", "task": "Cancel a paid order (refund)", "could_be": "4", "r0_legacy": "X", "r0_aronium": "X", "r1_legacy": "5", "r1_aronium": "5", "r2_legacy": "5", "r2_aronium": "5", "r3_legacy": "4", "r3_aronium": "5"}, {"area": "Orders", "task": "Edit a paid order (or learn why not)", "could_be": "2", "r0_legacy": "X", "r0_aronium": "X", "r1_legacy": "3", "r1_aronium": "3", "r2_legacy": "3", "r2_aronium": "3", "r3_legacy": "2", "r3_aronium": "3"}, {"area": "Orders", "task": "Fix tracking after shipping", "could_be": "3", "r0_legacy": "7", "r0_aronium": "7", "r1_legacy": "6", "r1_aronium": "7", "r2_legacy": "6", "r2_aronium": "6", "r3_legacy": "5", "r3_aronium": "6"}, {"area": "Orders", "task": "Print a packing slip", "could_be": "2", "r0_legacy": "X", "r0_aronium": "X", "r1_legacy": "6", "r1_aronium": "5", "r2_legacy": "4", "r2_aronium": "4", "r3_legacy": "4", "r3_aronium": "5"}, {"area": "Orders", "task": "Till: sell an item with no price", "could_be": "2", "r0_legacy": "X", "r0_aronium": "X", "r1_legacy": "7", "r1_aronium": "6", "r2_legacy": "7", "r2_aronium": "6", "r3_legacy": "6", "r3_aronium": "6"}, {"area": "Orders", "task": "Log a contact on a phone order", "could_be": "3", "r0_legacy": "X", "r0_aronium": "X", "r1_legacy": "5", "r1_aronium": "6", "r2_legacy": "5", "r2_aronium": "5", "r3_legacy": "4", "r3_aronium": "5"}, {"area": "Orders", "task": "Pack 5 orders", "could_be": "7", "r0_legacy": "7", "r0_aronium": "7", "r1_legacy": "7", "r1_aronium": "8", "r2_legacy": "7", "r2_aronium": "7", "r3_legacy": "3", "r3_aronium": "4"}, {"area": "Till", "task": "Cash sale, exact money", "could_be": "3", "r0_legacy": "6", "r0_aronium": "6", "r1_legacy": "6", "r1_aronium": "5", "r2_legacy": "5", "r2_aronium": "4", "r3_legacy": "4", "r3_aronium": "4"}, {"area": "Till", "task": "Card sale", "could_be": "2", "r0_legacy": "X", "r0_aronium": "X", "r1_legacy": "5", "r1_aronium": "4", "r2_legacy": "5", "r2_aronium": "4", "r3_legacy": "4", "r3_aronium": "4"}, {"area": "Till", "task": "Sale on credit", "could_be": "4", "r0_legacy": "8", "r0_aronium": "8", "r1_legacy": "11", "r1_aronium": "10", "r2_legacy": "8", "r2_aronium": "7", "r3_legacy": "7", "r3_aronium": "7"}, {"area": "Till", "task": "Exchange an item", "could_be": "6", "r0_legacy": "10", "r0_aronium": "10", "r1_legacy": "11", "r1_aronium": "10", "r2_legacy": "10", "r2_aronium": "9", "r3_legacy": "9", "r3_aronium": "9"}, {"area": "Customers", "task": "Find a customer by phone", "could_be": "2", "r0_legacy": "2", "r0_aronium": "3", "r1_legacy": "2", "r1_aronium": "2", "r2_legacy": "2", "r2_aronium": "2", "r3_legacy": "2", "r3_aronium": "2"}, {"area": "Customers", "task": "Open a customer", "could_be": "1", "r0_legacy": "1", "r0_aronium": "3", "r1_legacy": "3", "r1_aronium": "3", "r2_legacy": "2", "r2_aronium": "2", "r3_legacy": "2", "r3_aronium": "2"}, {"area": "Customers", "task": "Add a business customer with GSTIN", "could_be": "4", "r0_legacy": "8", "r0_aronium": "9", "r1_legacy": "7", "r1_aronium": "6", "r2_legacy": "6", "r2_aronium": "6", "r3_legacy": "6", "r3_aronium": "6"}, {"area": "Customers", "task": "Add an address with city and pincode", "could_be": "2", "r0_legacy": "X", "r0_aronium": "X", "r1_legacy": "7", "r1_aronium": "8", "r2_legacy": "7", "r2_aronium": "7", "r3_legacy": "6", "r3_aronium": "6"}, {"area": "Customers", "task": "Edit phone, email or address", "could_be": "3", "r0_legacy": "X", "r0_aronium": "X", "r1_legacy": "5", "r1_aronium": "5", "r2_legacy": "5", "r2_aronium": "5", "r3_legacy": "5", "r3_aronium": "5"}, {"area": "Customers", "task": "Collect money owed", "could_be": "3", "r0_legacy": "8", "r0_aronium": "8", "r1_legacy": "4", "r1_aronium": "4", "r2_legacy": "4", "r2_aronium": "4", "r3_legacy": "4", "r3_aronium": "4"}, {"area": "Customers", "task": "Reply to a message", "could_be": "2", "r0_legacy": "4", "r0_aronium": "4", "r1_legacy": "3", "r1_aronium": "3", "r2_legacy": "2", "r2_aronium": "3", "r3_legacy": "2", "r3_aronium": "2"}, {"area": "Finance", "task": "Set GST/HSN for a product, with feedback", "could_be": "2", "r0_legacy": "X", "r0_aronium": "X", "r1_legacy": "5", "r1_aronium": "6", "r2_legacy": "5", "r2_aronium": "6", "r3_legacy": "5", "r3_aronium": "5"}, {"area": "Finance", "task": "Issue missing invoices", "could_be": "1", "r0_legacy": "X", "r0_aronium": "X", "r1_legacy": "3", "r1_aronium": "3", "r2_legacy": "4", "r2_aronium": "4", "r3_legacy": "3", "r3_aronium": "3"}, {"area": "Finance", "task": "File last month's GST return", "could_be": "2", "r0_legacy": "4", "r0_aronium": "3", "r1_legacy": "3", "r1_aronium": "3", "r2_legacy": "3", "r2_aronium": "3", "r3_legacy": "2", "r3_aronium": "2"}, {"area": "Finance", "task": "20% off five products", "could_be": "4", "r0_legacy": "25", "r0_aronium": "12", "r1_legacy": "8", "r1_aronium": "8", "r2_legacy": "7", "r2_aronium": "8", "r3_legacy": "7", "r3_aronium": "7"}, {"area": "Finance", "task": "Open price lists / payment types", "could_be": "2", "r0_legacy": "X", "r0_aronium": "2", "r1_legacy": "2", "r1_aronium": "1", "r2_legacy": "1", "r2_aronium": "1", "r3_legacy": "1", "r3_aronium": "1"}, {"area": "Storefront", "task": "Add a staff member", "could_be": "4", "r0_legacy": "4", "r0_aronium": "8", "r1_legacy": "4", "r1_aronium": "4", "r2_legacy": "3", "r2_aronium": "4", "r3_legacy": "3", "r3_aronium": "3"}, {"area": "Storefront", "task": "Edit an FAQ", "could_be": "3", "r0_legacy": "3.5", "r0_aronium": "5", "r1_legacy": "3", "r1_aronium": "5", "r2_legacy": "3", "r2_aronium": "X", "r3_legacy": "3", "r3_aronium": "4"}, {"area": "Storefront", "task": "Change shipping settings", "could_be": "3", "r0_legacy": "4", "r0_aronium": "5", "r1_legacy": "3", "r1_aronium": "4", "r2_legacy": "3", "r2_aronium": "4", "r3_legacy": "3", "r3_aronium": "3"}, {"area": "Storefront", "task": "Run a report", "could_be": "3", "r0_legacy": "4", "r0_aronium": "5", "r1_legacy": "2", "r1_aronium": "2", "r2_legacy": "2", "r2_aronium": "2", "r3_legacy": "2", "r3_aronium": "2"}, {"area": "Storefront", "task": "Add a banner, live", "could_be": "5", "r0_legacy": "8", "r0_aronium": "7", "r1_legacy": "4", "r1_aronium": "5", "r2_legacy": "4", "r2_aronium": "5", "r3_legacy": "4", "r3_aronium": "4"}, {"area": "Storefront", "task": "Add a menu link, live", "could_be": "4", "r0_legacy": "6", "r0_aronium": "7", "r1_legacy": "4", "r1_aronium": "5", "r2_legacy": "4", "r2_aronium": "5", "r3_legacy": "4", "r3_aronium": "4"}, {"area": "Storefront", "task": "Add an FAQ, live", "could_be": "4", "r0_legacy": "7", "r0_aronium": "6", "r1_legacy": "5", "r1_aronium": "6", "r2_legacy": "5", "r2_aronium": "X", "r3_legacy": "5", "r3_aronium": "5"}], "safety": [{"problem": "Address fields dropped without a street", "designs": "Both", "present_from_round": "0", "fixed_in_round": "1"}, {"problem": "Bad HSN silently not saved", "designs": "Both", "present_from_round": "0", "fixed_in_round": "1"}, {"problem": "Refund restock off by default", "designs": "Both", "present_from_round": "0", "fixed_in_round": "1"}, {"problem": "Message note overwritten by Mark replied", "designs": "Both", "present_from_round": "0", "fixed_in_round": "1"}, {"problem": "FAQ / menu link / homepage section delete without asking or undo", "designs": "Legacy", "present_from_round": "0", "fixed_in_round": "1"}, {"problem": "Customer group deletes without asking", "designs": "Both", "present_from_round": "0", "fixed_in_round": "1"}, {"problem": "Staff role changes on one pick", "designs": "Legacy", "present_from_round": "0", "fixed_in_round": "1"}, {"problem": "Storefront drops unsaved typing on leaving", "designs": "Both", "present_from_round": "0", "fixed_in_round": "1"}, {"problem": "Settings / My company drops unsaved typing on leaving", "designs": "Both", "present_from_round": "0", "fixed_in_round": "1"}, {"problem": "Settings errors far from Save", "designs": "Legacy", "present_from_round": "0", "fixed_in_round": "1"}, {"problem": "Bulk move includes orders with open requests", "designs": "Legacy", "present_from_round": "0", "fixed_in_round": "1"}, {"problem": "Name shows as an error before typing", "designs": "Aronium", "present_from_round": "0", "fixed_in_round": "1"}, {"problem": "Stop counting reachable from the toolbar with no row, reason only in a tooltip", "designs": "Aronium", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "Till ticket lost when leaving the till", "designs": "Both", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "Till Walk-in button wipes typed customer details", "designs": "Both", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "Saved open sale deleted with no question, undo or void record", "designs": "Both", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "Order forms close on a failed save and lose input", "designs": "Both", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "Escape closes a dialog and loses a half-done edit", "designs": "Both", "present_from_round": "0", "fixed_in_round": "3"}, {"problem": "Call back / Will pay later on guest orders silently create no reminder", "designs": "Both", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "Set all N HSN/GST on a category with no question or undo", "designs": "Both", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "Renaming or removing a payment type leaves the till's list stale", "designs": "Both", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "Tags: Backspace in an empty box removes the last tag", "designs": "Both", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "Storefront lists show as empty when loading fails", "designs": "Both", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "A failed role check is treated as Owner", "designs": "Both", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "Supplier bill draft lost on Cancel or leaving", "designs": "Both", "present_from_round": "0", "fixed_in_round": "3"}, {"problem": "New staff default to a role that sees money", "designs": "Both", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "New order / new sale lost on leaving without warning", "designs": "Both", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "Order notes lost on leaving", "designs": "Both", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "Add customer form lost on Escape", "designs": "Both", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "Customer account edits lost on leaving", "designs": "Both", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "Team Add clears the typed email when it fails", "designs": "Legacy", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "Banner delete has no undo; + Add banner creates a row at once", "designs": "Legacy", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "Banner reorder failure not reverted on screen", "designs": "Legacy", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "Bill line removed without a question", "designs": "Legacy", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "Clear the lines on a new sale with no question", "designs": "Aronium", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "Double-click adds an item three times (new sale, purchase bill)", "designs": "Aronium", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "Confirmation bands close on a stray click and lose typed replies", "designs": "Aronium", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "Promotion editor loses changes on Esc, x or Back", "designs": "Aronium", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "Message panel staff note lost on close", "designs": "Aronium", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "New customer Active switch ignored; grid shows wrong Tax number / Active / Tax exempt", "designs": "Aronium", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "Product editor and New product lose typed work on Esc, close or links", "designs": "Aronium", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "Slide-in panels (FAQ, banner, link, user) lose typed work on Cancel or Escape", "designs": "Aronium", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "Users Active switch removes someone on Save with no question", "designs": "Aronium", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "Storefront deletes have no undo", "designs": "Aronium", "present_from_round": "0", "fixed_in_round": "2"}, {"problem": "New product goes on the shop counted at 0 (sold out) without saying so", "designs": "Both", "present_from_round": "1", "fixed_in_round": "2"}, {"problem": "Issue all creates invoices with no question; failures unnamed", "designs": "Both", "present_from_round": "1", "fixed_in_round": "2"}, {"problem": "End sale / End all can raise real-MRP products to their MRP", "designs": "Both", "present_from_round": "1", "fixed_in_round": "2"}, {"problem": "Sale / price-list batch saves can half-finish without a count", "designs": "Both", "present_from_round": "1", "fixed_in_round": "2"}, {"problem": "Legacy FAQ Shown tick reverts; banner/FAQ editors stay unsaved after saving", "designs": "Legacy", "present_from_round": "1", "fixed_in_round": "2"}, {"problem": "Price box silently reverts an invalid price", "designs": "Legacy", "present_from_round": "1", "fixed_in_round": "2"}, {"problem": "Aronium New product Open full page link has no id and loses the draft", "designs": "Aronium", "present_from_round": "1", "fixed_in_round": "2"}, {"problem": "Till panels (payment, customer, refund, price) lose typed work on Escape or Cancel", "designs": "Both", "present_from_round": "0", "fixed_in_round": "3"}, {"problem": "Mark paid starts on the first method (UPI), so cash is saved as UPI in one click", "designs": "Both", "present_from_round": "0", "fixed_in_round": "3"}, {"problem": "A blank courier is saved without a word", "designs": "Both", "present_from_round": "0", "fixed_in_round": "3"}, {"problem": "A till line is deleted with no question or undo", "designs": "Both", "present_from_round": "0", "fixed_in_round": "3"}, {"problem": "Customer page Invoice / Credit note link issues a tax document with no question", "designs": "Legacy", "present_from_round": "0", "fixed_in_round": "3"}, {"problem": "Customer page loses typed contact edits on a tab switch", "designs": "Aronium", "present_from_round": "0", "fixed_in_round": "3"}, {"problem": "Editing another address drops the open address draft", "designs": "Both", "present_from_round": "0", "fixed_in_round": "3"}, {"problem": "Unticking Default address is silently ignored", "designs": "Both", "present_from_round": "0", "fixed_in_round": "3"}, {"problem": "Tax exempt switch does nothing", "designs": "Aronium", "present_from_round": "0", "fixed_in_round": "3"}, {"problem": "Tag x removes at once with no undo", "designs": "Both", "present_from_round": "0", "fixed_in_round": "3"}, {"problem": "Escape in an inline price or name box saves the typed value", "designs": "Both", "present_from_round": "0", "fixed_in_round": "3"}, {"problem": "Add / adjust stock dialog loses typed work on Escape, Done or a stray click", "designs": "Both", "present_from_round": "0", "fixed_in_round": ""}, {"problem": "A failed import can stay stuck on Saving x of y", "designs": "Both", "present_from_round": "0", "fixed_in_round": "3"}, {"problem": "Storefront tab switch loses unsaved FAQ / page edits", "designs": "Both", "present_from_round": "0", "fixed_in_round": "3"}, {"problem": "An FAQ can be saved and shown with no answer", "designs": "Both", "present_from_round": "0", "fixed_in_round": "3"}, {"problem": "Cancel on a new FAQ or menu link discards typing without asking", "designs": "Legacy", "present_from_round": "0", "fixed_in_round": "3"}, {"problem": "Category delete moves products then deletes in two calls (half-done on failure)", "designs": "Both", "present_from_round": "1", "fixed_in_round": "3"}, {"problem": "Stop showing MRP with no question or undo", "designs": "Legacy", "present_from_round": "2", "fixed_in_round": "3"}, {"problem": "Product editor: photos, boxes and bundles act at once, so Cancel doesn't undo them", "designs": "Aronium", "present_from_round": "2", "fixed_in_round": "3"}, {"problem": "FAQ panel crashes the page", "designs": "Aronium", "present_from_round": "2", "fixed_in_round": "3"}, {"problem": "GST return downloads with no question when CGST/SGST/IGST can't be split", "designs": "Both", "present_from_round": "0", "fixed_in_round": ""}, {"problem": "Add promotion opens an MRP editor; its x clears a running sale's MRP", "designs": "Aronium", "present_from_round": "0", "fixed_in_round": ""}, {"problem": "Customer page x loses a half-typed address", "designs": "Aronium", "present_from_round": "0", "fixed_in_round": ""}, {"problem": "A staff note save can flip a replied message back to Open", "designs": "Aronium", "present_from_round": "0", "fixed_in_round": ""}, {"problem": "Typing only a first name replaces the whole customer name", "designs": "Both", "present_from_round": "0", "fixed_in_round": ""}, {"problem": "Bulk Mark N as packed / delivered with no question or undo", "designs": "Both", "present_from_round": "0", "fixed_in_round": ""}, {"problem": "Demo mode Team actions write to the live database", "designs": "Both", "present_from_round": "0", "fixed_in_round": ""}, {"problem": "Banner added and on the homepage can be false (Banners section off)", "designs": "Both", "present_from_round": "0", "fixed_in_round": ""}, {"problem": "Dashboard shows zero sales while loading", "designs": "Aronium", "present_from_round": "0", "fixed_in_round": ""}, {"problem": "Clicking another category drops unsaved category edits", "designs": "Legacy", "present_from_round": "0", "fixed_in_round": ""}, {"problem": "Boxes: Use on all in a category and Delete preset with no question or undo", "designs": "Both", "present_from_round": "0", "fixed_in_round": ""}, {"problem": "New product pre-fills a product code", "designs": "Aronium", "present_from_round": "0", "fixed_in_round": ""}, {"problem": "Collect payment records money at once with no question or undo", "designs": "Both", "present_from_round": "1", "fixed_in_round": ""}, {"problem": "Delete category: Move to is preset to the first other category", "designs": "Both", "present_from_round": "1", "fixed_in_round": ""}, {"problem": "Refund then close the request are two saves; a retry can refund twice", "designs": "Both", "present_from_round": "2", "fixed_in_round": ""}, {"problem": "Banner / menu link Save undoes its show switch", "designs": "Aronium", "present_from_round": "2", "fixed_in_round": ""}, {"problem": "Typed opening stock ignored when options are added", "designs": "Both", "present_from_round": "2", "fixed_in_round": ""}, {"problem": "A held exchange is lost on leaving the till (customer charged in full)", "designs": "Both", "present_from_round": "3", "fixed_in_round": ""}, {"problem": "Turn on sales on account: a shop-wide setting in one click, no question", "designs": "Both", "present_from_round": "3", "fixed_in_round": ""}, {"problem": "Ship pre-fills the last or first courier, easy to miss", "designs": "Both", "present_from_round": "3", "fixed_in_round": ""}]};
+const d3 = { format: (f) => f === ".1f" ? (v) => Number(v).toFixed(1) : f === "," ? (v) => Number(v).toLocaleString("en-US") : (v) => String(v), max: (a, f) => Math.max(...a.map(f)) };
+const dash = (() => {
+  const calcs = {}, draws = [], params = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
+  const get = (id) => DATA[id] ? { status: "ok", data: DATA[id] } : calcs[id] ? { status: "ok", data: calcs[id].fn(...calcs[id].inputs.map((i) => DATA[i])) } : { status: "error", data: [] };
+  const run = () => draws.forEach(([n, fn]) => document.querySelectorAll(`[data-draw="${n}"]`).forEach((el) => fn(el)));
+  return {
+    colors: ["#2f6fb5", "#c2622d"],
+    calc: (id, o) => { calcs[id] = o; },
+    data: get,
+    draw: (n, fn) => { draws.push([n, fn]); },
+    params: () => ({ ...params }),
+    setParams: (p) => { for (const k in p) { if (p[k] == null) delete params[k]; else params[k] = p[k]; } history.replaceState(null, "", "#" + new URLSearchParams(params)); run(); },
+    run,
+  };
+})();
+
+
+dash.calc("gain", {
+  title: "Score change since round 0",
+  description: "Each design's score in the last round minus its score in round 0.",
+  inputs: ["scores"],
+  fn: (scores) => {
+    const last = Math.max(...scores.map((r) => +r.round));
+    return ["Legacy", "Aronium"].map((design) => {
+      const a = scores.find((r) => +r.round === 0 && r.design === design);
+      const b = scores.find((r) => +r.round === last && r.design === design);
+      return { design, gain: a && b ? Math.round((+b.score - +a.score) * 10) / 10 : null };
+    });
+  },
+});
+dash.calc("lead", {
+  title: "Gap between the designs now",
+  description: "Legacy's score minus Aronium's in the last round (negative means Aronium leads).",
+  inputs: ["scores"],
+  fn: (scores) => {
+    const last = Math.max(...scores.map((r) => +r.round));
+    const l = scores.find((r) => +r.round === last && r.design === "Legacy");
+    const a = scores.find((r) => +r.round === last && r.design === "Aronium");
+    return l && a ? Math.round((+l.score - +a.score) * 10) / 10 : null;
+  },
+});
+dash.calc("safetyCounts", {
+  title: "Safety problems found, fixed and open",
+  description: "Counts of the safety list: all problems, those with a round they were fixed in, and the rest.",
+  inputs: ["safety"],
+  fn: (safety) => {
+    const fixed = safety.filter((r) => r.fixed_in_round !== "" && r.fixed_in_round != null).length;
+    return [{ found: safety.length, fixed, open: safety.length - fixed }];
+  },
+});
+(function () {
+  const fmt = d3.format(".1f");
+  const rows = () => { const d = dash.data("scores"); return d.status === "ok" ? d.data.map((r) => ({ ...r, round: +r.round, score: +r.score, total_steps: +r.total_steps, dead_ends: +r.dead_ends, safety_issues: +r.safety_issues })) : null; };
+  const pick = (round, design) => { const r = rows(); return r ? r.find((x) => x.round === round && x.design === design) : null; };
+  const last = () => { const r = rows(); return r ? d3.max(r, (x) => x.round) : null; };
+  const val = (round, design, field, f) => { const x = pick(round, design); return x ? (f ? f(x[field]) : String(x[field])) : "—"; };
+  const setText = (el, t) => { el.textContent = t; el.classList.remove("dash-skeleton"); };
+
+  dash.draw("l0", (el) => setText(el, val(0, "Legacy", "score", fmt)));
+  dash.draw("a0", (el) => setText(el, val(0, "Aronium", "score", fmt)));
+  dash.draw("l3", (el) => setText(el, val(last() ?? 3, "Legacy", "score", fmt)));
+  dash.draw("a3", (el) => setText(el, val(last() ?? 3, "Aronium", "score", fmt)));
+  dash.draw("leader", (el) => {
+    const c = dash.data("lead");
+    if (c.status !== "ok" || c.data == null) return setText(el, "—");
+    el.classList.remove("dash-skeleton");
+    if (Math.abs(c.data) < 1) { el.textContent = "The two designs now score about the same."; return; }
+    const b = document.createElement("b"); b.dataset.source = "lead"; b.textContent = fmt(Math.abs(c.data));
+    el.replaceChildren(`${c.data > 0 ? "Legacy" : "Aronium"} still leads, by `, b, " points.");
+  });
+  const mark = (text, source, field, where) => { const s = document.createElement("span"); s.textContent = text; s.dataset.source = source; if (field) s.dataset.field = field; if (where) s.dataset.where = where; else if (field) s.dataset.row = "0"; return s; };
+  const change = (el, design) => {
+    const g = dash.data("gain"); const row = g.status === "ok" ? g.data.find((r) => r.design === design) : null;
+    if (!row || row.gain == null) return setText(el, "—");
+    el.className = "d " + (row.gain >= 0 ? "asr-good" : "asr-bad");
+    el.replaceChildren(row.gain >= 0 ? "+" : "−", mark(fmt(Math.abs(row.gain)), "gain", "gain", "design=" + design), " points since round 0");
+  };
+  dash.draw("cl", (el) => setText(el, val(last() ?? 3, "Legacy", "score", fmt)));
+  dash.draw("ca", (el) => setText(el, val(last() ?? 3, "Aronium", "score", fmt)));
+  dash.draw("cld", (el) => change(el, "Legacy"));
+  dash.draw("cad", (el) => change(el, "Aronium"));
+  dash.draw("sl", (el) => setText(el, val(last() ?? 3, "Legacy", "total_steps", d3.format(","))));
+  dash.draw("sa", (el) => setText(el, val(last() ?? 3, "Aronium", "total_steps", d3.format(","))));
+  dash.draw("sd", (el) => {
+    const l0 = pick(0, "Legacy"), a0 = pick(0, "Aronium");
+    if (!l0 || !a0) return setText(el, "—");
+    el.className = "d asr-good";
+    el.replaceChildren("Down from ", mark(String(l0.total_steps), "scores", "total_steps", "round=0&design=Legacy"), " / ", mark(String(a0.total_steps), "scores", "total_steps", "round=0&design=Aronium"), " in round 0 (a dead end counts as 15)");
+  });
+  dash.draw("dl", (el) => setText(el, val(last() ?? 3, "Legacy", "dead_ends")));
+  dash.draw("da", (el) => setText(el, val(last() ?? 3, "Aronium", "dead_ends")));
+  dash.draw("dd", (el) => {
+    const l0 = pick(0, "Legacy"), a0 = pick(0, "Aronium");
+    if (!l0) return setText(el, "—");
+    el.className = "d asr-good";
+    el.replaceChildren("From ", mark(String(l0.dead_ends), "scores", "dead_ends", "round=0&design=Legacy"), " / ", mark(String(a0.dead_ends), "scores", "dead_ends", "round=0&design=Aronium"), " in round 0");
+  });
+  dash.draw("lg1", (el) => { el.style.background = dash.colors[0]; });
+  dash.draw("lg2", (el) => { el.style.background = dash.colors[1]; });
+
+  dash.draw("chart", (el) => {
+    const r = rows();
+    if (!r) { el.textContent = "—"; return; }
+    el.replaceChildren();
+    const NS = "http://www.w3.org/2000/svg";
+    const mk = (tag, at, parent) => { const n = document.createElementNS(NS, tag); for (const k in at) n.setAttribute(k, at[k]); (parent || svg).appendChild(n); return n; };
+    const W = el.clientWidth || 700, H = 300, m = { t: 16, r: 28, b: 34, l: 40 };
+    const designs = ["Legacy", "Aronium"];
+    const rounds = [...new Set(r.map((d) => d.round))].sort((a, b) => a - b);
+    const step = (W - m.l - m.r) / rounds.length;
+    const x = (k) => m.l + step * (rounds.indexOf(k) + 0.5);
+    const y = (v) => H - m.b - (v / 100) * (H - m.t - m.b);
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("height", H); svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", "Score out of 100 for Legacy and Aronium in each round, " + designs.map((d) => d + ": " + rounds.map((k) => fmt(pick(k, d)?.score ?? 0)).join(", ")).join("; "));
+    el.appendChild(svg);
+    [0, 20, 40, 60, 80, 100].forEach((v) => {
+      mk("line", { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), class: "gl" });
+      const t = mk("text", { x: m.l - 8, y: y(v) + 4, "text-anchor": "end", class: "ax" }); t.textContent = v;
+    });
+    rounds.forEach((k) => { const t = mk("text", { x: x(k), y: H - m.b + 22, "text-anchor": "middle", class: "ax" }); t.textContent = "Round " + k; });
+    designs.forEach((dz, i) => {
+      const pts = rounds.map((k) => pick(k, dz)).filter(Boolean);
+      mk("path", { d: pts.map((p, j) => (j ? "L" : "M") + x(p.round) + "," + y(p.score)).join(""), fill: "none", stroke: dash.colors[i], "stroke-width": 2.5 });
+      pts.forEach((p) => {
+        mk("circle", { cx: x(p.round), cy: y(p.score), r: 4.5, fill: dash.colors[i] });
+        const t = mk("text", { x: x(p.round), y: y(p.score) + (i === 0 ? -10 : 18), "text-anchor": "middle", class: "lbl" }); t.textContent = fmt(p.score);
+      });
+    });
+    const tip = document.createElement("div"); tip.className = "asr-tip"; tip.style.opacity = 0; el.appendChild(tip);
+    rounds.forEach((k) => {
+      const hit = mk("rect", { x: x(k) - step / 2, width: step, y: m.t, height: H - m.t - m.b, fill: "transparent" });
+      const show = (ev) => {
+        tip.replaceChildren(); const h = document.createElement("div"); h.textContent = "Round " + k; tip.appendChild(h);
+        designs.forEach((d) => { const p = pick(k, d); if (!p) return; const dv = document.createElement("div"); const s = document.createElement("span"); s.textContent = d + ": "; const bb = document.createElement("b"); bb.textContent = fmt(p.score) + " · " + p.total_steps + " steps · " + p.dead_ends + " dead ends"; dv.append(s, bb); tip.appendChild(dv); });
+        tip.style.opacity = 1;
+        const box = el.getBoundingClientRect(); const px = ev.clientX - box.left, py = ev.clientY - box.top;
+        tip.style.left = Math.min(Math.max(0, px + 12), el.clientWidth - tip.offsetWidth) + "px"; tip.style.top = Math.max(0, py - 40) + "px";
+      };
+      hit.addEventListener("pointerenter", show); hit.addEventListener("pointermove", show);
+      hit.addEventListener("pointerleave", () => { tip.style.opacity = 0; });
+    });
+  });
+
+  dash.draw("partsBody", (tb) => {
+    const r = rows();
+    tb.replaceChildren();
+    if (!r) { const tr = tb.insertRow(); const td = tr.insertCell(); td.colSpan = 11; td.textContent = dash.data("scores").status === "error" ? "The scores didn't load." : "—"; return; }
+    const raw = dash.data("scores").data;
+    raw.forEach((x) => {
+      const tr = tb.insertRow();
+      [["round"], ["design"], ["score", 1], ["steps_part", 1], ["dead_ends_part", 1], ["safety_part", 1], ["screens_part", 1], ["total_steps", 1], ["dead_ends", 1], ["safety_issues", 1], ["screen_checks_passed", 1]].forEach(([f, n]) => {
+        const td = tr.insertCell(); td.textContent = x[f]; if (n) td.className = "n";
+      });
+    });
+  });
+
+  const AREA_ALL = "All areas";
+  dash.draw("areaSel", (sel) => {
+    const d = dash.data("tasks");
+    const areas = d.status === "ok" ? [...new Set(d.data.map((r) => r.area))] : [];
+    sel.replaceChildren(new Option(AREA_ALL, ""), ...areas.map((a) => new Option(a, a)));
+    sel.value = dash.params().area ?? "";
+    sel.onchange = () => dash.setParams({ area: sel.value || null });
+  });
+  dash.draw("taskBody", (tb) => {
+    const d = dash.data("tasks");
+    tb.replaceChildren();
+    if (d.status !== "ok") { const td = tb.insertRow().insertCell(); td.colSpan = 10; td.textContent = d.status === "error" ? "The task list didn't load." : "—"; return; }
+    const want = dash.params().area || "";
+    let area = null;
+    const cols = ["could_be", "r0_legacy", "r0_aronium", "r1_legacy", "r1_aronium", "r2_legacy", "r2_aronium", "r3_legacy", "r3_aronium"];
+    d.data.filter((r) => !want || r.area === want).forEach((r) => {
+      if (r.area !== area) { area = r.area; const h = tb.insertRow(); h.className = "area"; const c = h.insertCell(); c.colSpan = 10; c.textContent = area; }
+      const tr = tb.insertRow();
+      tr.insertCell().textContent = r.task;
+      cols.forEach((f) => { const td = tr.insertCell(); const v = r[f] == null ? "" : String(r[f]); td.textContent = v === "" ? "–" : v; td.className = "n" + (v === "X" ? " x" : ""); });
+    });
+  });
+
+  dash.draw("safeSum", (el) => {
+    const c = dash.data("safetyCounts");
+    if (c.status !== "ok" || !c.data.length) return setText(el, "—");
+    const x = c.data[0];
+    el.classList.remove("dash-skeleton");
+    el.replaceChildren(mark(String(x.found), "safetyCounts", "found", null), " problems were found across the four audits; ", mark(String(x.fixed), "safetyCounts", "fixed", null), " are fixed and ", mark(String(x.open), "safetyCounts", "open", null), " are still open. Open ones come first.");
+  });
+  dash.draw("safeBody", (tb) => {
+    const d = dash.data("safety");
+    tb.replaceChildren();
+    if (d.status !== "ok") { const td = tb.insertRow().insertCell(); td.colSpan = 4; td.textContent = d.status === "error" ? "The safety list didn't load." : "—"; return; }
+    const open = (r) => r.fixed_in_round === "" || r.fixed_in_round == null;
+    [...d.data].sort((a, b) => (open(b) - open(a)) || (+a.present_from_round - +b.present_from_round)).forEach((r) => {
+      const tr = tb.insertRow();
+      tr.insertCell().textContent = r.problem;
+      tr.insertCell().textContent = r.designs;
+      const a = tr.insertCell(); a.className = "n"; a.textContent = r.present_from_round;
+      const b = tr.insertCell(); b.className = "n" + (open(r) ? " x" : ""); b.textContent = open(r) ? "open" : r.fixed_in_round;
+    });
+  });
+})();
+
+dash.run();
+let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(dash.run, 150); });
+</script>
+</body>
+</html>
