@@ -146,7 +146,7 @@ export default function AroniumBanners() {
         <ArGrid cols={cols} rows={rows} keyOf={(b) => b.id} sel={sel} onSel={setSel} onOpen={setEdit} menu={menu} className="ars-grid" />
       )}
 
-      {edit && <BannerPanel key={edit.id || "new"} b={edit} onClose={() => setEdit(null)} onShow={(on) => show(edit, on)} onSaved={load} />}
+      {edit && <BannerPanel key={edit.id || "new"} b={edit} shown={(list ?? []).find((x) => x.id === edit.id)?.is_visible ?? edit.is_visible} onClose={() => setEdit(null)} onShow={(on) => show(edit, on)} onSaved={load} />}
 
       <ArHelp open={help} onClose={() => setHelp(false)} title="Banners">
         <p>The banners that turn on the homepage, in this order: use Move up and Move down to change it. A banner with dates only shows between them.</p>
@@ -156,7 +156,9 @@ export default function AroniumBanners() {
   );
 }
 
-function BannerPanel({ b, onClose, onShow, onSaved }: { b: Banner; onClose: () => void; onShow: (on: boolean) => Promise<void>; onSaved: () => Promise<void> | void }) {
+// shown: on the homepage now, as the list has it. The switch saves at once, so
+// Save never writes it back from when the panel opened.
+function BannerPanel({ b, shown, onClose, onShow, onSaved }: { b: Banner; shown: boolean; onClose: () => void; onShow: (on: boolean) => Promise<void>; onSaved: () => Promise<void> | void }) {
   const fresh = !b.id;
   const [d, setD] = useState(b);
   const [busy, setBusy] = useState(false);
@@ -167,7 +169,7 @@ function BannerPanel({ b, onClose, onShow, onSaved }: { b: Banner; onClose: () =
   // anything typed: closing (and leaving the page) asks first
   const typed = JSON.stringify({ ...d, is_visible: b.is_visible }) !== JSON.stringify({ ...base, is_visible: b.is_visible });
 
-  async function save(show = fresh ? d.is_visible : base.is_visible) {
+  async function save(turnOn = false) {
     for (const u of [d.link_url, d.image_url])
       if (u && !/^(https:\/\/|\/)/.test(u)) {
         toastError("Links and pictures start with / (on the shop) or https://");
@@ -182,11 +184,13 @@ function BannerPanel({ b, onClose, onShow, onSaved }: { b: Banner; onClose: () =
       if (fresh) {
         const { id: _id, ...row } = d;
         void _id;
-        await saveRow("site_banners", { ...row, is_visible: show });
-        toast(show ? "Banner added and on the homepage" : "Banner saved, off the homepage until you switch it on");
+        await saveRow("site_banners", row);
+        toast(d.is_visible ? "Banner added and on the homepage" : "Banner saved, off the homepage until you switch it on");
       } else {
-        await saveRow("site_banners", { ...d, is_visible: show });
-        toast(show && !base.is_visible ? "Banner saved and on the homepage" : "Banner saved");
+        const { is_visible: _on, ...row } = d;
+        void _on;
+        await saveRow("site_banners", turnOn ? { ...row, is_visible: true } : row);
+        toast(turnOn ? "Banner saved and on the homepage" : "Banner saved");
       }
       await onSaved();
       onClose();
@@ -233,12 +237,11 @@ function BannerPanel({ b, onClose, onShow, onSaved }: { b: Banner; onClose: () =
       </div>
       <div className="ara-toggles">
         <ArSwitch
-          on={d.is_visible}
-          label={d.is_visible ? "On the homepage" : "Off the homepage"}
+          on={fresh ? d.is_visible : shown}
+          label={(fresh ? d.is_visible : shown) ? "On the homepage" : "Off the homepage"}
           disabled={busy}
           onChange={(on) => {
-            setD((x) => ({ ...x, is_visible: on }));
-            if (fresh) return;
+            if (fresh) return setD((x) => ({ ...x, is_visible: on }));
             // switching on with unsaved changes saves them too, so the homepage never shows the old words
             if (on && dirty) void save(true);
             else void onShow(on);

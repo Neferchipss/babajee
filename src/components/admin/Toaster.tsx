@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { plainError } from "@/lib/plain-error";
 
 // Small notices confirming what an admin action did ("Product added",
@@ -63,7 +64,20 @@ export function Toaster() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  return (
+  // an open dialog covers everything outside it and takes its clicks, so the
+  // notices sit inside it while it's open: otherwise Undo can't be pressed
+  const [host, setHost] = useState<Element | null>(null);
+  const showing = notes.length > 0;
+  useEffect(() => {
+    if (!showing) return;
+    const find = () => setHost([...document.querySelectorAll("dialog:modal")].pop() ?? null);
+    find();
+    const seen = new MutationObserver(find);
+    seen.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["open"] });
+    return () => seen.disconnect();
+  }, [showing]);
+
+  const list = (
     <div className="adm-toasts" role="status" aria-live="polite">
       {notes.map((n) => (
         <div
@@ -101,4 +115,5 @@ export function Toaster() {
       ))}
     </div>
   );
+  return host ? createPortal(list, host) : list;
 }

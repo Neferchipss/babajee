@@ -38,6 +38,7 @@ type Api = Pick<
   | "setImageVariant"
   | "importShootPhoto"
   | "listBoxSizes"
+  | "listAllBoxSizes"
   | "saveBoxSize"
   | "deleteBoxSize"
   | "listBoxPresets"
@@ -203,13 +204,13 @@ function makeDemo(): Api {
       const p = find(product.id);
       p.is_visible = visible;
       p.status = visible ? "published" : p.status === "archived" ? "archived" : "draft";
-      if (p.variants.length === 1) p.variants[0].is_visible = visible;
+      if (real.sellOptions(p).length === 1) real.sellOptions(p)[0].is_visible = visible;
     },
     async setProductStatus(product, status) {
       const p = find(product.id);
       p.status = status;
       p.is_visible = status === "published";
-      if (p.variants.length === 1) p.variants[0].is_visible = p.is_visible;
+      if (real.sellOptions(p).length === 1) real.sellOptions(p)[0].is_visible = p.is_visible;
     },
     async bulkSetVisibility(_all, ids, visible) {
       for (const id of ids) await api.setProductVisibility(find(id), visible);
@@ -312,6 +313,11 @@ function makeDemo(): Api {
     // box setup (0065), in memory
     async listBoxSizes(productId) {
       return copy(boxSizes.filter((b) => b.product_id === productId)).sort((a, b) => a.sort_order - b.sort_order || a.pieces - b.pieces).map(({ product_id: _p, ...b }) => (void _p, b));
+    },
+    async listAllBoxSizes() {
+      const out = new Map<string, number[]>();
+      for (const b of [...boxSizes].sort((a, z) => a.pieces - z.pieces)) out.set(b.product_id, [...(out.get(b.product_id) ?? []), b.pieces]);
+      return out;
     },
     async saveBoxSize(productId, size) {
       const had = boxSizes.find((b) => b.product_id === productId && b.pieces === size.pieces);

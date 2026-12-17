@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { CLOSE_IT, refundedSince, refundThen } from "@/components/admin/order/answer";
 import { useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useCallback, useEffect, useState } from "react";
 import AddressMap from "@/components/admin/AddressMap";
@@ -14,7 +15,7 @@ import { useAuth } from "@/lib/auth";
 import { actionsFor, editBlock, eventText, STEPS, type OrderAction, type OrderStatus } from "@/lib/order-status";
 import { gstLabel } from "@/lib/gst";
 import { trackLink } from "@/lib/tracking";
-import { addOrderComment, contactsFor, type OrderContact, cameBack, deliveryFailed, DELIVERY_DEFAULTS, getDeliveryRules, sendAgain, editOrder, errText, getOrder, getSettings, paymentsFor, refundOrder, refundsOf, resolveRequest, setOrderNotes, setStep, settleBalance, setBuyerGstin, updateOrder, undoRefund, type Order, type OrderRequest, type Payment, type Refund } from "@/lib/orders-db";
+import { addOrderComment, contactsFor, type OrderContact, cameBack, deliveryFailed, DELIVERY_DEFAULTS, getDeliveryRules, sendAgain, editOrder, errText, getOrder, getSettings, paymentsFor, refundsOf, resolveRequest, setOrderNotes, setStep, settleBalance, setBuyerGstin, updateOrder, undoRefund, type Order, type OrderRequest, type Payment, type Refund } from "@/lib/orders-db";
 import { Confirm } from "@/components/admin/order/Confirm";
 import { CourierInput, Roadmap, STEP_DO, STEP_LABEL, StepForm } from "@/components/admin/order/Steps";
 import { TrackingForm } from "@/components/admin/order/Ship";
@@ -131,12 +132,13 @@ function OrderViewOriginal() {
   }
 
   // refund / return / edit / settle: same busy + reload as a status change
-  async function act(f: () => Promise<void>, done?: string) {
+  async function act(f: () => Promise<unknown>, done?: string) {
     setBusy(true);
     setErr("");
     try {
-      await f();
-      if (done) toast(done);
+      // false: only part of it went through, and it has said so itself
+      const ok = (await f()) !== false;
+      if (ok && done) toast(done);
       setFormDirty(false);
       setForm(null);
       setUndoing(null);
@@ -448,9 +450,16 @@ function OrderViewOriginal() {
                 Accept and cancel
               </button>
             ) : (
+              <>
+              {/* refunded since they asked (the refund went in, closing didn't): close it, don't refund twice */}
+              {refundedSince(o, openReq) > 0 && (
+                <button type="button" className="adm-btn pri" disabled={busy} onClick={() => act(() => resolveRequest(openReq.id, true, ""), `Request on ${o.order_number} closed`)}>
+                  Close the request ({money(refundedSince(o, openReq))} already refunded)
+                </button>
+              )}
               <button
                 type="button"
-                className="adm-btn pri"
+                className={refundedSince(o, openReq) > 0 ? "adm-btn" : "adm-btn pri"}
                 disabled={busy || !canRefund}
                 title={canRefund ? undefined : "Nothing left to refund on this order"}
                 onClick={() => {
@@ -460,8 +469,9 @@ function OrderViewOriginal() {
                   setForm(openReq.kind === "cancel" ? "refund" : "return");
                 }}
               >
-                {openReq.kind === "cancel" ? "Accept and refund everything" : "Accept and refund"}
+                {refundedSince(o, openReq) > 0 ? "Refund more" : openReq.kind === "cancel" ? "Accept and refund everything" : "Accept and refund"}
               </button>
+              </>
             )}
             <button type="button" className="adm-btn" disabled={busy} onClick={() => (setReply(""), setDeclining(openReq))}>
               Decline
@@ -946,9 +956,10 @@ function OrderViewOriginal() {
             onSubmit={(r: RefundInput) =>
               act(
                 async () => {
-                  await refundOrder(o.id, r);
-                  if (answering) await resolveRequest(answering.id, true, "");
-                  if (comingBack) await cameBack(o.id, o.delivery_failed_reason ?? "");
+                  const asked = answering;
+                  if (asked) return refundThen(o.id, r, () => resolveRequest(asked.id, true, ""), CLOSE_IT);
+                  if (comingBack) return refundThen(o.id, r, () => cameBack(o.id, o.delivery_failed_reason ?? ""), "It isn't noted as come back: add a comment on the order.");
+                  return refundThen(o.id, r, null, "");
                 },
                 comingBack
                   ? `${o.order_number} came back · ${money(r.amount)} refunded`

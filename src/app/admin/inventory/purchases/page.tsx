@@ -250,10 +250,12 @@ function NewBill({ kind, fix, startWithSheet, suppliers, onSupplier, onCancel, o
     getSettings().then((s) => setShopRate(s.gst_rate), () => {});
   }, []);
 
-  const gstOf = useCallback((id: string) => rates.get(id) ?? shopRate, [rates, shopRate]);
+  // a box's loose option: its slab and its count are the box's
+  const unitOf = useCallback((id: string) => (catalogue ?? []).find((c) => c.variant_id === id)?.unit ?? id, [catalogue]);
+  const gstOf = useCallback((id: string) => rates.get(id) ?? rates.get(unitOf(id)) ?? shopRate, [rates, unitOf, shopRate]);
   const noteOf = useCallback(
-    (id: string) => (opening && counted.has(id) ? `Already counted: ${counted.get(id)}. This adds to it.` : null),
-    [opening, counted],
+    (id: string) => (opening && counted.has(unitOf(id)) ? `Already counted: ${counted.get(unitOf(id))}. This adds to it.` : null),
+    [opening, counted, unitOf],
   );
   const t = useMemo(() => lineTotals(lines), [lines]);
 
@@ -412,7 +414,7 @@ function NewBill({ kind, fix, startWithSheet, suppliers, onSupplier, onCancel, o
           Fill from a sheet
         </button>
       )}
-      {catalogue === null ? <p className="adm-muted adm-small">Loading your products.</p> : <LineEditor catalogue={catalogue} lines={lines} onChange={setLines} gstOf={gstOf} noteOf={noteOf} />}
+      {catalogue === null ? <p className="adm-muted adm-small">Loading your products.</p> : <LineEditor catalogue={catalogue} onMade={(c) => setCatalogue((cs) => [...(cs ?? []), c])} lines={lines} onChange={setLines} gstOf={gstOf} noteOf={noteOf} />}
 
       {dup && (
         <div className="sti-confirm" role="alertdialog" aria-label="Bill already posted">

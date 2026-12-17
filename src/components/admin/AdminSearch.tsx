@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { money, StatusPill, when } from "@/components/admin/ui";
-import { listProducts, type AdminProduct } from "@/lib/admin-data";
+import { listProducts, sellOptions, type AdminProduct } from "@/lib/admin-data";
 import { listCustomers, listOrders, type Customer, type Order } from "@/lib/orders-db";
 import { adminHref } from "@/lib/admin-style";
 import { can, canOpen, useStaff, type StaffRole } from "@/lib/staff";
@@ -145,8 +145,9 @@ function search(q: string, d: Data | null): Hit[] {
     matches(words, `${p.name} ${p.slug} ${p.brand} ${p.product_type} ${p.tags.join(" ")} ${p.category_name ?? ""} ${p.variants.map((v) => v.label).join(" ")}`),
   );
   for (const p of products.slice(0, 6)) {
-    const prices = p.variants.map((v) => v.price).filter((x) => x > 0);
-    const opts = p.variants.length > 1 ? `${p.variants.length} options` : "";
+    const options = sellOptions(p);
+    const prices = options.map((v) => v.price).filter((x) => x > 0);
+    const opts = options.length > 1 ? `${options.length} options` : "";
     hits.push({
       key: `r${p.id}`,
       group: "Products",

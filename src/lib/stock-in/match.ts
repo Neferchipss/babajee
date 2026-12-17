@@ -5,6 +5,11 @@ export type Candidate = {
   sku: string | null;
   // a box's pieces (0061); 1 or missing: loose
   pack?: number;
+  product_id?: string;
+  // a box's loose option; missing: this is a loose option
+  unit?: string | null;
+  // customers can buy it
+  sold?: boolean;
 };
 
 export type Mapping = {

@@ -1,4 +1,5 @@
 import { getSupabase } from "../supabase";
+import { adminApi, isAdminDemo } from "../admin-api";
 import type { Candidate } from "./match";
 
 // Stock in: suppliers, bills and purchase GST (migration 0050). Admins only.
@@ -151,11 +152,15 @@ export async function billNumbers(ids: string[]): Promise<Map<string, string>> {
 
 // Every option, for matching bill lines to the shop's products.
 export async function stockCatalogue(): Promise<Candidate[]> {
-  type Row = { id: string; label: string | null; sku: string | null; pack_of?: number | null; products: { name: string } | { name: string }[] | null };
+  if (isAdminDemo())
+    return (await adminApi().listProducts()).flatMap((p) =>
+      p.variants.map((v) => ({ variant_id: v.id, product: p.name, option: v.label === "Default" ? "" : v.label, sku: v.sku, pack: v.pack_of, product_id: p.id, unit: v.unit_variant_id, sold: v.is_visible })),
+    );
+  type Row = { id: string; label: string | null; sku: string | null; pack_of?: number | null; product_id: string; unit_variant_id?: string | null; is_visible: boolean; products: { name: string } | { name: string }[] | null };
   // PostgREST caps a response at max_rows (1000 by default), so read in pages
   const rows: Row[] = [];
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await db().from("product_variants").select("id, label, sku, pack_of, products(name)").order("id").range(from, from + 999);
+    const { data, error } = await db().from("product_variants").select("id, label, sku, pack_of, product_id, unit_variant_id, is_visible, products(name)").order("id").range(from, from + 999);
     if (error) throw error;
     const page = (data ?? []) as unknown as Row[];
     rows.push(...page);
@@ -169,8 +174,25 @@ export async function stockCatalogue(): Promise<Candidate[]> {
       option: !r.label || r.label === "Default" ? "" : r.label,
       sku: r.sku || null,
       pack: r.pack_of ?? 1,
+      product_id: r.product_id,
+      unit: r.unit_variant_id ?? null,
+      sold: r.is_visible,
     };
   });
+}
+
+// What one box of this option cost on its last posted bill (before GST).
+export async function lastBoxPrice(variantId: string): Promise<number | null> {
+  const { data, error } = await db()
+    .from("stock_receipt_lines")
+    .select("unit_price, stock_receipts!inner(status)")
+    .eq("variant_id", variantId)
+    .eq("priced", true)
+    .eq("stock_receipts.status", "posted")
+    .order("created_at", { ascending: false })
+    .limit(1);
+  if (error) throw error;
+  return data?.length ? Number(data[0].unit_price) : null;
 }
 
 // Input tax credit per month (0051): GST on claimable bills, and the part

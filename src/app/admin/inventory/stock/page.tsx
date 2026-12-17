@@ -76,7 +76,11 @@ function Stock() {
   const opt = params.get("opt") ?? undefined;
   const unit = params.get("unit") ?? undefined;
 
+  // each product's box sizes (null until read: the boxes its options have)
+  const [sizes, setSizes] = useState<Map<string, number[]> | null>(null);
+
   const load = useCallback(async () => {
+    api.listAllBoxSizes().then(setSizes, () => {});
     try {
       const [p, c] = await Promise.all([api.listProducts(), api.listCategories()]);
       setProducts(p);
@@ -140,8 +144,8 @@ function Stock() {
   const money = (n: number) => formatPrice(n, { paise: true });
   const demoQ = isAdminDemo() ? "&demo=1" : "";
   // the address keeps ?demo and ?look (a design preview stays one)
-  const manage = (p: AdminProduct | null, v?: AdminVariant, box?: AdminVariant) =>
-    router.replace(adminHref(p ? `/admin/inventory/stock?manage=${p.id}${v ? `&opt=${v.id}` : ""}${box ? `&unit=${box.id}` : ""}${focus ? `&product=${focus}` : ""}` : `/admin/inventory/stock${focus ? `?product=${focus}` : ""}`), { scroll: false });
+  const manage = (p: AdminProduct | null, v?: AdminVariant, box?: number) =>
+    router.replace(adminHref(p ? `/admin/inventory/stock?manage=${p.id}${v ? `&opt=${v.id}` : ""}${box ? `&unit=${box}` : ""}${focus ? `&product=${focus}` : ""}` : `/admin/inventory/stock${focus ? `?product=${focus}` : ""}`), { scroll: false });
   // Done, or Escape (the Dialog asks first for Escape): typed work asks before it goes
   const closeManage = () => {
     if (!askDiscard(typed)) return;
@@ -165,12 +169,11 @@ function Stock() {
   }
 
   // the biggest box an option comes in (its row's "Add boxes")
-  const bigBox = (r: Row) => [...r.boxes].sort((a, b) => b.pack_of - a.pack_of)[0] ?? null;
+  const bigBox = (r: Row) => Math.max(0, ...(sizes ? (sizes.get(r.p.id) ?? []) : r.boxes.map((b) => b.pack_of)));
   // full boxes and loose pieces, for an option that comes in boxes
   const asBoxes = (r: Row) => {
-    const sizes = [...new Set(r.boxes.map((b) => b.pack_of))].sort((a, b) => b - a);
-    if (!sizes.length || !r.v.track_stock || r.v.stock_qty <= 0) return "";
-    const big = sizes[0];
+    const big = bigBox(r);
+    if (!big || !r.v.track_stock || r.v.stock_qty < big) return "";
     const full = Math.floor(r.v.stock_qty / big);
     const loose = r.v.stock_qty - full * big;
     return `${full} box${full === 1 ? "" : "es"} of ${big}${loose ? ` + ${loose} loose` : ""}`;
@@ -301,8 +304,8 @@ function Stock() {
                             <button type="button" className="adm-btn" onClick={() => manage(r.p, r.v)}>
                               Add or adjust
                             </button>
-                            {bigBox(r) && (
-                              <button type="button" className="adm-btn" title={`Add stock in boxes of ${bigBox(r)!.pack_of}`} onClick={() => manage(r.p, r.v, bigBox(r)!)}>
+                            {bigBox(r) > 0 && (
+                              <button type="button" className="adm-btn" title={`Add stock in boxes of ${bigBox(r)}`} onClick={() => manage(r.p, r.v, bigBox(r))}>
                                 Add boxes
                               </button>
                             )}

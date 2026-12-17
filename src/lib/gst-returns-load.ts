@@ -15,7 +15,8 @@ import { round2 as r2 } from "./currency.ts";
 const ist = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 
 // a "check before filing" line, with where to fix it when there is a place
-export type ReturnCheck = { text: string; fix?: { href: string; label: string } };
+// blocks: the GST return would come out wrong, so it isn't downloaded until it's fixed
+export type ReturnCheck = { text: string; fix?: { href: string; label: string }; blocks?: boolean };
 export type ReturnData = { sales: SaleDoc[]; cancelled: string[]; bills: PurchaseDoc[]; itcBills: PurchaseDoc[]; reversal: Tax3; reclaim: Tax3; warnings: string[]; checks: ReturnCheck[] };
 
 async function receipts(ids: string[]): Promise<Receipt[]> {
@@ -29,11 +30,11 @@ export async function loadReturns(from: string, to: string): Promise<ReturnData>
   const missing = missingIds.length;
   const warnings: string[] = [];
   const checks: ReturnCheck[] = [];
-  const warn = (text: string, fix?: ReturnCheck["fix"]) => {
+  const warn = (text: string, fix?: ReturnCheck["fix"], blocks = false) => {
     warnings.push(text);
-    checks.push({ text, fix });
+    checks.push({ text, fix, blocks });
   };
-  if (!shop.gstin || !shop.store_state) warn("The shop's GSTIN or state isn't set in Settings, so GST can't be split into CGST/SGST/IGST. Set them before filing.", { href: "/admin/settings?t=business", label: "Open Settings" });
+  if (!shop.gstin || !shop.store_state) warn("The shop's GSTIN or state isn't set in Settings, so GST can't be split into CGST/SGST/IGST. Set them before filing.", { href: "/admin/settings?t=business", label: "Open Settings" }, true);
   if (missing) warn(`${missing} paid order${missing === 1 ? "" : "s"} placed in this range ${missing === 1 ? "has" : "have"} no invoice yet (paid before invoices were automatic).`, { href: `/admin/finance/invoices?from=${from}&to=${to}`, label: "Issue them in Invoices" });
 
   const posOf = (state: string) => {

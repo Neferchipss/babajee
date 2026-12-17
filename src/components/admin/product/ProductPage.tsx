@@ -23,7 +23,7 @@ import { GstNote, type Rules } from "@/components/admin/editor/Pricing";
 import { STATUSES, blockedText, keepQuery, publishCheck, warnText } from "@/components/admin/editor/ProductBasics";
 import ProductStock from "@/components/admin/stock/ProductStock";
 import { addStockHref } from "@/components/admin/stock/NewProductStockNote";
-import { Dialog } from "@/components/admin/ui";
+import { askDiscard, Dialog } from "@/components/admin/ui";
 import { DeleteProductsDialog } from "@/components/admin/product/CatalogueDialogs";
 import CollectionChips from "@/components/admin/product/CollectionChips";
 import { photosFor } from "@/lib/product-photos";
@@ -154,6 +154,13 @@ function Editor({ api, product, categories, shop, onReload }: { api: Api; produc
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [stockOpen, setStockOpen] = useState(false);
+  // typed in the stock dialog and not added yet: Done and Escape ask first
+  const [stockTyped, setStockTyped] = useState(false);
+  const closeStock = () => {
+    if (!askDiscard(stockTyped)) return;
+    setStockTyped(false);
+    setStockOpen(false);
+  };
 
   // things done at once (photos, stock, boxes, bundle): then the product is read again
   const run = useCallback(
@@ -549,16 +556,16 @@ function Editor({ api, product, categories, shop, onReload }: { api: Api; produc
           else void onReload();
         }}
       />
-      <Dialog open={stockOpen} onClose={() => setStockOpen(false)} wide>
+      <Dialog open={stockOpen} onClose={() => (setStockTyped(false), setStockOpen(false))} dirty={stockTyped} wide>
         {stockOpen && (
           <div style={{ display: "grid", gap: 8 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
               <b>{product.name}</b>
-              <button type="button" className="adm-btn" onClick={() => setStockOpen(false)}>
+              <button type="button" className="adm-btn" onClick={closeStock}>
                 Done
               </button>
             </div>
-            <ProductStock product={product} rules={{ rate: d.gst_rate ?? shop.rate }} onChanged={() => void onReload()} />
+            <ProductStock product={product} rules={{ rate: d.gst_rate ?? shop.rate }} onChanged={() => void onReload()} onDirty={setStockTyped} />
           </div>
         )}
       </Dialog>

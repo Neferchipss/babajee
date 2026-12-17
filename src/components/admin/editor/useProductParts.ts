@@ -4,7 +4,7 @@
 // side panel (moved here from ProductEditor unchanged). Both act at once:
 // a photo is uploaded, moved or removed, a box size added, straight away.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { boxLabel, type AdminCategory, type AdminProduct, type AdminVariant, type BoxPreset, type BoxSize } from "@/lib/admin-data";
+import { boxLabel, sellOptions, type AdminCategory, type AdminProduct, type AdminVariant, type BoxPreset, type BoxSize } from "@/lib/admin-data";
 import { shootPhotos } from "@/lib/product-photos";
 import type { Api } from "./ProductBasics";
 import type { Group, PhotoItem, PhotoRef } from "./Photos";
@@ -18,8 +18,10 @@ type Run = (work: () => Promise<unknown>) => Promise<boolean>;
 export function usePhotoManager(product: AdminProduct, api: Api, run: Run, onAdded?: (n: number) => void) {
   const [uploading, setUploading] = useState<{ done: number; of: number } | null>(null);
   const many = product.variants.filter((v) => !v.unit_variant_id).length > 1;
-  const groups: Group[] = [null, ...(many ? product.variants.map((v) => v.id) : [])];
-  const groupOf = (variantId: string | null): Group => (many && product.variants.some((v) => v.id === variantId) ? variantId : null);
+  // a box only stocked in has no photos of its own
+  const options = sellOptions(product);
+  const groups: Group[] = [null, ...(many ? options.map((v) => v.id) : [])];
+  const groupOf = (variantId: string | null): Group => (many && options.some((v) => v.id === variantId) ? variantId : null);
   const dbIn = (p: AdminProduct, g: Group) => p.images.filter((i) => groupOf(i.variant_id) === g);
   // the shoot's photos not brought in yet, each in its option's group
   const shoot = shootPhotos(product.slug)
@@ -88,7 +90,7 @@ export function usePhotoManager(product: AdminProduct, api: Api, run: Run, onAdd
     ...dbIn(product, g).map((i) => ({ key: i.id, src: i.url, ref: { kind: "db", id: i.id } as PhotoRef, shoot: false })),
     ...shoot.filter((x) => x.group === g).map((x) => ({ key: x.path, src: x.src, ref: { kind: "shoot", path: x.path } as PhotoRef, shoot: true })),
   ];
-  const groupProps = { live, drop, setDrop, dragRef, onPlace: place, onRemove: remove, options: many ? product.variants : null };
+  const groupProps = { live, drop, setDrop, dragRef, onPlace: place, onRemove: remove, options: many ? options : null };
 
   // a photo pasted anywhere while the product is open lands in it
   useEffect(() => {
@@ -162,7 +164,11 @@ export function useBoxes(product: AdminProduct, categories: AdminCategory[], api
     // ordered can't: hide it instead)
     onRemove: (pieces) =>
       run(async () => {
-        for (const b of product.variants.filter((v) => v.unit_variant_id && v.pack_of === pieces)) await api.deleteVariant(b.id);
+        for (const b of product.variants.filter((v) => v.unit_variant_id && v.pack_of === pieces)) {
+          // one only stocked in stays if its bills name it: it isn't on sale
+          if (b.is_visible) await api.deleteVariant(b.id);
+          else await api.deleteVariant(b.id).catch(() => {});
+        }
         await api.deleteBoxSize(product.id, pieces);
       }).then(loadBoxes),
     onApply: (id) => run(() => api.applyBoxPreset(id, { products: [product.id] })).then(loadBoxes),

@@ -86,9 +86,13 @@ export default function AroniumStock() {
   const [busyId, setBusyId] = useState("");
   const [company, setCompany] = useState<Company | null>(null);
 
+  // each product's box sizes (null until read: the boxes its options have)
+  const [sizes, setSizes] = useState<Map<string, number[]> | null>(null);
+
   const load = useCallback(
-    () =>
-      Promise.all([api.listProducts(), api.listCategories()]).then(
+    () => {
+      api.listAllBoxSizes().then(setSizes, () => {});
+      return Promise.all([api.listProducts(), api.listCategories()]).then(
         async ([p, c]) => {
           setProducts(p);
           setCats(c);
@@ -114,7 +118,8 @@ export default function AroniumStock() {
           setCosts(all);
         },
         (e) => setErr(errText(e)),
-      ),
+      );
+    },
     [api],
   );
   useEffect(() => {
@@ -183,7 +188,7 @@ export default function AroniumStock() {
   // Done: typed work asks before it goes
   const closeManage = () => askDiscard(typed) && shut();
   const m = (n: number | null) => (n == null ? "" : money(Math.round(n * 100) / 100));
-  const bigBox = (r: Row) => r.p.variants.filter((b) => b.unit_variant_id === r.v.id).sort((a, b) => b.pack_of - a.pack_of)[0] ?? null;
+  const bigBox = (r: Row) => Math.max(0, ...(sizes ? (sizes.get(r.p.id) ?? []) : r.p.variants.filter((b) => b.unit_variant_id === r.v.id).map((b) => b.pack_of)));
 
   const cols: ArCol<Row>[] = [
     {
@@ -215,11 +220,11 @@ export default function AroniumStock() {
           <button
             type="button"
             className="ars-rowbtn"
-            title={`Add stock to ${name(r)} in boxes of ${b.pack_of}`}
+            title={`Add stock to ${name(r)} in boxes of ${b}`}
             onClick={(e) => {
               e.stopPropagation();
               setSel(r.v.id);
-              setManaging(r, b.id);
+              setManaging(r, String(b));
             }}
             onDoubleClick={(e) => e.stopPropagation()}
           >

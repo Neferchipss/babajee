@@ -7,6 +7,7 @@ import { STATUS_WORD, blockedText, factsOf, publishCheck, warnText } from "@/com
 import { Bin, SortTh, useSort } from "@/components/admin/ui";
 import type { adminApi } from "@/lib/admin-api";
 import type { AdminCategory, AdminProduct, AdminVariant, ProductStatus } from "@/lib/admin-data";
+import { sellOptions } from "@/lib/admin-data";
 import { BRAND_NAMES } from "@/lib/brand";
 import { photosFor } from "@/lib/product-photos";
 
@@ -104,7 +105,8 @@ export default function ProductTable({
             {sorted.map((p) => {
               const n = needsOf(p);
               const photo = p.images[0]?.url ?? photosFor(p.slug)[0];
-              const one = p.variants.length === 1 ? p.variants[0] : null;
+              const options = sellOptions(p);
+              const one = options.length === 1 ? options[0] : null;
               const save = (work: () => Promise<unknown>, msg?: string, undo?: () => Promise<unknown>) => onSave(p.id, work, msg, undo);
               const expanded = !one && open.has(p.id);
               return (
@@ -160,7 +162,7 @@ export default function ProductTable({
                       />
                       {!one && (
                         <button type="button" className="apt-opts" aria-expanded={expanded} onClick={() => flip(p.id)}>
-                          <span aria-hidden="true">{expanded ? "▾" : "▸"}</span> {p.variants.length} options
+                          <span aria-hidden="true">{expanded ? "▾" : "▸"}</span> {options.length} options
                         </button>
                       )}
                     </td>
@@ -210,7 +212,7 @@ export default function ProductTable({
                   </tr>
 
                   {expanded &&
-                    p.variants.map((v) => (
+                    options.map((v) => (
                       <OptionRow
                         key={v.id}
                         v={v}

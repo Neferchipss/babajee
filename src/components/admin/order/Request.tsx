@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { RefundForm, type RefundInput } from "@/components/admin/OrderForms";
 import { toastError } from "@/components/admin/Toaster";
 import { askDiscard, money, when } from "@/components/admin/ui";
-import { errText, getOrder, refundOrder, refundsOf, resolveRequest, updateOrder, type Order } from "@/lib/orders-db";
+import { CLOSE_IT, refundedSince, refundThen } from "@/components/admin/order/answer";
+import { errText, getOrder, refundsOf, resolveRequest, updateOrder, type Order } from "@/lib/orders-db";
 
 // A customer's cancel or return request answered from the order list, without
 // opening the order (both designs): what they asked, then Accept (an unpaid
@@ -26,12 +27,12 @@ export function RequestForm({ order: row, onCancel, onDone, onDirty }: { order: 
   useEffect(() => onDirty?.(mode === "decline" && !!reply.trim()), [mode, reply, onDirty]);
 
   const req = o ? (o.order_requests ?? []).find((r) => r.status === "open") : undefined;
-  async function run(f: () => Promise<void>, said: string) {
+  async function run(f: () => Promise<unknown>, said: string) {
     setBusy(true);
     setErr("");
     try {
-      await f();
-      onDone(said);
+      const ok = (await f()) !== false;
+      onDone(ok ? said : `Refund saved on ${o!.order_number}. The request is still open`);
     } catch (e) {
       // stays open with what was typed
       setErr(errText(e));
@@ -68,6 +69,8 @@ export function RequestForm({ order: row, onCancel, onDone, onDirty }: { order: 
   const items = o.order_items ?? [];
   const left = (o.paid_total ?? 0) - refundsOf(o).amount;
   const canRefund = ["paid", "packed", "shipped", "delivered"].includes(o.status) && left > 0;
+  // refunded since they asked (the refund went in, closing didn't): close it, don't refund twice
+  const already = refundedSince(o, req);
   const justCancel = o.status === "pending" && req.kind === "cancel";
   const what = req.kind === "cancel" ? "cancellation" : "return";
 
@@ -85,10 +88,7 @@ export function RequestForm({ order: row, onCancel, onDone, onDirty }: { order: 
             : { qty: Object.fromEntries(req.items.map((x) => [x.item, x.qty])), restock: true, note: req.reason }
         }
         onSubmit={(r: RefundInput) =>
-          void run(async () => {
-            await refundOrder(o.id, r);
-            await resolveRequest(req.id, true, "");
-          }, `${req.kind === "cancel" ? "Cancellation" : "Return"} approved · ${money(r.amount)} refunded on ${o.order_number}`)
+          void run(() => refundThen(o.id, r, () => resolveRequest(req.id, true, ""), CLOSE_IT), `${req.kind === "cancel" ? "Cancellation" : "Return"} approved · ${money(r.amount)} refunded on ${o.order_number}`)
         }
       />
     );
@@ -128,7 +128,7 @@ export function RequestForm({ order: row, onCancel, onDone, onDirty }: { order: 
         </label>
       ) : (
         <p className="adm-small" style={{ margin: 0 }}>
-          {justCancel ? "Not paid yet: accepting cancels the order and puts the items back in stock." : canRefund ? `Accepting opens the refund, filled in from the request${req.kind === "cancel" ? " (everything, back in stock)" : ""}.` : "Nothing is left to refund on this order, so it can only be declined here. Open the order to sort it out."}
+          {already > 0 ? `${money(already)} was refunded after they asked. Close the request if that settles it; refunding again gives them more money.` : justCancel ? "Not paid yet: accepting cancels the order and puts the items back in stock." : canRefund ? `Accepting opens the refund, filled in from the request${req.kind === "cancel" ? " (everything, back in stock)" : ""}.` : "Nothing is left to refund on this order, so it can only be declined here. Open the order to sort it out."}
         </p>
       )}
       {err && <p className="adm-err">{err}</p>}
@@ -145,9 +145,14 @@ export function RequestForm({ order: row, onCancel, onDone, onDirty }: { order: 
             <button type="button" className="adm-btn" disabled={busy} onClick={() => setMode("decline")}>
               Decline…
             </button>
+            {already > 0 && (
+              <button type="button" className="adm-btn pri" disabled={busy} onClick={() => void run(() => resolveRequest(req.id, true, ""), `Request on ${o.order_number} closed`)}>
+                {busy ? "Saving" : "Close the request"}
+              </button>
+            )}
             <button
               type="button"
-              className="adm-btn pri"
+              className={already > 0 ? "adm-btn" : "adm-btn pri"}
               disabled={busy || (!justCancel && !canRefund)}
               title={!justCancel && !canRefund ? "Nothing left to refund on this order" : undefined}
               onClick={() =>
@@ -159,7 +164,7 @@ export function RequestForm({ order: row, onCancel, onDone, onDirty }: { order: 
                   : setMode("refund")
               }
             >
-              {busy ? "Saving" : justCancel ? "Accept and cancel" : req.kind === "cancel" ? "Accept and refund everything" : "Accept and refund"}
+              {busy ? "Saving" : justCancel ? "Accept and cancel" : already > 0 ? "Refund more" : req.kind === "cancel" ? "Accept and refund everything" : "Accept and refund"}
             </button>
           </>
         )}

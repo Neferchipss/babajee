@@ -35,6 +35,7 @@ function ReturnsOriginal() {
   const check = useReturnData(range.from, range.to, tick);
 
   async function returns(which: "returns" | "registers") {
+    if (which === "returns" && check.blocked) return;
     setMaking(which);
     setErr("");
     try {
@@ -109,8 +110,9 @@ function ReturnsOriginal() {
             <p className="adm-muted adm-small">
               The GSTR-1 tables (B2B, B2CL, B2CS, credit notes, HSN summary with box lines counted as pieces, document summary) and a GSTR-3B summary with input credit from bills ticked as in GSTR-2B.
             </p>
+            {check.blocked && !check.checking && <p className="adm-err">{check.blocked}.</p>}
           </div>
-          <button type="button" className="adm-btn pri" disabled={!!making} onClick={() => returns("returns")}>
+          <button type="button" className="adm-btn pri" disabled={!!making || !!check.blocked} title={check.blocked || undefined} onClick={() => returns("returns")}>
             {making === "returns" ? "Preparing." : "Download (zip)"}
           </button>
         </div>
